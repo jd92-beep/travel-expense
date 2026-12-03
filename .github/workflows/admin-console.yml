@@ -222,7 +222,16 @@ jobs:
           version: 2.109.0
 
       - name: Start disposable Supabase
-        run: supabase start
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          startup_log="$(mktemp "${RUNNER_TEMP}/supabase-start.XXXXXX")"
+          trap 'rm -f "$startup_log"' EXIT
+          if ! supabase start > "$startup_log" 2>&1; then
+            echo "::error::The disposable Supabase stack could not start."
+            exit 1
+          fi
 
       - name: Run Admin and shared-contract SQL smokes
         shell: bash
