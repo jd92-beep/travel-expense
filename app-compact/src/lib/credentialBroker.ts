@@ -1,6 +1,7 @@
+import { createPersonalAiClient, type TravelTask } from '../../../contracts/personal-ai';
 import { AI_MODELS, ALLOWED_CREDENTIAL_BROKER_URLS, DEFAULT_CREDENTIAL_BROKER_URL } from './constants';
 import { loadCredentialSession, saveCredentialSession } from './storage';
-import { currentSupabaseAccessToken } from './supabase';
+import { currentSupabaseAccessToken, getSupabaseClient } from './supabase';
 import type { AppState, TripProfile } from './types';
 
 export type CredentialProvider = 'notion' | 'kimi' | 'google' | 'weatherapi' | 'mimo' | 'volcano';
@@ -138,31 +139,10 @@ async function brokerFetch<T>(
   }
 }
 
-async function brokerAiFetch<T>(
-  state: Pick<AppState, 'credentialBrokerUrl' | 'credentialSession' | 'credentialSessionExpiresAt'>,
-  provider: 'kimi' | 'google' | 'mimo' | 'volcano',
-  body: unknown,
-): Promise<T> {
-  const session = currentBrokerSession(state);
-  const supabaseToken = await currentSupabaseAccessToken();
-  if (!session && !supabaseToken) throw new Error('Credential Broker 或 Supabase session 未連線');
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (session) headers[SESSION_HEADER] = session.credentialSession;
-  if (supabaseToken) headers[SUPABASE_AUTH_HEADER] = `Bearer ${supabaseToken}`;
-  try {
-    const response = await fetch(`${brokerUrl(state)}/${provider}/json`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body),
-    });
-    return parseBrokerResponse<T>(response);
-  } catch (error) {
-    if (error instanceof TypeError) {
-      throw new Error(`Network error: ${error.message}`);
-    }
-    throw error;
-  }
-}
+export { aiSessionScope, clearAccountAiData, type AiProvider, type TravelTask } from '../../../contracts/personal-ai';
+export const {currentAiSession,personalTask,generateTripPostcard,prepareGoogleAiSession,hasPersonalKey,savePersonalKey,forgetPersonalKey} = createPersonalAiClient(
+  async () => (await getSupabaseClient()?.auth.getSession())?.data.session ?? null, brokerUrl, parseBrokerResponse,
+);
 
 async function brokerNotionFetch<T>(
   state: Pick<AppState, 'credentialBrokerUrl' | 'credentialSession' | 'credentialSessionExpiresAt'>,
@@ -271,6 +251,11 @@ export async function getConnectionStatus(
 }
 
 export async function testProviderConnection(state: AppState, provider: CredentialProvider): Promise<string> {
+  if (provider !== 'notion' && provider !== 'weatherapi') {
+    const model = provider === 'google' ? state.googleBackupModel || 'gemini-2.5-flash' : provider === 'kimi' ? 'kimi-code' : provider === 'mimo' ? 'mimo-v2.5' : 'doubao-seed-2.0-lite';
+    await brokerAiJson(state, provider, { task: 'test' }, 'test', undefined, model);
+    return model;
+  }
   const data = await brokerFetch<{ ok: boolean; status: ProviderStatus }>(state, '/credentials/test', { provider });
   return `${provider} ${data.status?.status || 'unknown'}`;
 }
@@ -347,15 +332,16 @@ export async function disconnectPersonalNotionIntegration(state: AppState): Prom
 
 export async function brokerAiJson(
   state: AppState,
-  provider: 'kimi' | 'google' | 'mimo' | 'volcano',
-  prompt: string,
+  provider: 'kimi' | 'google' | 'mimo' | 'volcano' | 'openrouter' | 'opencode',
+  input: TravelTask,
   kind: 'scan' | 'voice' | 'email' | 'trip' | 'test',
   image?: { base64: string; mime: string },
   model?: string,
 ): Promise<unknown> {
-  const data = await brokerAiFetch<{ ok: boolean; data: unknown }>(state, provider, {
-    prompt,
+  const data = await personalTask<{ ok: boolean; data: unknown }>(state, `/${provider}/json`, provider, {
+    input,
     kind,
+    outputLanguage: 'yue-HK',
     image,
     model: model || (provider === 'kimi' ? 'kimi-code' : provider === 'mimo' ? 'mimo-v2.5' : provider === 'volcano' ? 'doubao-seed-2.0-lite' : state.googleBackupModel),
   });
@@ -365,8 +351,10 @@ export async function brokerAiJson(
 export async function testAiModel(state: AppState, modelId: string): Promise<string> {
   const selected = AI_MODELS.find((model) => model.id === modelId);
   if (!selected) throw new Error('AI model 不在 app allowlist');
-  const [provider, model] = selected.id.split('/') as ['kimi' | 'google' | 'mimo' | 'volcano', string];
-  const result = await brokerAiJson(state, provider, 'Return only JSON: {"ok":true}', 'test', undefined, model);
+  const separator = selected.id.indexOf('/');
+  const provider = selected.id.slice(0, separator) as import('../../../contracts/personal-ai').AiProvider;
+  const model = selected.id.slice(separator + 1);
+  const result = await brokerAiJson(state, provider, {task:"test"}, 'test', undefined, model);
   if (!result || typeof result !== 'object' || (result as { ok?: unknown }).ok !== true) {
     throw new Error('Model 未有返回有效測試結果');
   }
@@ -377,7 +365,9 @@ export async function brokerTripIntelligence(
   state: AppState,
   payload: { paragraph: string; currentTrip: Pick<TripProfile, 'id' | 'name' | 'startDate' | 'endDate' | 'destinationSummary' | 'itinerary'>; model?: string },
 ): Promise<unknown> {
-  const data = await brokerFetch<{ ok: boolean; data: unknown }>(state, '/trip/intelligence', payload);
+  const modelPrefix = payload.model?.split('/')[0];
+  const provider = modelPrefix === 'google' || modelPrefix === 'mimo' || modelPrefix === 'volcano' ? modelPrefix : 'kimi';
+  const data = await personalTask<{ data: unknown }>(state, '/trip/intelligence', provider, payload);
   return data.data;
 }
 

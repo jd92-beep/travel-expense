@@ -54,21 +54,8 @@ export async function translateStoreNames(state: AppState, names: string[]): Pro
   const uniqueNames = Array.from(new Set(names.map((n) => String(n || '').trim()).filter(Boolean)));
   if (!uniqueNames.length) return {};
 
-  const prompt = `你係一個店名翻譯 API。以下係一個 JSON 陣列，每個元素係一個店舖/商戶名稱（可能係任何外語，例如日文、韓文、歐洲語言、阿拉伯文、印度語系、泰文等）：
-${JSON.stringify(uniqueNames)}
-
-對於陣列入面每一個名稱，判斷：
-1. 如果呢個品牌有官方中文名（例如好多日本連鎖店都有官方中文譯名），用返個官方中文名。
-2. 如果冇官方中文名，但有官方英文名，就用官方英文名。
-3. 如果以上都冇，就提供一個自然、道地嘅廣東話（繁體中文）翻譯。
-
-輸出規定：
-- 只可以回覆一個 JSON object，key 係原本嘅名稱（同輸入陣列入面嘅字串完全一樣），value 係翻譯後嘅名稱。
-- 陣列有幾多個名，object 就要有幾多個 key，唔可以缺少或者新增其他 key。
-- 唔准有任何其他文字、解釋、markdown 或 code fence，只可以係純 JSON object。`;
-
   try {
-    const raw = await callPreferredJson(state, prompt, 'trip');
+    const raw = await callPreferredJson(state, { task: 'merchants', names: uniqueNames.slice(0, 100) }, 'trip');
     const parsed = coerceModelJson(raw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
     const result: Record<string, string> = {};

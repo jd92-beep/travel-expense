@@ -1,3 +1,4 @@
+import { aiSessionScope, clearAccountAiData, savePersonalKey, hasPersonalKey, forgetPersonalKey, type AiProvider } from '../lib/credentialBroker';
 import { AlertTriangle, ArrowDown, ArrowUp, CheckCircle2, ChevronDown, Cloud, Copy, Download, FlaskConical, KeyRound, LoaderCircle, LogOut, Mail, MapPin, NotebookText, Plane, Plus, RotateCcw, Server, ShieldCheck, Sparkles, Trash2, Upload, UserMinus, Users, X } from 'lucide-react';
 import type { Dispatch, SetStateAction } from 'react';
 import { useEffect, useMemo, useRef, useState, version as reactVersion } from 'react';
@@ -1078,6 +1079,11 @@ export function Settings({
   onReopenGuide?: () => void;
 }) {
   const supabaseAuth = useSupabaseAuth();
+  const aiSession = supabaseAuth.session;
+  const [keyProvider, setKeyProvider] = useState<AiProvider>('kimi');
+  const [keySaving, setKeySaving] = useState(false);
+  const [, refreshKeyState] = useState(0);
+
   const { theme } = useTripTheme();
   // Memoized on the slices they actually read so the doctor/audit useMemos below hold across
   // unrelated re-renders (typing in the Trip Manager form no longer recomputes everything).
@@ -1248,6 +1254,7 @@ export function Settings({
     setBusy('清除裝置資料');
     setStatus('');
     try {
+      if (aiSession) clearAccountAiData(aiSession);
       await onClearDeviceData();
       await onSignOut();
       setShowClearDeviceConfirm(false);
@@ -1292,6 +1299,7 @@ export function Settings({
       await supabaseAuth.deleteUserAccount();
 
       // 3. 清理本地所有資料 + 重設 app 狀態
+      if (aiSession) clearAccountAiData(aiSession);
       await onClearDeviceData();
       await onReset();
 
@@ -3094,6 +3102,37 @@ export function Settings({
           </span>
         )}
       >
+        <section aria-label="個人 AI 金鑰">
+          <h3>個人 AI 金鑰</h3>
+          {aiSession && aiSessionScope(aiSession) ? <form key={aiSession.user.id + keyProvider} onSubmit={async event => {
+            event.preventDefault();
+            if (keySaving) return;
+            const field = event.currentTarget.elements.namedItem('personalKey') as HTMLInputElement;
+            const key = field.value.trim();
+            if (!key) return;
+            field.value = '';
+            setKeySaving(true);
+            try {
+              await savePersonalKey(state, aiSession.user.id, keyProvider, key);
+              refreshKeyState(value => value + 1);
+              setStatus('已將加密封套儲存喺呢部裝置。');
+            } catch (error) {
+              setStatus(redactedError(error));
+            } finally {
+              setKeySaving(false);
+            }
+          }}>
+            <label>供應商<select value={keyProvider} disabled={keySaving} onChange={event => setKeyProvider(event.target.value as AiProvider)}>
+              {(['kimi', 'google', 'mimo', 'volcano'] as const).map(provider => <option key={provider}>{provider}</option>)}
+            </select></label>
+            <label>API key<input name="personalKey" type="password" autoComplete="off" maxLength={2048} required disabled={keySaving} /></label>
+            <button className="primary" type="submit" disabled={keySaving}>{keySaving ? '加密中…' : '加密並儲存'}</button>
+            {hasPersonalKey(aiSession, keyProvider) && <button className="secondary" type="button" disabled={keySaving} onClick={() => {
+              forgetPersonalKey(aiSession, keyProvider);
+              refreshKeyState(value => value + 1);
+            }}>移除本機金鑰</button>}
+          </form> : <p className="muted">請用 Google 帳戶登入後加入你嘅供應商金鑰。</p>}
+        </section>
         <p className="muted">平時唔使改。額度用盡時會停止，唔會自動換模型。撳右邊「掃描」會自動測試所有模型:唔到嘅會自動收起,恢復後會自動出返。</p>
         {aiScanSummary && (
           <p className="muted">

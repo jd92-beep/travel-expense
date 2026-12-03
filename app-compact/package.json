@@ -1,7 +1,7 @@
 {
   "name": "travel-expense-compact",
   "private": true,
-  "version": "0.24.4",
+  "version": "0.24.5",
   "type": "module",
   "engines": {
     "node": "22.x"
@@ -76,9 +76,17 @@
     "test:notion-split-meta": "node --experimental-strip-types scripts/notion-split-meta.test.ts",
     "smoke:split-editor": "playwright test tests/split-editor-smoke.spec.cjs --workers=1 --browser=chromium --reporter=line",
     "smoke:settle-up": "node scripts/run-with-dev-server.mjs -- ./node_modules/.bin/playwright test tests/settle-up-smoke.spec.cjs --workers=1 --browser=chromium --reporter=line",
-    "smoke:android-broker-origin": "node scripts/android-broker-origin-smoke.mjs"
+    "smoke:android-broker-origin": "node scripts/android-broker-origin-smoke.mjs",
+    "smoke:android-personal-ai": "VITE_SUPABASE_URL=https://test-travel-expense.supabase.co VITE_SUPABASE_PUBLISHABLE_KEY=synthetic-android-fixture-publishable-key node scripts/run-with-dev-server.mjs -- node scripts/android-personal-ai-smoke.cjs"
   },
   "dependencies": {
+    "@capacitor/android": "^8.4.0",
+    "@capacitor/app": "^8.1.0",
+    "@capacitor/browser": "^8.0.3",
+    "@capacitor/camera": "^8.2.0",
+    "@capacitor/core": "^8.4.0",
+    "@capacitor/filesystem": "^8.1.2",
+    "@capacitor/share": "^8.0.1",
     "@radix-ui/react-icons": "^1.3.2",
     "@supabase/supabase-js": "^2.106.2",
     "@tabler/icons-react": "^3.44.0",
@@ -95,23 +103,16 @@
     "react-dropzone": "^15.0.0",
     "tailwind-merge": "^3.5.0",
     "tailwindcss": "^4.2.4",
-    "vaul": "^1.1.2",
-    "@capacitor/android": "^8.4.0",
-    "@capacitor/app": "^8.1.0",
-    "@capacitor/browser": "^8.0.3",
-    "@capacitor/camera": "^8.2.0",
-    "@capacitor/core": "^8.4.0",
-    "@capacitor/filesystem": "^8.1.2",
-    "@capacitor/share": "^8.0.1"
+    "vaul": "^1.1.2"
   },
   "devDependencies": {
+    "@capacitor/cli": "^8.4.0",
     "@playwright/test": "^1.59.1",
     "@types/node": "^25.9.3",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.0.1",
     "typescript": "^5.8.0",
-    "vite": "^8.0.16",
-    "@capacitor/cli": "^8.4.0"
+    "vite": "^8.0.16"
   }
 }

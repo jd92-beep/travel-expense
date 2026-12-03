@@ -712,6 +712,7 @@ export function getSupabaseClient(): SupabaseClient | null {
   if (!isSupabaseConfigured()) return null;
   client ||= createClient(rawUrl, rawKey, {
     auth: {
+      flowType: isNativeAndroidShell() ? 'pkce' : 'implicit',
       persistSession: true,
       autoRefreshToken: true,
       detectSessionInUrl: true,
