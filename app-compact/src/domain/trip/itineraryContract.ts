@@ -1,7 +1,5 @@
 import type { ItineraryDay, ItinerarySpot } from '../../lib/types';
-import { normalizeItinerary } from './normalize';
-
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+import { inclusiveDateSeries, normalizeItinerary } from './normalize';
 
 export type CanonicalItineraryResult = {
   itinerary: ItineraryDay[];
@@ -21,18 +19,6 @@ type CanonicalItineraryInput = {
   fallbackRegion?: string;
   fallbackTimezone?: string;
 };
-
-function inclusiveDateSeries(startDate: string, endDate: string): string[] {
-  if (!ISO_DATE.test(startDate) || !ISO_DATE.test(endDate) || endDate < startDate) return [];
-  const cursor = new Date(`${startDate}T00:00:00Z`);
-  const last = new Date(`${endDate}T00:00:00Z`);
-  const dates: string[] = [];
-  while (cursor <= last) {
-    dates.push(cursor.toISOString().slice(0, 10));
-    cursor.setUTCDate(cursor.getUTCDate() + 1);
-  }
-  return dates;
-}
 
 function spotIdentity(spot: ItinerarySpot, index: number): string {
   return String(spot.spotId || spot.id || `${spot.time || ''}\u0000${spot.name || ''}\u0000${index}`);

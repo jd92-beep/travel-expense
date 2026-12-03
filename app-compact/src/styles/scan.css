@@ -173,31 +173,6 @@
   opacity: 0.55;
 }
 
-.scan-stamp-ring {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-}
-
-.scan-stamp-ring circle {
-  fill: none;
-  stroke: currentColor;
-}
-
-.scan-stamp-ring circle:nth-of-type(1) { stroke-width: 3.2; }
-.scan-stamp-ring circle:nth-of-type(2) { stroke-width: 1.2; }
-.scan-stamp-ring circle:nth-of-type(3) { stroke-width: 1.4; stroke-dasharray: 1.5 4.5; }
-
-.scan-stamp-ring text {
-  fill: currentColor;
-  font-family: var(--trip-font-body);
-  font-size: 11.5px;
-  font-weight: 800;
-  letter-spacing: 0.14em;
-}
-
 .scan-stamp-face {
   position: relative;
   display: grid;

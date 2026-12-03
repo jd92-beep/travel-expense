@@ -87,3 +87,81 @@ test('line-item quantities can be added and removed without being silently retai
   expect(items[0].qty).toBeUndefined();
   expect(items[1]).toMatchObject({ desc: '飯糰', qty: 3, amount: 300 });
 });
+
+test('legacy line-item text keeps labels, quantities and cents through the editor for each currency notation', async ({ page }) => {
+  const notations = [['CHF', 'CHF'], ['AUD', 'A$'], ['PLN', 'zł '], ['JPY', 'JPY '], ['INR', '₹']];
+  const receipts = notations.map(([code, marker], i) => ({
+    ...savedCafe, id: 'legacy-' + i, supabaseId: undefined, sourceId: 'source-' + i,
+    store: 'Fixture ' + code, currency: code, originalCurrency: code,
+    itemsText: '- 午餐 x ' + (i + 2) + ': ' + marker + (100 + i) + '.25',
+  }));
+  await seed(page, receipts);
+  for (const [i, receipt] of receipts.entries()) {
+    const editor = await openReceipt(page, receipt.store);
+    await expect(editor.getByLabel('品項 1', { exact: true })).toHaveValue(new RegExp('^午餐 x ' + (i + 2) + '   '));
+    await editor.getByRole('button', { name: '儲存', exact: true }).click();
+    expect((await saved(page)).receipts.find(r => r.id === receipt.id).lineItems[0]).toMatchObject({
+      desc: '午餐', qty: i + 2, amount: 100.25 + i,
+    });
+  }
+});
+
+// Model the saved list independently of the DOM. Each seed changes the operation
+// order, quantities, values and viewport/motion switches between typing and saving.
+for (const seedValue of [17, 1021, 61803]) {
+  test('receipt edits match the saved model across reloads, seed ' + seedValue, async ({ page }) => {
+    let rng = seedValue;
+    const draw = max => {
+      rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0;
+      return Math.floor(rng / 2 ** 32 * max);
+    };
+    const model = [{desc: '咖啡', qty: 2, amount: 68}];
+    const own = { ...savedCafe, total: 500, currency: 'HKD', originalCurrency: 'HKD', originalAmount: 500, exchangeRate: 1, hkdAmount: 500,
+      lineItems: [{ ...model[0], id: 'first' }] };
+    await seed(page, [own]);
+    // Exercise add, delete and replace at least once; otherwise a seed can miss
+    // either the native Enter submission or last-row deletion path altogether.
+    const operations = ['delete', 'add', 'replace', 'add', 'replace', 'delete'];
+    for (let i = operations.length - 1; i > 0; i--) {
+      const j = draw(i + 1);
+      [operations[i], operations[j]] = [operations[j], operations[i]];
+    }
+    for (const [step, proposal] of operations.entries()) {
+      const editor = await openReceipt(page, own.store);
+      const action = model.length ? proposal : 'add';
+      const index = model.length ? draw(model.length) : 0;
+      const save = editor.getByRole('button', { name: '儲存', exact: true });
+      if (action === 'delete') {
+        await editor.getByRole('button', { name: '刪除品項 ' + (index + 1), exact: true }).click();
+        model.splice(index, 1);
+        await save.click();
+      } else {
+        const item = { desc: '餐點 ' + step, qty: draw(2) ? draw(5) + 2 : undefined, amount: (draw(90000) + 1) / 100 };
+        const input = editor.getByLabel(action === 'add' ? '新品項' : '品項 ' + (index + 1), { exact: true });
+        // The second HK$ amount is the old reference. The first is the edited record amount.
+        const raw = item.desc + (item.qty ? ' x ' + item.qty : '') + '   HK$' + item.amount + '   HK$' + (model[index]?.amount ?? 0);
+        await input.fill(raw);
+        await page.emulateMedia({ reducedMotion: draw(2) ? 'reduce' : 'no-preference' });
+        await page.setViewportSize({ width: [320, 375, 430, 768][draw(4)], height: 844 });
+        await expect(input).toHaveValue(raw);
+        await expect(input).toBeFocused();
+        if (action === 'add') model.push(item);
+        else model[index] = item;
+        if (step % 2) await input.press('Enter');
+        else await save.click();
+      }
+      await expect(editor).toHaveCount(0);
+      await expect.poll(async () => {
+        const stored = (await saved(page)).receipts.find(r => r.id === own.id);
+        return (stored.lineItems || []).map(({desc, qty, amount}) => ({desc, qty, amount}));
+      }).toEqual(model);
+      await page.reload();
+      const restored = (await saved(page)).receipts;
+      const record = restored.find(r => r.id === own.id);
+      expect(record).toMatchObject({ tripId: own.tripId, supabaseId: own.supabaseId, total: 500 });
+      expect(restored.filter(r => r.id === own.id)).toHaveLength(1);
+      expect(restored.find(r => r.id === otherReceipt.id)).toMatchObject({ tripId: otherReceipt.tripId, total: otherReceipt.total });
+      if (!model.length) expect(record.itemsText || '').toBe('');
+    }
+  });
+}

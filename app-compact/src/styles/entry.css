@@ -1,0 +1,72 @@
+/* The entry is a printed travel card. Its paper, ink and cut follow the current theme. */
+html:root[data-app-theme][data-color-scheme] .entry-screen {
+  min-height: 100svh; display: grid; align-content: center; justify-items: center;
+  padding: max(32px,env(safe-area-inset-top)) max(24px,env(safe-area-inset-right)) max(32px,env(safe-area-inset-bottom)) max(24px,env(safe-area-inset-left));
+  background: var(--journey-ground) !important; color: var(--journey-ink);
+}
+html:root[data-app-theme][data-color-scheme] .entry-sheet {
+  --login-field: var(--theme-surface);
+  display: grid; grid-template-columns: minmax(0, .98fr) minmax(0, 1fr); width: min(900px,100%); min-height: 430px;
+  margin: 0; padding: 0; gap: 0; overflow: hidden;
+  border: var(--st-card-border, 1px solid var(--theme-border)); border-radius: var(--st-card-radius, 16px);
+  box-shadow: 0 12px 42px -22px color-mix(in srgb,var(--theme-text) 30%,transparent) !important;
+  background: var(--theme-card); animation: none; text-align: left;
+}
+.entry-cover {
+  --cover-ink: color-mix(in srgb,var(--theme-accent) 38%,var(--theme-text));
+  position: relative; isolation: isolate; margin: 0; padding: 44px; min-width: 0;
+  display: grid; align-content: center; justify-items: center; gap: 22px; overflow: hidden;
+  background-color: color-mix(in srgb,var(--theme-accent) 11%,var(--theme-surface));
+  background-image: repeating-linear-gradient(0deg,transparent 0 5px,color-mix(in srgb,var(--theme-accent) 4%,transparent) 5px 6px);
+}
+.entry-print {
+  position: relative; width: min(100%, 306px); aspect-ratio: 1.2; padding: 12px;
+  background: var(--theme-card); border: 1px solid var(--theme-border);
+  box-shadow: 0 3px 5px #0002,0 16px 20px -14px #0006; transform: rotate(-5deg);
+}
+.entry-print::before {
+  content: ''; position: absolute; z-index: -1; inset: 4px -5px -4px 3px; transform: rotate(8deg);
+  background: var(--theme-card); box-shadow: inset 0 0 0 1px var(--theme-border);
+}
+.entry-print img { display: block; height: 100%; width: 100%; object-fit: cover; object-position: 42% center; }
+.entry-seal {
+  position: absolute; bottom: -9px; right: -8px; width: 53px; height: 53px; display: grid; place-items: center;
+  color: var(--cover-ink); background: var(--theme-card); border: 3px double currentColor; border-radius: 50%;
+  transform: rotate(14deg); box-shadow: 0 1px 3px #0002;
+}
+.entry-seal svg { width: 24px; height: 24px; stroke-width: 1.5; }
+.entry-cover figcaption { font: 600 13px/1.4 var(--trip-font-display); color: var(--cover-ink); letter-spacing: .08em; }
+html[data-color-scheme='dark'] .entry-print img { filter: brightness(.78) saturate(.8); }
+html[data-app-style='pixel_quest'] .entry-print, html[data-app-style='harbor_blueprint'] .entry-print,
+html[data-app-style='cyberpunk_hud'] .entry-print { transform: none; border: 2px solid var(--theme-accent); }
+html:is([data-app-style='pixel_quest'],[data-app-style='harbor_blueprint'],[data-app-style='cyberpunk_hud']) .entry-cover {
+  background-image: linear-gradient(90deg,var(--theme-border) 1px,transparent 1px),linear-gradient(var(--theme-border) 1px,transparent 1px); background-size: 24px 24px;
+}
+.entry-content { background-color: var(--theme-card); display: grid; align-content: center; gap: 24px; min-width: 0; padding: clamp(28px,4vw,50px); }
+.entry-content .compact-login-brand { display: inline-flex; gap: 8px; font: 650 15px/1.2 var(--trip-font-body); }
+.entry-content .compact-login-brand-mark { width: 28px; height: 28px; border-radius: 8px; box-shadow: none; }
+.entry-content .compact-login-brand-mark svg { width: 28px; height: 28px; color: var(--theme-accent); }
+html:root[data-app-theme] .entry-content h1 { font-family: var(--trip-font-display); font-size: clamp(28px,3.2vw,40px); letter-spacing: -.035em; line-height: 1.22; }
+.entry-content .compact-login-head p { line-height: 1.65; }
+.entry-content .compact-login-form { gap: 10px; }
+.entry-content :is(.compact-login-primary,.compact-login-google) { min-height: 46px; box-shadow: none; border-radius: var(--st-btn-radius,9px); }
+.entry-content .compact-login-form input { min-height: 46px; font-size: 16px; }
+.entry-content .entry-password { position: relative; }
+.entry-content .entry-password input { padding-right: 50px; }
+.entry-password button { position: absolute; right: 1px; top: 1px; bottom: 1px; width: 44px; padding: 0; display: grid; place-items: center; color: var(--theme-muted); background: transparent; border: 0; border-radius: 7px; }
+.entry-content .lock-error { margin: 0; overflow-wrap: anywhere; }
+.entry-content .compact-login-privacy { margin: 0; }
+@media (max-width: 650px) {
+  html:root[data-app-theme][data-color-scheme] .entry-screen { padding-inline: max(16px, env(safe-area-inset-left), env(safe-area-inset-right)); }
+  html:root[data-app-theme][data-color-scheme] .entry-sheet { width: min(440px,100%); grid-template-columns: minmax(0,1fr); }
+  .entry-cover { padding: 16px 28px 20px; height: 140px; align-content: center; }
+  .entry-print { width: 175px; aspect-ratio: 1.85; padding: 6px; }
+  .entry-seal { width: 34px; height: 34px; right: -6px; bottom: -5px; }
+  .entry-seal svg { width: 17px; height: 17px; }
+  .entry-cover figcaption { position: absolute; bottom: 6px; right: 10px; font-size: 10px; }
+  .entry-content { padding: 24px; gap: 18px; }
+  .entry-content .compact-login-brand-mark, .entry-content .compact-login-brand-mark svg { width: 24px; height: 24px; }
+}
+@media (max-height: 520px) and (max-width: 650px) { .entry-cover { display: none; } html:root[data-app-theme][data-color-scheme] .entry-sheet { min-height: 0; } }
+.entry-content > .compact-login-google { width: 100%; border: 1px solid var(--theme-accent); font-weight: 700; }
+.entry-content > .compact-login-divider { margin-block: -6px; }

@@ -1,3 +1,4 @@
+import { cloudDataOrigin } from '../../../contracts/cloud-data-origin';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createClient, type Session, type SupabaseClient, type User } from '@supabase/supabase-js';
 import { activeTrip, normalizeItinerary, normalizeTripIntelligence, stampReceiptForTrip } from '../domain/trip/normalize';
@@ -175,6 +176,7 @@ const rawUrl = String(import.meta.env.VITE_SUPABASE_URL || '').trim();
 const rawKey = String(import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
 
 let client: SupabaseClient | null = null;
+const resolvedDataOrigin = () => cloudDataOrigin(import.meta.env.VITE_CLOUD_DATA_ORIGIN, rawUrl);
 
 function withTimeout<T>(promise: PromiseLike<T>, ms = 30000): Promise<T> {
   return Promise.race([
@@ -580,8 +582,19 @@ export function isSupabaseConfigured(): boolean {
   return /^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(rawUrl) && rawKey.length > 20;
 }
 
-export function getSupabaseClient(): SupabaseClient | null {
+const sessionClients = new WeakMap<Session, SupabaseClient>();
+
+export function getSupabaseClient(session?: Session): SupabaseClient | null {
   if (!isSupabaseConfigured()) return null;
+  if (session) {
+    let scoped = sessionClients.get(session);
+    if (!scoped) {
+      const accessToken = session.access_token;
+      scoped = createClient(resolvedDataOrigin(), rawKey, { accessToken: async () => accessToken });
+      sessionClients.set(session, scoped);
+    }
+    return scoped;
+  }
   client ||= createClient(rawUrl, rawKey, {
     auth: {
       persistSession: true,
@@ -747,11 +760,12 @@ export function useSupabaseAuth() {
   }, [supabase]);
 
   const deleteUserAccount = useCallback(async () => {
-    if (!supabase) throw new Error('Supabase is not configured');
-    const { error: rpcError } = await supabase.rpc('delete_own_user_account');
+    const dataClient = session ? getSupabaseClient(session) : null;
+    if (!dataClient) throw new Error('Supabase session unavailable');
+    const { error: rpcError } = await dataClient.rpc('delete_own_user_account');
     if (rpcError) throw rpcError;
     await signOut();
-  }, [supabase, signOut]);
+  }, [session, signOut]);
 
   return {
     configured,
@@ -770,7 +784,7 @@ export function useSupabaseAuth() {
 }
 
 export async function ensureSupabaseProfile(session: Session, state: AppState): Promise<void> {
-  const supabase = getSupabaseClient();
+  const supabase = getSupabaseClient(session);
   if (!supabase) return;
   const user = session.user as User;
   const displayName = user.user_metadata?.full_name || user.user_metadata?.name || user.email?.split('@')[0] || 'Travel user';
@@ -827,7 +841,7 @@ async function upsertSupabaseAccountingPeople(
 }
 
 export async function pushSupabaseSettings(session: Session, state: AppState): Promise<void> {
-  const supabase = getSupabaseClient();
+  const supabase = getSupabaseClient(session);
   if (!supabase) return;
   await ensureSupabaseProfile(session, state);
   const { error } = await supabase
@@ -870,7 +884,7 @@ async function existingTripUuid(supabase: SupabaseClient, userId: string, trip?:
 }
 
 export async function upsertSupabaseTrip(session: Session, state: AppState, trip: TripProfile): Promise<TripProfile> {
-  const supabase = getSupabaseClient();
+  const supabase = getSupabaseClient(session);
   if (!supabase) return trip;
   await ensureSupabaseProfile(session, state);
   const userId = session.user.id;
@@ -1094,7 +1108,7 @@ async function findReceiptUuid(supabase: SupabaseClient, tripUuid: string, userI
 }
 
 export async function upsertSupabaseReceipt(session: Session, state: AppState, receipt: Receipt): Promise<Receipt> {
-  const supabase = getSupabaseClient();
+  const supabase = getSupabaseClient(session);
   if (!supabase) return receipt;
   const trip = state.trips?.find((candidate) => candidate.id === receipt.tripId) || activeTrip(state);
   await ensureSupabaseProfile(session, state);
@@ -1151,7 +1165,7 @@ export async function upsertSupabaseReceipt(session: Session, state: AppState, r
 }
 
 export async function archiveSupabaseReceipt(session: Session, state: AppState, receipt: Receipt): Promise<void> {
-  const supabase = getSupabaseClient();
+  const supabase = getSupabaseClient(session);
   if (!supabase) return;
   const trip = (receipt.tripId ? state.trips?.find((candidate) => candidate.id === receipt.tripId) : undefined) || activeTrip(state);
   const tripUuid = cleanUuid(trip?.supabaseId) || await existingTripUuid(supabase, session.user.id, trip);
@@ -1176,7 +1190,7 @@ export async function archiveSupabaseReceipt(session: Session, state: AppState, 
 }
 
 export async function pullSupabaseData(session: Session, state: AppState): Promise<SupabasePullResult> {
-  const supabase = getSupabaseClient();
+  const supabase = getSupabaseClient(session);
   if (!supabase) return { trips: [], receipts: [], tombstones: [] };
   await ensureSupabaseProfile(session, state);
   const [profileResult, tripsResult] = await Promise.all([
@@ -1257,7 +1271,7 @@ export async function createSupabaseTripInvite(
   trip: TripProfile,
   invite: TripSharingInviteDraft,
 ): Promise<TripInviteSummary> {
-  const supabase = getSupabaseClient();
+  const supabase = getSupabaseClient(session);
   if (!supabase) throw new Error('Supabase is not configured');
   const syncedTrip = cleanUuid(trip.supabaseId) ? trip : await upsertSupabaseTrip(session, state, trip);
   const tripUuid = cleanUuid(syncedTrip.supabaseId);
@@ -1283,7 +1297,7 @@ export async function createSupabaseTripInvite(
 }
 
 export async function acceptSupabaseTripInvite(session: Session, token: string): Promise<{ tripId: string; role: TripMemberRole; status: string }> {
-  const supabase = getSupabaseClient();
+  const supabase = getSupabaseClient(session);
   if (!supabase) throw new Error('Supabase is not configured');
   if (!hasSupabaseSession(session)) throw new Error('Supabase session unavailable');
   const { data, error } = await supabase.rpc('accept_trip_invite', { p_token: token });
@@ -1293,23 +1307,23 @@ export async function acceptSupabaseTripInvite(session: Session, token: string):
   return { tripId: String(row?.trip_id || ''), role: cleanMemberRole(row?.role), status: String(row?.status || 'accepted') };
 }
 
-export async function revokeSupabaseTripInvite(_session: Session, inviteId: string): Promise<void> {
-  const supabase = getSupabaseClient();
+export async function revokeSupabaseTripInvite(session: Session, inviteId: string): Promise<void> {
+  const supabase = getSupabaseClient(session);
   if (!supabase) throw new Error('Supabase is not configured');
   const { error } = await supabase.rpc('revoke_trip_invite', { p_invite_id: inviteId });
   if (error) throw error;
 }
 
-export async function updateSupabaseTripMemberRole(_session: Session, trip: TripProfile, userId: string, role: Exclude<TripMemberRole, 'owner'>): Promise<void> {
-  const supabase = getSupabaseClient();
+export async function updateSupabaseTripMemberRole(session: Session, trip: TripProfile, userId: string, role: Exclude<TripMemberRole, 'owner'>): Promise<void> {
+  const supabase = getSupabaseClient(session);
   const tripUuid = cleanUuid(trip.supabaseId);
   if (!supabase || !tripUuid) throw new Error('Supabase trip id missing');
   const { error } = await supabase.rpc('update_trip_member_role', { p_trip_id: tripUuid, p_user_id: userId, p_role: role });
   if (error) throw error;
 }
 
-export async function removeSupabaseTripMember(_session: Session, trip: TripProfile, userId: string): Promise<void> {
-  const supabase = getSupabaseClient();
+export async function removeSupabaseTripMember(session: Session, trip: TripProfile, userId: string): Promise<void> {
+  const supabase = getSupabaseClient(session);
   const tripUuid = cleanUuid(trip.supabaseId);
   if (!supabase || !tripUuid) throw new Error('Supabase trip id missing');
   const { error } = await supabase.rpc('remove_trip_member', { p_trip_id: tripUuid, p_user_id: userId });

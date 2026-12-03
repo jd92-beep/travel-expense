@@ -1,3 +1,4 @@
+const {installPersonalAi} = require('./helpers/personal-ai.cjs');
 const { test, expect } = require('@playwright/test');
 const ORIGIN = process.env.COMPACT_TEST_ORIGIN || 'http://127.0.0.1:8903';
 const APP = `${ORIGIN}/travel-expense/compact/`;
@@ -7,7 +8,8 @@ const savedCafe = { id: 'tokyo-cafe', sourceId: 'cafe-source', supabaseId: '1111
 test.use({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce', timezoneId: 'Asia/Hong_Kong' });
 
 async function seed(page, receipts = [], statePatch = {}) {
-  await page.route('**/*', route => new URL(route.request().url()).origin === ORIGIN ? route.continue() : route.abort());
+  await installPersonalAi(page,['openrouter'],false);
+  await page.route('**/*', route => new URL(route.request().url()).origin === ORIGIN ? route.fallback() : route.abort());
   await page.clock.setFixedTime(new Date('2026-10-20T04:00:00Z'));
   await page.addInitScript(({ receipts, otherReceipt, statePatch }) => {
     window.__disable_supabase_configured = true;
@@ -38,29 +40,39 @@ async function openReceipt(page, name) {
   return page.getByRole('dialog', { name: '編輯紀錄' });
 }
 
-test('partially saved batches retain selected incomplete rows for correction', async ({ page }) => {
-  await seed(page);
-  await page.route('**/openrouter/json', route => route.fulfill({ status: 200, json: { ok: true, data: [
-    { store: '完成午餐', date: '2026-10-20', total: 1000, currency: 'JPY', category: 'food', payment: 'cash' },
-    { store: '待補日期咖啡', date: '', total: 500, currency: 'JPY', category: 'food', payment: 'cash' },
-  ] } }));
-  await page.getByRole('button', { name: 'Email', exact: true }).click();
-  await page.getByPlaceholder('貼 booking confirmation / email 文字').fill('午餐及咖啡收據');
-  await page.getByRole('button', { name: '解析文字' }).click();
-  await expect(page.locator('.batch-item')).toHaveCount(2);
-  await page.getByRole('button', { name: /全部儲存/ }).click();
-  await expect(page.locator('.batch-item')).toHaveCount(1);
-  const remaining = page.locator('.batch-item');
-  await expect(remaining.getByLabel('店名', { exact: true })).toHaveValue('⏳ 待補日期咖啡');
-  await remaining.getByLabel('日期', { exact: true }).fill('2026-10-20');
-  await page.getByRole('button', { name: /全部儲存/ }).click();
-  await expect(page.locator('.batch-item')).toHaveCount(0);
-  expect((await saved(page)).receipts.filter(r => r.store.includes('完成午餐'))).toHaveLength(1);
-  expect((await saved(page)).receipts.filter(r => r.store.includes('待補日期咖啡'))).toHaveLength(1);
-});
+for (const [size, mask] of [[2, 2], [5, 13], [7, 72]]) {
+  test('partially saved batches retain selected incomplete rows for correction (' + size + ' rows)', async ({ page }) => {
+    await seed(page);
+    const dates = '2026-10-20';
+    const rows = Array.from({ length: size }, (_, i) => ({ store: '測試餐點 ' + i,
+      date: mask & (1 << i) ? '' : dates, total: 12.25 + i, currency: 'HKD', category: 'food', payment: 'cash' }));
+    await page.route('**/openrouter/json', route => route.fulfill({ json: { ok: true, data: rows } }));
+    await page.getByRole('button', { name: 'Email', exact: true }).click();
+    await page.getByPlaceholder('貼 booking confirmation / email 文字').fill('午餐及咖啡收據');
+    await page.getByRole('button', { name: '解析文字' }).click();
+    const review = page.locator('.batch-item');
+    await expect(review).toHaveCount(size);
+    const incomplete = rows.filter(r => !r.date);
+    const complete = rows.filter(r => r.date);
+    await page.getByRole('button', { name: /全部儲存/ }).click();
+    await expect(review).toHaveCount(incomplete.length);
+    const own = async () => (await saved(page)).receipts.filter(r => r.store.includes('測試餐點'));
+    await expect.poll(async () => (await own()).map(r => r.total).sort((a, b) => a - b)).toEqual(complete.map(r => r.total));
+    for (const [index, item] of incomplete.entries()) {
+      await expect(review.nth(index).getByLabel('店名', { exact: true })).toHaveValue('⏳ ' + item.store);
+      await review.nth(index).getByLabel('日期', { exact: true }).fill(dates);
+    }
+    await page.getByRole('button', { name: /全部儲存/ }).click();
+    await expect(review).toHaveCount(0);
+    const savedRows = await own();
+    expect(savedRows.map(r => r.total).sort((a, b) => a - b)).toEqual(rows.map(r => r.total));
+    expect(new Set(savedRows.map(r => r.id)).size).toBe(size);
+    expect(savedRows.every(r => r.tripId === 'entry-tokyo' && r.date === dates)).toBe(true);
+  });
+}
 
-for (const switchTrip of [false, true]) {
-  test(`delayed OCR ${switchTrip ? 'cannot populate another trip' : 'still completes after same-trip tab navigation'}`, async ({ page }) => {
+for (const switches of [0, 1, 2, 3]) {
+  test(`delayed OCR ${switches ? 'cannot populate another trip' : 'still completes after same-trip tab navigation'} (${switches} switches)`, async ({ page }) => {
     await seed(page);
     let release;
     let requested;
@@ -73,15 +85,15 @@ for (const switchTrip of [false, true]) {
     await page.locator('#scan-camera-input').setInputFiles({ name: 'delayed.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=', 'base64') });
     await requestSeen;
     await page.getByLabel('主要分頁').getByRole('button', { name: '紀錄', exact: true }).click();
-    if (switchTrip) {
+    for (let i = 0; i < switches; i++) {
       await page.locator('.journey-trip-trigger:visible').click();
-      await page.getByRole('button', { name: /大阪 · 隔離測試/ }).click();
+      await page.getByRole('button', { name: i % 2 ? /東京 · 記帳測試/ : /大阪 · 隔離測試/ }).click();
     }
     const response = page.waitForResponse('**/openrouter/json');
     release();
     await response;
     await expect(page.locator('.global-ocr-floating-badge')).toHaveCount(0);
-    if (switchTrip) {
+    if (switches) {
       await expect(page.getByRole('dialog', { name: '編輯紀錄' })).toHaveCount(0);
       expect((await saved(page)).receipts.filter(r => r.store === '延遲東京收據')).toHaveLength(0);
     } else {

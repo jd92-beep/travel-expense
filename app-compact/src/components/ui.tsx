@@ -1,14 +1,9 @@
-import type { ButtonHTMLAttributes, CSSProperties, ReactNode } from 'react';
+import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { Loader2 } from 'lucide-react';
 import { cn } from '../lib/cn';
-import { BlurFade } from './ui/blur-fade';
-import { BorderBeam } from './ui/border-beam';
-import { MagicCard } from './ui/magic-card';
-import { RippleButton } from './ui/ripple-button';
 import { Button as StatefulButtonBase } from './ui/stateful-button';
-import { ShineBorder } from './ui/shine-border';
 
 const glassSurface = cva('glass-card liquid-surface', {
   variants: {
@@ -28,7 +23,8 @@ export function GlassCard({
   className = '',
   tone = 'default',
   children,
-}: {
+  ...attributes
+}: HTMLAttributes<HTMLElement> & {
   as?: 'section' | 'article' | 'div';
   className?: string;
   tone?: VariantProps<typeof glassSurface>['tone'];
@@ -36,7 +32,7 @@ export function GlassCard({
 }) {
   const Tag = as;
   return (
-    <Tag className={cn(glassSurface({ tone }), className)}>
+    <Tag {...attributes} className={cn(glassSurface({ tone }), className)}>
       {children}
     </Tag>
   );
@@ -55,18 +51,6 @@ export function Reveal({
   lowCost?: boolean;
 }) {
   return <div className={className}>{children}</div>;
-}
-
-export function ActionRippleButton({
-  className,
-  children,
-  ...props
-}: ButtonHTMLAttributes<HTMLButtonElement>) {
-  return (
-    <RippleButton className={cn('magic-ripple-button', className)} rippleColor="rgba(255,255,255,.74)" {...props}>
-      {children}
-    </RippleButton>
-  );
 }
 
 export function StatefulActionButton({
@@ -103,19 +87,35 @@ export function SegmentedControl<T extends string>({
   options,
   onChange,
   ariaLabel,
+  disabled = false,
 }: {
   value: T;
   options: Array<{ value: T; label: string; icon?: ReactNode }>;
   onChange: (value: T) => void;
   ariaLabel: string;
+  disabled?: boolean;
 }) {
   return (
     <div className="segmented-control" role="tablist" aria-label={ariaLabel}>
-      {options.map((option) => (
+      {options.map((option, index) => (
         <button
           key={option.value}
           type="button"
           role="tab"
+          disabled={disabled}
+          tabIndex={value === option.value ? 0 : -1}
+          onKeyDown={event => {
+            const last = options.length - 1;
+            const targets: Record<string, number> = {
+              ArrowLeft: (index + last) % options.length,
+              ArrowRight: (index + 1) % options.length,
+              Home: 0,
+              End: last,
+            };
+            if (!Object.prototype.hasOwnProperty.call(targets, event.key)) return;
+            event.preventDefault();
+            event.currentTarget.parentElement?.querySelectorAll('button')[targets[event.key]]?.focus();
+          }}
           aria-selected={value === option.value}
           className={value === option.value ? 'active' : ''}
           onClick={() => onChange(option.value)}
@@ -130,35 +130,6 @@ export function SegmentedControl<T extends string>({
 
 export function ActionSheet({ children }: { children: ReactNode }) {
   return <div className="action-sheet">{children}</div>;
-}
-
-export function TimelineRail({
-  children,
-  className,
-  style,
-}: {
-  children: ReactNode;
-  className?: string;
-  style?: CSSProperties;
-}) {
-  return (
-    <div className={cn('timeline-rail', className)} style={style}>
-      <div className="timeline-rail-beam" aria-hidden="true">
-        <span className="timeline-rail-track" />
-        <span className="timeline-rail-fill" />
-        <span className="timeline-rail-sweep" />
-        <BorderBeam
-          className="timeline-rail-border-beam"
-          size={58}
-          duration={5.8}
-          colorFrom="#C23B5E"
-          colorTo="#D4A843"
-          borderWidth={2}
-        />
-      </div>
-      {children}
-    </div>
-  );
 }
 
 export function LoadingState({ label = '載入中' }: { label?: string }) {
@@ -230,10 +201,3 @@ export function Toast({
   if (dismissed) return null;
   return <div className={`toast ${tone}`} role="status">{children}</div>;
 }
-
-// Re-export Magic UI text components
-export { TextAnimate } from './ui/text-animate';
-export { AuroraText } from './ui/aurora-text';
-export { HyperText } from './ui/hyper-text';
-export { SparklesText } from './ui/sparkles-text';
-export { AnimatedGradientText } from './ui/animated-gradient-text';

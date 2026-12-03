@@ -24,13 +24,6 @@
 .visual-icon-sm { width: 24px; height: 24px; border-radius: 999px; }
 .visual-icon-md { width: 48px; height: 48px; border-radius: 999px; }
 .visual-icon-lg { width: 52px; height: 52px; border-radius: 999px; }
-.inline-visual-icon {
-  margin-right: 6px;
-  vertical-align: -2px;
-}
-.row-badge {
-  margin-left: 6px;
-}
 
 .avatar-wrap {
   display: inline-flex;

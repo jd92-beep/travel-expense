@@ -1,3 +1,4 @@
+const {installPersonalAi} = require('./helpers/personal-ai.cjs');
 const { test, expect } = require('@playwright/test');
 const ORIGIN = process.env.COMPACT_TEST_ORIGIN || 'http://localhost:8903';
 const BASE = `${ORIGIN}/travel-expense/compact/`;
@@ -27,6 +28,7 @@ async function setup(page, settings = {}, respond) {
     localStorage.setItem('boss-japan-tracker:credential-session:v1',JSON.stringify({credentialSession:'disposable-model-smoke',credentialSessionExpiresAt:Date.now()+3600000}));
     localStorage.setItem('boss-japan-tracker',JSON.stringify({lastTab:'scan',receipts:[],scanModel:'auto',voiceModel:'auto',emailModel:'auto',tripUpdateModel:'auto',aiTranslationLanguage:'yue-HK',...settings}));
   },settings);
+  await installPersonalAi(page,['openrouter','opencode','kimi','google','volcano','mimo'],false);
   await page.goto(`${BASE}#${settings.lastTab || 'scan'}`);
   return calls;
 }
@@ -80,8 +82,8 @@ test('new-trip parsing excludes old context and metadata even for matching dates
   expect(trip.itinerary[0].dayId).not.toBe(second.result.trip.itinerary[0].dayId);
   expect(trip.itinerary[0].spots[0].spotId).not.toBe(second.result.trip.itinerary[0].spots[0].spotId);
   for(const call of calls){
-    expect(call.prompt).toContain('FULL REPLACEMENT');
-    for(const old of ['OLD_PRIVATE_TRIP','OLD_HOTEL','OLD_BREAKFAST','OLD_SECOND_DAY',oldTrip.id])expect(call.prompt).not.toContain(old);
+    expect(call.input.intent).toBe('full');
+    for(const old of ['OLD_PRIVATE_TRIP','OLD_HOTEL','OLD_BREAKFAST','OLD_SECOND_DAY',oldTrip.id])expect(JSON.stringify(call.input)).not.toContain(old);
   }
 });
 
@@ -89,8 +91,8 @@ test('Settings parser still merges partial updates and retains the existing trip
   const calls=await setup(page,{},()=>({data:{trip:newSeoulTrip}}));
   const r=await library(page,{kind:'trip',state:{...oldTripState,tripUpdateModel:NEM}});
   expect(r.error).toBeUndefined();
-  expect(calls[0].prompt).toContain('PARTIAL UPDATE');
-  expect(calls[0].prompt).toContain('OLD_SECOND_DAY');
+  expect(calls[0].input.intent).toBe('partial');
+  expect(JSON.stringify(calls[0].input)).toContain('OLD_SECOND_DAY');
   const trip=r.result.trip;
   expect(trip.id).toBe(oldTrip.id);expect(trip.supabaseId).toBe(oldTrip.supabaseId);
   expect(trip.budget).toBe(oldTrip.budget);expect(trip.itinerary).toHaveLength(2);
@@ -128,7 +130,7 @@ test('Welcome Guide creates an independent trip from AI while preserving the old
   expect(fresh.id).not.toBe(oldTrip.id);expect(fresh.itinerary).toHaveLength(1);
   expect(fresh.itinerary[0].spots.map(s=>s.name)).toEqual(['NEW_SHOW']);
   expect(stored.trips.find(t=>t.id===oldTrip.id).itinerary).toMatchObject(oldTrip.itinerary);
-  expect(calls[0].prompt).not.toContain('OLD_PRIVATE_TRIP');
+  expect(JSON.stringify(calls[0].input)).not.toContain('OLD_PRIVATE_TRIP');
 });
 
 test('Welcome Guide does not offer the old trip as a successful analysis after providers fail',async({page})=>{
@@ -183,7 +185,7 @@ test('selected image model keeps translation, unknown payment and dollar cents i
   await expect(page.locator('select').filter({has:page.locator('option[value="credit"]')})).toHaveValue('');
   expect(calls).toHaveLength(1);expect(calls[0]).toMatchObject({provider:'openrouter',model:'meta/muse-spark-1.3-contributor',kind:'scan'});
   expect(calls[0].outputLanguage).toBe('yue-HK');
-  expect(calls[0].prompt).toContain('香港繁體廣東話');
+  expect(calls[0].outputLanguage).toBe('yue-HK');
   await page.getByRole('button',{name:/儲存|保存/}).last().click();
   await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem('boss-japan-tracker')).receipts.length)).toBe(1);
   const row=await page.evaluate(()=>JSON.parse(localStorage.getItem('boss-japan-tracker')).receipts[0]);
@@ -198,7 +200,7 @@ test('voice, email and itinerary use the exact selected nested ID',async({page})
   expect(calls.map(c=>[c.provider,c.model,c.kind])).toEqual([
     ['opencode','space-bunny-free','voice'],['openrouter','qwen/qwen3.7-flash','email'],['openrouter','nvidia/nemotron-3-super-120b-a12b:free','trip']
   ]);
-  expect(calls[0].prompt).toContain('HANA8');expect(calls[1].prompt).toContain('HANA8');
+  expect(JSON.stringify(calls[0].input)).toContain('HANA8');expect(JSON.stringify(calls[1].input)).toContain('HANA8');
 });
 test('every default feature uses only DeepSeek 1017',async({page})=>{
   const calls=await setup(page);
@@ -259,7 +261,7 @@ test('Supabase authentication can use the selected model without a broker passwo
   page.on('request',request=>{if(new URL(request.url()).pathname==='/openrouter/json')headers=request.headers();});
   const r=await library(page,{kind:'email',state:{emailModel:NEM,credentialSession:'',credentialSessionExpiresAt:0}});
   expect(r.error).toBeUndefined();expect(calls).toHaveLength(1);
-  expect(headers['x-supabase-auth']).toBe('Bearer disposable-auth-token');
+  expect(headers['x-supabase-auth']).toBe('Bearer '+await page.evaluate(()=>window.aiFixtureSession.access_token));
   expect(headers['x-travel-session']).toBeUndefined();
 });
 test('failed selected photo extraction leaves a blank manual draft without guessing from its filename',async({page})=>{

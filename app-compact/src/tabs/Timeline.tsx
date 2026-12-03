@@ -1,11 +1,10 @@
+import { itineraryLeg } from '../lib/journeyTools';
 import { createPortal } from 'react-dom';
 import type { CSSProperties, Dispatch, FormEvent, SetStateAction } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeftRight, ArrowDownUp, CalendarDays, Home, MapPin, PencilLine, Plus, ReceiptText, RotateCcw, Trash2, Settings } from 'lucide-react';
-import { ActionSheet, GlassCard, Reveal, StatusPill, TimelineRail, Toast } from '../components/ui';
-import { MagicCard } from '../components/ui/magic-card';
-import { ShineBorder } from '../components/ui/shine-border';
-import { applyItineraryEdit, categoryById, compareSpotsByTime, dayLooseReceipts, fmt, getItinerary, getReceiptHkdAmount, getReceiptTripAmount, getResolvedTripCurrency, getScheduleSpots, mapsUrl, safeExternalUrl, setItineraryOverride, swapItineraryDays, todayForReceipts } from '../lib/domain';
+import { ArrowLeftRight, ArrowDownUp, CalendarDays, Check, Home, MapPin, PencilLine, Plus, ReceiptText, RotateCcw, Trash2, Settings } from 'lucide-react';
+import { ActionSheet, GlassCard, StatusPill, Toast } from '../components/ui';
+import { applyItineraryEdit, categoryById, compareSpotsByTime, fmt, getItinerary, getReceiptHkdAmount, getReceiptTripAmount, getResolvedTripCurrency, getScheduleSpots, mapsUrl, safeExternalUrl, setItineraryOverride, swapItineraryDays, todayForReceipts } from '../lib/domain';
 import { activeTrip, scopedReceiptsForTrip } from '../domain/trip/normalize';
 import { currencyPrefix } from '../lib/currency';
 import type { SyncEngineState, AppState, ItineraryDay, ItinerarySpot, Receipt } from '../lib/types';
@@ -19,7 +18,8 @@ import travelAiAtlas from '../assets/atmosphere/travel-ai-atlas.webp';
 import '../styles/timeline.css';
 import { JourneyMap } from '../components/journey/JourneyMap';
 import { TripTools } from '../components/journey/TripTools';
-import { clockLabel, endLabel, freeMinutes, dayAxisMinute, spotDuration, durationLabel, placeIdentity } from '../lib/plannerLayout';
+import { clockLabel, endLabel, freeMinutes, dayAxisMinute, scheduleCursor, stopStartMs, spotDuration, durationLabel, placeIdentity } from '../lib/plannerLayout';
+import { ScheduleRail } from '../components/journey/ScheduleRail';
 import { DayRail } from '../components/journey/DayRail';
 import { useTripTheme } from '../theme/tripTheme';
 import { JourneyCover } from '../components/journey/JourneyCover';
@@ -45,7 +45,21 @@ type TimelineLiveContext = {
   nextLabel: string;
 };
 
-export function Timeline({ state, setState, onOpen, scope = 'local', plannerView = 'schedule', onPlannerView, onExpenses, syncState, onSettings = () => { location.hash = 'settings'; } }: { state: AppState; setState: Dispatch<SetStateAction<AppState>>; onOpen: (receipt: Receipt) => void; scope?: string; onExpenses?: () => void; syncState?: SyncEngineState; onSettings?: (section: string) => void; plannerView?: PlannerView; onPlannerView?: (view: PlannerView) => void }) {
+export function Timeline({ state, setState, onOpen, selectedDate, onSelectDate, scope = 'local', plannerView = 'schedule', onPlannerView, onExpenses, syncState, onSettings = () => { location.hash = 'settings'; }, toolsOpen, onCloseTools }: {
+  selectedDate?: string;
+  onSelectDate: (date: string) => void;
+  state: AppState;
+  setState: Dispatch<SetStateAction<AppState>>;
+  onOpen: (receipt: Receipt) => void;
+  scope?: string;
+  onExpenses?: () => void;
+  syncState?: SyncEngineState;
+  onSettings?: (section: string) => void;
+  plannerView?: PlannerView;
+  onPlannerView?: (view: PlannerView) => void;
+  toolsOpen: boolean;
+  onCloseTools: () => void;
+}) {
   // getItinerary normalizes + canonicalizes on every call, so memoize it on the state slices
   // it actually reads (trips / customItinerary / activeTripId / tripDateRange / tripName /
   // tripCurrency). Without this the per-day memo below never hits and every keystroke in the
@@ -58,17 +72,17 @@ export function Timeline({ state, setState, onOpen, scope = 'local', plannerView
   // Reuse the memoized itinerary instead of letting todayForReceipts re-run getItinerary.
   const pocket = useTripTheme().theme.id === 'pocket_planner';
   const today = todayForReceipts(state, itinerary);
-  const [selectedDate, setSelectedDate] = useState(() => itinerary.find(day => day.date === today)?.date || itinerary[0]?.date || '');
   const [calendarJump, setCalendarJump] = useState(0);
   const [showAllDays, setShowAllDays] = useState(false);
-  const selectedDay = itinerary.find(day => day.date === selectedDate) || itinerary[0];
+  const selectedDay = itinerary.find(day => day.date === selectedDate) || itinerary.find(day => day.date === today) || itinerary[0];
   const [selectedPlace, setSelectedPlace] = useState('');
   const [dayDirection, setDayDirection] = useState(1);
-  const selectDay = (date: string) => { setDayDirection(date >= selectedDate ? 1 : -1); setSelectedDate(date); setSelectedPlace(''); setShowAllDays(false); };
+  const selectDay = (date: string) => { setDayDirection(date >= (selectedDay?.date || '') ? 1 : -1); onSelectDate(date); setSelectedPlace(''); setShowAllDays(false); };
   const jumpToDay = (date: string) => { selectDay(date); if (plannerView === 'calendar') setCalendarJump(value => value + 1); };
   const selectPlace = (day: ItineraryDay, spot: ItinerarySpot, index: number) => { if (day.date !== selectedDay?.date) selectDay(day.date); setSelectedPlace(placeIdentity(spot, index)); };
   const resolvedTripCurrency = getResolvedTripCurrency(state, activeTrip(state));
   const tripPrefix = currencyPrefix(resolvedTripCurrency);
+  const [preview,setPreview] = useState<{day:string; at:number} | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [editing, setEditing] = useState<{ date: string; idx: number; original: ItinerarySpot; draft?: boolean } | null>(null);
   const [dayReceipts, setDayReceipts] = useState<string | null>(null);
@@ -95,24 +109,37 @@ export function Timeline({ state, setState, onOpen, scope = 'local', plannerView
   // instead, so they live in a separate cheap memo below — otherwise every minute tick re-ran
   // the per-day receipt scans and currency conversion for the whole trip.
   const perDayBase = useMemo(() => {
+    const receiptsByDate = new Map<string, Receipt[]>();
+    for (const receipt of tripReceipts) {
+      const sameDay = receiptsByDate.get(receipt.date);
+      if (sameDay) sameDay.push(receipt);
+      else receiptsByDate.set(receipt.date, [receipt]);
+    }
     return itinerary.map((day) => {
-      const spots = getScheduleSpots(state, day, tripReceipts);
+      const dayReceiptsAll = receiptsByDate.get(day.date) || [];
+      const spots = getScheduleSpots(state, day, dayReceiptsAll);
       // All of the day's receipts — including the ones backing lodging/transport spots —
       // so the headline day-spend figure matches what was actually spent that day
       // (converted to the trip currency).
-      const dayReceiptsAll = tripReceipts.filter((r) => r.date === day.date);
       const tripTotal = dayReceiptsAll.reduce((sum, r) => sum + getReceiptTripAmount(r, state, resolvedTripCurrency), 0);
       const hkdTotal = dayReceiptsAll.reduce((sum, r) => sum + getReceiptHkdAmount(r, state), 0);
-      return { day, spots, dayReceipts: dayReceiptsAll, tripTotal, hkdTotal };
+      return { day, spots, starts: spots.map(spot => stopStartMs(day, spot)), dayReceipts: dayReceiptsAll, tripTotal, hkdTotal };
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [itinerary, tripReceipts, state.receipts, state.itineraryOverrides, state.trips, state.activeTripId, state.rateTable, state.rate, resolvedTripCurrency]);
   const perDayTimeline = useMemo(() => {
-    return perDayBase.map((entry) => ({
+    return perDayBase.map(entry => {
+      const timed = entry.starts.filter((time): time is number => time !== null);
+      const min = Math.min(...timed), max = Math.max(...timed);
+      const previewing = preview?.day === entry.day.date && Number.isFinite(min) && max > min;
+      const at = previewing ? Math.min(max, Math.max(min, preview.at)) : nowTick;
+      return { min,max,at,previewing,
       ...entry,
-      rail: timelineRailMetrics(entry.day.date, entry.day.timezone, entry.spots, nowTick, tripWindow),
-    }));
-  }, [perDayBase, nowTick, tripWindow]);
+      rail: timelineRailMetrics(entry.day, at, tripWindow),
+      cursor: scheduleCursor(entry.starts, at),
+      };
+    });
+  }, [perDayBase, nowTick, tripWindow, preview]);
   const perDayTimelineByDate = useMemo(() => {
     const map = new Map<string, (typeof perDayTimeline)[number]>();
     for (const entry of perDayTimeline) map.set(entry.day.date, entry);
@@ -125,8 +152,17 @@ export function Timeline({ state, setState, onOpen, scope = 'local', plannerView
   const travelAtlasStyle = { '--travel-ai-atlas': `url(${travelAiAtlas})` } as CSSProperties;
   const liveContext = timelineLiveContext(itinerary, nowTick, tripWindow, perDayTimelineByDate);
   useEffect(() => {
-    const timer = window.setInterval(() => setNowTick(Date.now()), 60 * 1000);
-    return () => window.clearInterval(timer);
+    let timer: number;
+    const tick = () => {
+      clearTimeout(timer);
+      if (document.hidden) return;
+      const time = Date.now();
+      setNowTick(time);
+      timer = window.setTimeout(tick, 60000 - time % 60000);
+    };
+    tick();
+    document.addEventListener('visibilitychange', tick);
+    return () => { clearTimeout(timer); document.removeEventListener('visibilitychange', tick); };
   }, []);
 
   function goToCurrentStop() {
@@ -302,6 +338,7 @@ export function Timeline({ state, setState, onOpen, scope = 'local', plannerView
       || String(data.get('type') || 'other') !== (editing.original.type || 'other')
       || String(data.get('note') || '') !== (editing.original.note || '')
       || String(data.get('address') || '') !== (editing.original.address || '')
+      || String(data.get('bookingRef') || '') !== (editing.original.bookingRef || '')
       || (moveDate !== null && String(moveDate) !== editing.date);
   };
 
@@ -349,7 +386,7 @@ export function Timeline({ state, setState, onOpen, scope = 'local', plannerView
       </section>}
       {pocket && <div className="pocket-trip-summary">
         <div><small>{itinerary[0]?.date.slice(0, 4)} · {itinerary.length} 日</small><h2>{activeTrip(state).name}</h2></div>
-        <div><strong>{perDayTimeline.reduce((count, entry) => count + entry.spots.length, 0)}</strong><small>已安排站點</small></div>
+        <div><strong>{perDayTimeline.reduce((count, entry) => count + entry.spots.length, 0)}</strong><small>個行程點</small></div>
       </div>}
       {pocket && <nav className="pocket-sections" aria-label="旅程分類">
         <button type="button" aria-pressed={plannerView !== 'checklist'} onClick={() => onPlannerView?.('schedule')}>行程規劃</button>
@@ -369,19 +406,19 @@ export function Timeline({ state, setState, onOpen, scope = 'local', plannerView
       </>}
       {['schedule', 'calendar', 'route'].includes(plannerView) && !(pocket && plannerView === 'calendar') && <DayRail pocket={pocket} days={itinerary} selected={selectedDay?.date || ''} onSelect={jumpToDay} />}
       <div className="planner-connected-layout"><div className="planner-schedule-pane" style={{ '--day-direction': dayDirection } as CSSProperties}>
-      <JourneyPlanner pocket={pocket} days={itinerary} calendarJump={calendarJump} selectedPlace={selectedPlace} onSelectPlace={selectPlace} state={state} setState={setState} scope={scope} view={plannerView} onViewChange={view => onPlannerView?.(view)} selectedDay={selectedDay} onSelectDay={jumpToDay} onEditDay={openDayEditor} onEditSpot={(date, idx, original) => setEditing({ date, idx, original })} scheduleActions={<div className="journey-day-view-options"><button className="journey-text-action" type="button" aria-pressed={showAllDays} onClick={() => setShowAllDays(value => !value)}>{showAllDays ? '只看選定日子' : '顯示全部日子'}</button>{itinerary.some(day => day.date === today) && <button className="journey-text-action" type="button" onClick={() => selectDay(today)}>回到今日</button>}</div>} />
+      <JourneyPlanner pocket={pocket} days={itinerary} schedule={perDayBase} calendarJump={calendarJump} selectedPlace={selectedPlace} onSelectPlace={selectPlace} state={state} setState={setState} scope={scope} view={plannerView} onViewChange={view => onPlannerView?.(view)} selectedDay={selectedDay} onSelectDay={jumpToDay} onEditSpot={(date, idx, original) => setEditing({ date, idx, original })} scheduleActions={<div className="journey-day-view-options"><button className="journey-text-action" type="button" aria-pressed={showAllDays} onClick={() => setShowAllDays(value => !value)}>{showAllDays ? '只看選定日子' : '顯示全部日子'}</button>{itinerary.some(day => day.date === today) && <button className="journey-text-action" type="button" onClick={() => selectDay(today)}>回到今日</button>}</div>} />
       {plannerView === 'schedule' && !itinerary.length && <div className="journey-empty"><CalendarDays size={32} /><h2>未有每日行程</h2><p>匯入旅行安排，開始規劃每日路線。</p><a className="primary" href="#settings">去設定匯入行程</a></div>}
 
-      {plannerView === 'schedule' && perDayTimeline.filter(entry => showAllDays || entry.day.date === selectedDay?.date).map(({ day, spots, dayReceipts: daySpend, tripTotal, hkdTotal, rail }) => {
+      {plannerView === 'schedule' && perDayTimeline.filter(entry => showAllDays || entry.day.date === selectedDay?.date).map(({ day, spots, dayReceipts: daySpend, tripTotal, hkdTotal, rail, cursor,min,max,at,previewing }) => {
         const dayDate = new Date(`${day.date}T00:00:00`);
         const dayDateValid = !Number.isNaN(dayDate.getTime());
         const dayDateNumber = dayDateValid ? String(dayDate.getDate()) : String(day.day);
         const dayMonth = dayDateValid ? `${dayDate.getMonth() + 1}月` : '';
         const dayWeekday = dayDateValid ? zhWeekdayShortFmt.format(dayDate) : '';
+        const sliderTime = Math.min(max, Math.max(min, at));
         return (
         <div key={day.date} className="timeline-day-reveal planner-day-enter" tabIndex={pocket ? 0 : undefined} role={pocket ? 'region' : undefined} aria-label={pocket ? `第 ${day.day} 天時間軸` : undefined}>
         <GlassCard className={`timeline-day ${day.date === today ? 'today' : ''}`} data-date={day.date}>
-          <span className="timeline-day-anchor" data-date={day.date} hidden />
           <div className="section-head timeline-day-head">
             <div className="timeline-day-title">
               <span className="timeline-preview-date-badge" aria-hidden="true">
@@ -410,14 +447,15 @@ export function Timeline({ state, setState, onOpen, scope = 'local', plannerView
               )}
             </div>
           </div>
-          <TimelineRail className={[rail.isToday ? 'is-today' : '', rail.isOutsideTrip ? 'is-outside-trip' : ''].filter(Boolean).join(' ')} style={timelineRailStyle(rail)}>
-            {rail.isToday && (
-              <span className="timeline-now-marker" aria-hidden="true">
-                <span>{rail.label}</span>
-              </span>
-            )}
+          {max > min && <div className="schedule-preview" style={{ '--preview-progress': `${100 * (sliderTime - min) / (max - min)}%` } as CSSProperties}>
+            <label htmlFor={'preview-'+day.date}>預覽時間 <output>{previewing ? rail.label : '實時'}</output></label>
+            <input id={'preview-'+day.date} type="range" min={min} max={max} step={60000} value={sliderTime}
+              aria-valuetext={rail.label} onChange={event=>setPreview({day:day.date,at:Number(event.target.value)})}/>
+            <button type="button" aria-pressed={!previewing} onClick={()=>setPreview(null)}>實時</button>
+          </div>}
+          <ScheduleRail stops={spots} cursor={cursor} {...rail}>
             {spots.map((spot, idx) => {
-              const progress = timelineProgress(day, nowPartsForZone(nowTick, normalizeTimelineTimezone(day.timezone)), spots, idx);
+              const progress = timelineProgress(day, nowPartsForZone(at, normalizeTimelineTimezone(day.timezone)), spots, idx);
               const stateLabel = timelineStateLabel(progress);
               const category = categoryById(spot.type);
               const startTime = clockLabel(spot.time);
@@ -426,7 +464,7 @@ export function Timeline({ state, setState, onOpen, scope = 'local', plannerView
               const gap = freeMinutes(day, spot, spots[idx + 1]);
               const stableKey = spotStableKey(day.date, spot, idx);
               return (
-              <div className="planner-stop-group" data-timed={!!startTime} key={stableKey}><article className={`timeline-event ${progress}${(selectedPlace || placeIdentity(spots[0], 0)) === placeIdentity(spot, idx) && day.date === selectedDay?.date ? ' is-selected' : ''}`} data-category={spot.type} data-spot-key={stableKey} key={stableKey} onClick={pocket ? event => {
+              <div className="planner-stop-group" data-timed={!!startTime} style={{ '--station-color': `var(--rail-color-${idx % 4 + 1})` } as CSSProperties} key={stableKey}><article className={`timeline-event ${progress}${(selectedPlace || placeIdentity(spots[0], 0)) === placeIdentity(spot, idx) && day.date === selectedDay?.date ? ' is-selected' : ''}`} data-category={spot.type} data-spot-key={stableKey} key={stableKey} onClick={pocket ? event => {
                 if (!(event.target as HTMLElement).closest('button, a')) selectPlace(day, spot, idx);
               } : undefined} onDoubleClick={pocket && canEditItinerary && spot._spotIdx >= 0 ? event => {
                 if (!(event.target as HTMLElement).closest('.timeline-route-actions')) setEditing({ date: day.date, idx: spot._spotIdx, original: spot });
@@ -434,7 +472,11 @@ export function Timeline({ state, setState, onOpen, scope = 'local', plannerView
                 <div className="timeline-time">
                   <span><time dateTime={startTime && !startTime.startsWith('翌日') ? spot.time : undefined}>{startTime || '待定'}</time></span>
                 </div>
-                <i className="schedule-stop-node" aria-hidden="true" />
+                <button className="schedule-node-hit" type="button" aria-label={`選取站點：${spot.name}`}
+                  aria-pressed={day.date === selectedDay?.date && (selectedPlace || placeIdentity(spots[0], 0)) === placeIdentity(spot, idx)}
+                  onClick={() => selectPlace(day, spot, idx)}>
+                  <span className="schedule-stop-node" aria-hidden="true">{progress === 'is-passed' && <Check size={11} strokeWidth={2.8} />}</span>
+                </button>
                 <div className="schedule-stop-card">
                 <VisualIcon id={categoryIconId(spot.type)} label={category.name} className="cat timeline-cat" />
                 <strong className="timeline-main">
@@ -471,10 +513,11 @@ export function Timeline({ state, setState, onOpen, scope = 'local', plannerView
                 </div>
                 </div>
               </article>
+              {spot.type === 'transport' && ((leg) => leg && <div className="planner-between-stops"><a href={leg.href} target="_blank" rel="noopener noreferrer">{leg.origin} → {leg.destination} · 查看車程</a></div>)(itineraryLeg(spots,idx))}
               {gap !== null && <div className="planner-between-stops"><span />{durationLabel(gap)} 空檔 · 可安排交通或休息</div>}
               </div>
             );})}
-          </TimelineRail>
+          </ScheduleRail>
           <button className="secondary full-width timeline-loose-receipts" type="button" onClick={() => setDayReceipts(day.date)}>
             <span className="timeline-loose-icon"><ReceiptText size={16} /></span>
             <span className="timeline-loose-copy">
@@ -509,9 +552,9 @@ export function Timeline({ state, setState, onOpen, scope = 'local', plannerView
         <small>{canEditItinerary ? '單擊預覽・雙擊編輯' : '單擊預覽'}</small>
       </footer>}
       </div>
-      {['schedule', 'calendar', 'route'].includes(plannerView) && <JourneyMap day={selectedDay} spots={selectedDay ? getScheduleSpots(state, selectedDay) : []} selectedPlace={selectedPlace} onSelect={(spot, index) => selectedDay && selectPlace(selectedDay, spot, index)} onEdit={spot => selectedDay && setEditing({ date: selectedDay.date, idx: spot._spotIdx, original: spot })} canEdit={canEditItinerary} />}
+      {['schedule', 'calendar', 'route'].includes(plannerView) && <JourneyMap tripId={activeTrip(state).supabaseId} credentialBrokerUrl={state.credentialBrokerUrl} day={selectedDay} spots={perDayTimelineByDate.get(selectedDay?.date || '')?.spots || []} selectedPlace={selectedPlace} onSelect={(spot, index) => selectedDay && selectPlace(selectedDay, spot, index)} onEdit={spot => selectedDay && setEditing({ date: selectedDay.date, idx: spot._spotIdx, original: spot })} canEdit={canEditItinerary} />}
       </div>
-      <TripTools state={state} syncState={syncState} onView={view => onPlannerView?.(view)} onSettings={onSettings} />
+      <TripTools open={toolsOpen} onClose={onCloseTools} state={state} syncState={syncState} onView={view => onPlannerView?.(view)} onSettings={onSettings} />
       {status && <Toast tone="info">{status}</Toast>}
       </div>
     </section>
@@ -694,8 +737,7 @@ function spotStableKey(date: string, spot: ScheduleSpot, fallbackIdx: number): s
 }
 
 function selectTimelineAutoScrollTarget(date: string): Element | null {
-  const anchor = document.querySelector(`.timeline-day-anchor[data-date="${date}"]`);
-  const day = anchor?.closest('.timeline-day');
+  const day = document.querySelector(`.timeline-day[data-date="${date}"]`);
   if (!day) return null;
   const live = day.querySelector('.timeline-event.is-live');
   if (live) return live;
@@ -809,46 +851,17 @@ function timelineLiveContext(itinerary: ItineraryDay[], nowMs: number, tripWindo
   };
 }
 
-function timelineRailMetrics(date: string, timezone: string | undefined, spots: Array<ItinerarySpot & { _spotIdx: number }>, nowMs: number, tripWindow?: { start: string; end: string } | null): { isToday: boolean; isOutsideTrip: boolean; progress: number; label: string } {
-  const current = datePartsForZone(nowMs, normalizeTimelineTimezone(timezone));
-  if (!current) return { isToday: false, isOutsideTrip: false, progress: 0, label: '' };
-  const isOutsideTrip = Boolean(tripWindow && (current.date < tripWindow.start || current.date > tripWindow.end));
-  if (isOutsideTrip) {
-    return { isToday: false, isOutsideTrip: true, progress: current.date > (tripWindow?.end || date) ? 100 : 0, label: '' };
-  }
-  if (date < current.date) return { isToday: false, isOutsideTrip: false, progress: 100, label: '' };
-  if (date > current.date) return { isToday: false, isOutsideTrip: false, progress: 0, label: '' };
-  const progress = timelineSpotProgress(current.minutes, spots, { date, timezone });
-  return { isToday: true, isOutsideTrip: false, progress, label: formatTimelineMinutes(current.minutes) };
+function timelineRailMetrics(day: ItineraryDay, nowMs: number, tripWindow: { start: string; end: string } | null) {
+  const current = nowPartsForZone(nowMs, normalizeTimelineTimezone(day.timezone));
+  return { isToday: current?.date === day.date,
+    isOutsideTrip: Boolean(current && tripWindow && (current.date < tripWindow.start || current.date > tripWindow.end)),
+    label: current ? formatTimelineMinutes(current.minutes) : '' };
 }
 
 function timelineTripWindow(itinerary: Array<{ date: string }>): { start: string; end: string } | null {
   const dates = itinerary.map((day) => day.date).filter(Boolean).sort();
   if (!dates.length) return null;
   return { start: dates[0], end: dates[dates.length - 1] };
-}
-
-function timelineSpotProgress(currentMinutes: number, spots: ScheduleSpot[], day: Pick<ItineraryDay, 'date' | 'timezone'>): number {
-  if (!spots.length) return 0;
-  let currentIdx = -1;
-  for (let idx = 0; idx < spots.length; idx += 1) {
-    const start = dayAxisMinute(spots[idx], day);
-    // Skip time-less spots instead of breaking — one bad spot must not freeze the rail at 0.
-    if (start === null) continue;
-    if (currentMinutes < start) break;
-    currentIdx = idx;
-
-  }
-  if (currentIdx < 0) return 0;
-  if (spots.length === 1) return 50;
-  return Math.max(0, Math.min(100, (currentIdx / (spots.length - 1)) * 100));
-}
-
-function timelineRailStyle(metrics: { progress: number }): CSSProperties {
-  return {
-    '--timeline-now': `${metrics.progress}%`,
-    '--timeline-progress': String(metrics.progress / 100),
-  } as CSSProperties;
 }
 
 function formatTimelineMinutes(total: number): string {

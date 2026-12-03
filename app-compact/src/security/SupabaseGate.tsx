@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { KeyRound, Link2, Mail, ShieldCheck, Sparkles } from 'lucide-react';
 import type { useSupabaseAuth } from '../lib/supabase';
-import travelAiAtlasImage from '../assets/atmosphere/travel-ai-atlas.webp';
+import { EntryPage } from './EntryPage';
 
 type SupabaseAuth = ReturnType<typeof useSupabaseAuth>;
 
@@ -23,14 +23,26 @@ export function SupabaseGate({ auth, children }: SupabaseGateProps) {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [signupDone, setSignupDone] = useState(false);
   const [cooldown, setCooldown] = useState(0);
+  const cooldownUntil = useRef(0);
+  const coolingDown = cooldown > 0;
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (cooldown <= 0) return;
-    const timer = window.setTimeout(() => setCooldown((seconds) => Math.max(0, seconds - 1)), 1000);
-    return () => window.clearTimeout(timer);
-  }, [cooldown]);
+    if (!coolingDown) return;
+    const update = () => setCooldown(Math.max(0, Math.ceil((cooldownUntil.current - Date.now()) / 1000)));
+    const timer = window.setInterval(update, 1000);
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', update);
+    };
+  }, [coolingDown]);
+
+  function startCooldown() {
+    cooldownUntil.current = Date.now() + RESEND_COOLDOWN_SECONDS * 1000;
+    setCooldown(RESEND_COOLDOWN_SECONDS);
+  }
 
   function switchTab(tab: 'signin' | 'signup' | 'magiclink') {
     setActiveTab(tab);
@@ -47,7 +59,7 @@ export function SupabaseGate({ auth, children }: SupabaseGateProps) {
       if (activeTab === 'magiclink') {
         await auth.sendMagicLink(email);
         setStatus('登入連結已寄出，請到 email 確認。');
-        setCooldown(RESEND_COOLDOWN_SECONDS);
+        startCooldown();
       } else if (activeTab === 'signin') {
         if (!password) throw new Error('請輸入密碼');
         await auth.signInWithPassword(email, password);
@@ -73,7 +85,7 @@ export function SupabaseGate({ auth, children }: SupabaseGateProps) {
     try {
       await auth.resendSignupConfirmation(email);
       setStatus('確認 Email 已重發，請到郵箱查看（記得檢查垃圾郵件）。');
-      setCooldown(RESEND_COOLDOWN_SECONDS);
+      startCooldown();
     } catch (error) {
       setStatus(error instanceof Error ? error.message : '重發確認 Email 失敗');
     } finally {
@@ -102,20 +114,7 @@ export function SupabaseGate({ auth, children }: SupabaseGateProps) {
 
   if (!auth.configured) return <>{children}</>;
 
-  if (auth.loading) {
-    return (
-      <main className="lock-screen compact-login-screen">
-        <section className="lock-panel canva-lock-panel compact-login-panel compact-login-panel--loading" aria-label="Supabase reconnect">
-          <div className="compact-login-brand-mark"><ShieldCheck size={24} /></div>
-          <div>
-            <p className="compact-login-kicker">Travel Expense</p>
-            <h1>連接旅程雲端</h1>
-            <p className="muted">正在安全確認你嘅登入 session。</p>
-          </div>
-        </section>
-      </main>
-    );
-  }
+  if (auth.loading) return <EntryPage label="Supabase reconnect" title="連接旅程雲端" hint="正在確認你嘅登入狀態。" />;
 
   if (auth.session) return <>{children}</>;
 
@@ -124,29 +123,9 @@ export function SupabaseGate({ auth, children }: SupabaseGateProps) {
   const hasPendingInvite = typeof window !== 'undefined' && !!localStorage.getItem('travel-expense:pending-invite-token');
 
   return (
-    <main className="lock-screen compact-login-screen">
-      <section className="lock-panel compact-login-panel" aria-label="Travel Expense Supabase login">
-        <figure className="compact-login-visual">
-          <img src={travelAiAtlasImage} alt="旅途中整理收據、行程及雲端記錄" />
-          <figcaption>每段旅程，都有一本清楚嘅帳。</figcaption>
-        </figure>
-
-        <div className="compact-login-content">
-          <div className="compact-login-brand">
-            <span className="compact-login-brand-mark" aria-hidden="true"><ShieldCheck size={20} /></span>
-            <span>Travel Expense</span>
-          </div>
-
-          <div className="compact-login-head">
-            <p className="compact-login-kicker">你嘅私人旅程帳簿</p>
-            <h1>
-              {activeTab === 'signin' && '旅程雲端登入'}
-              {activeTab === 'signup' && '建立旅程帳號'}
-              {activeTab === 'magiclink' && 'Email 連結登入'}
-            </h1>
-            <p>旅程、收據、天氣同 AI 筆記，只屬於你嘅帳號。</p>
-          </div>
-
+    <EntryPage label="Travel Expense Supabase login"
+      title={activeTab === 'signin' ? '旅程雲端登入' : activeTab === 'signup' ? '建立旅程帳號' : 'Email 連結登入'}
+      hint={activeTab === 'signin' ? '用 Google 登入可以連接你嘅個人 AI 金鑰。電郵登入亦可開啟行程同旅費。' : activeTab === 'signup' ? '用電郵開一個旅程帳號。' : '我哋會將登入連結寄到你嘅電郵。'}>
           {hasPendingInvite && (
             <p className="compact-login-hint" role="status" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
               <Mail size={14} aria-hidden="true" />
@@ -154,6 +133,21 @@ export function SupabaseGate({ auth, children }: SupabaseGateProps) {
             </p>
           )}
 
+            <button
+              onClick={handleGoogleLogin}
+              disabled={busy}
+              type="button"
+              className="compact-login-google"
+            >
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                <path fill="#EA4335" d="M12 5.04c1.66 0 3.2.57 4.38 1.69l3.27-3.27C17.67 1.51 14.98 1 12 1 7.35 1 3.37 3.67 1.39 7.56l3.85 2.99c.9-2.7 3.42-4.51 6.76-4.51z" />
+                <path fill="#4285F4" d="M23.49 12.27c0-.81-.07-1.59-.2-2.34H12v4.44h6.45c-.28 1.47-1.11 2.71-2.36 3.55l3.66 2.84c2.14-1.97 3.38-4.87 3.38-8.49z" />
+                <path fill="#FBBC05" d="M5.24 14.28A7.17 7.17 0 0 1 4.75 12c0-.8.14-1.57.38-2.28L1.28 6.73A11.94 11.94 0 0 0 0 12c0 1.92.45 3.74 1.25 5.37l3.99-3.09z" />
+                <path fill="#34A853" d="M12 23c3.24 0 5.97-1.07 7.96-2.92l-3.66-2.84c-1.01.68-2.31 1.08-4.3 1.08-3.34 0-5.86-1.81-6.76-4.51L1.39 16.9C3.37 20.33 7.35 23 12 23z" />
+              </svg>
+              <span>{busy ? '正在跳轉...' : '使用 Google 帳號登入'}</span>
+            </button>
+          <div className="compact-login-divider"><span>或用電郵</span></div>
           <div className="compact-login-tabs" role="group" aria-label="Login options">
             <button
               aria-pressed={activeTab === 'signin'}
@@ -195,7 +189,7 @@ export function SupabaseGate({ auth, children }: SupabaseGateProps) {
                 onChange={(event) => setEmail(event.target.value)}
                 type="email"
                 inputMode="email"
-                autoComplete="email"
+                autoComplete={activeTab === 'signin' ? 'username' : 'email'}
                 placeholder="you@example.com"
               />
             </label>
@@ -260,30 +254,12 @@ export function SupabaseGate({ auth, children }: SupabaseGateProps) {
               </button>
             )}
 
-            <div className="compact-login-divider"><span>或</span></div>
-
-            <button
-              onClick={handleGoogleLogin}
-              disabled={busy}
-              type="button"
-              className="compact-login-google"
-            >
-              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                <path fill="#EA4335" d="M12 5.04c1.66 0 3.2.57 4.38 1.69l3.27-3.27C17.67 1.51 14.98 1 12 1 7.35 1 3.37 3.67 1.39 7.56l3.85 2.99c.9-2.7 3.42-4.51 6.76-4.51z" />
-                <path fill="#4285F4" d="M23.49 12.27c0-.81-.07-1.59-.2-2.34H12v4.44h6.45c-.28 1.47-1.11 2.71-2.36 3.55l3.66 2.84c2.14-1.97 3.38-4.87 3.38-8.49z" />
-                <path fill="#FBBC05" d="M5.24 14.28A7.17 7.17 0 0 1 4.75 12c0-.8.14-1.57.38-2.28L1.28 6.73A11.94 11.94 0 0 0 0 12c0 1.92.45 3.74 1.25 5.37l3.99-3.09z" />
-                <path fill="#34A853" d="M12 23c3.24 0 5.97-1.07 7.96-2.92l-3.66-2.84c-1.01.68-2.31 1.08-4.3 1.08-3.34 0-5.86-1.81-6.76-4.51L1.39 16.9C3.37 20.33 7.35 23 12 23z" />
-              </svg>
-              <span>{busy ? '正在跳轉...' : '使用 Google 帳號登入'}</span>
-            </button>
           </form>
 
           <p className="compact-login-privacy">
             <ShieldCheck size={15} aria-hidden="true" />
-            <span>每個帳號獨立保存資料，共用裝置亦可安全清除本機記錄。</span>
+            <span>個人 AI 金鑰嘅加密封套只保留喺呢個瀏覽器。</span>
           </p>
-        </div>
-      </section>
-    </main>
+    </EntryPage>
   );
 }

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
-import { LockKeyhole, MapPin, ReceiptText, ShieldCheck } from 'lucide-react';
+import { ArrowRight, Eye, EyeOff } from 'lucide-react';
 import type { BrokerSession } from '../lib/credentialBroker';
 import {
   currentBrokerSession,
@@ -17,7 +17,7 @@ import {
   saveTrustedDevice,
   signTrustedDeviceChallenge,
 } from './trustedDevice';
-import { useTripTheme } from '../theme/tripTheme';
+import { EntryPage } from './EntryPage';
 
 const FLAG_ONLY_SESSION = 'travel-expense-react:device-trust:flag-only:v1';
 
@@ -39,7 +39,7 @@ export function AuthGate({
   onUnlocked?: () => void;
   onOfflineMode?: (message: string) => void;
 }) {
-  const { theme } = useTripTheme();
+  const [showPassword, setShowPassword] = useState(false);
   const [unlocked, setUnlocked] = useState(() => false);
   const [checking, setChecking] = useState(() => hasDeviceTrust());
   const [password, setPassword] = useState('');
@@ -49,7 +49,6 @@ export function AuthGate({
   const onBrokerSessionRef = useRef(onBrokerSession);
   const onOfflineModeRef = useRef(onOfflineMode);
   const onUnlockedRef = useRef(onUnlocked);
-  const routeStop = theme.id === 'japan_washi' ? 'TYO' : theme.id === 'taiwan_nightmarket' ? 'TPE' : theme.id === 'korea_editorial' ? 'SEL' : 'TRIP';
 
   useEffect(() => {
     onBrokerSessionRef.current = onBrokerSession;
@@ -168,6 +167,7 @@ export function AuthGate({
       onBrokerSession?.(brokerSession);
       setUnlocked(true);
       setPassword('');
+      setShowPassword(false);
       onUnlocked?.();
     } catch (submitError) {
       const message = redactedError(submitError);
@@ -180,63 +180,25 @@ export function AuthGate({
     }
   }
 
-  if (checking) {
-    return (
-      <main className="lock-screen">
-        <section className="lock-panel canva-lock-panel" aria-label="Travel Expense reconnect">
-          <div className="lock-icon"><ShieldCheck size={28} /></div>
-          <div>
-            <p className="eyebrow">Travel Expense</p>
-            <h1>連接 Credential Broker</h1>
-          </div>
-          <p className="muted">正在用呢部已信任裝置換取短期安全 session。</p>
-        </section>
-      </main>
-    );
-  }
-
+  if (checking) return <EntryPage label="Travel Expense reconnect" title="正在解鎖旅程" hint="確認緊呢部裝置，請稍候。" />;
   if (unlocked) return <>{children}</>;
-
-  return (
-    <main className="lock-screen">
-      <section className="lock-panel canva-lock-panel" aria-label="Travel Expense unlock">
-        <div className="lock-ledger-map" aria-hidden="true">
-          <span>HKG</span>
-          <i />
-          <span>{routeStop}</span>
-          <i />
-          <span>Notion</span>
-        </div>
-        <div className="lock-icon"><LockKeyhole size={28} /></div>
-        <div>
-          <p className="eyebrow">Travel Expense</p>
-          <h1>先解鎖再使用</h1>
-        </div>
-        <div className="lock-proof-strip" aria-hidden="true">
-          <span><ReceiptText size={15} /> receipts</span>
-          <span><MapPin size={15} /> itinerary</span>
-          <span><ShieldCheck size={15} /> broker vault</span>
-        </div>
-        <p className="muted">同一部手機成功一次之後，會用本機加密裝置信任換取短期 broker session；Notion token 唔會進入 browser。</p>
-        <label>密碼
-          <input
-            ref={passwordInputRef}
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            onKeyDown={(event) => { if (event.key === 'Enter') void submit(); }}
-            inputMode="numeric"
-            type="password"
-            autoComplete="current-password"
-            autoFocus={shouldAutoFocusUnlockInput()}
-            aria-describedby={error ? 'auth-gate-error' : undefined}
-            aria-invalid={error ? true : undefined}
-          />
-        </label>
-        {error && <p className="lock-error" id="auth-gate-error" role="alert">{error}</p>}
-        <button className="primary" type="button" disabled={busy || !password.trim()} onClick={submit}>
-          <ShieldCheck size={18} /> {busy ? '檢查中' : '解鎖'}
+  return <EntryPage label="Travel Expense unlock" title="解鎖旅程" hint="用裝置密碼開啟本機行程同旅費。雲端 AI 需要用 Google 登入支援雲端帳戶嘅版本。">
+    <form className="compact-login-form" onSubmit={event => { event.preventDefault(); void submit(); }}>
+      <label htmlFor="unlock-password">密碼</label>
+      <div className="entry-password">
+        <input id="unlock-password" ref={passwordInputRef} value={password}
+          onChange={event => { setPassword(event.target.value); if (error) setError(''); }}
+          type={showPassword ? 'text' : 'password'} inputMode="text" autoComplete="current-password"
+          autoFocus={shouldAutoFocusUnlockInput()} aria-invalid={error ? true : undefined}
+          aria-describedby={error ? 'auth-gate-error' : undefined} />
+        <button type="button" aria-label={showPassword ? '隱藏輸入內容' : '顯示輸入內容'} onClick={() => setShowPassword(value => !value)}>
+          {showPassword ? <EyeOff size={19} /> : <Eye size={19} />}
         </button>
-      </section>
-    </main>
-  );
+      </div>
+      {error && <p className="lock-error" id="auth-gate-error" role="alert">{error}</p>}
+      <button className="compact-login-primary" type="submit" disabled={busy || !password.trim()}>
+        {busy ? '解鎖中…' : '解鎖'}<ArrowRight size={17} aria-hidden="true" />
+      </button>
+    </form>
+  </EntryPage>;
 }

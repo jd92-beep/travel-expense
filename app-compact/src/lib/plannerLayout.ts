@@ -1,5 +1,5 @@
 // @ts-expect-error TS5097: also consumed by Node's strip-types test runner.
-import { calendarInstant, calendarTime, normalizeZone, spotEndInstant } from './journeyTools.ts';
+import { calendarInstant, calendarTime, normalizeZone, optionalPlan, spotEndInstant } from './journeyTools.ts';
 import type { ItineraryDay, ItinerarySpot } from './types';
 
 export function minuteOfDay(value?: string): number | null {
@@ -95,7 +95,7 @@ export function durationLabel(minutes: number) {
 export function timetableLayout<T extends ItinerarySpot>(spots: T[], day?: DayClock) {
   const blocks = spots.flatMap((spot, index) => {
     const start = dayAxisMinute(spot, day);
-    if (start === null) return [];
+    if (start === null || optionalPlan(spot)) return [];
     const duration = spotDuration(spot, day);
     return [{ spot, index, start, end: start + (duration ?? 40), displayEnd: start + Math.max(Math.min(duration ?? 40, 2880 - start), 40), lane: 0, lanes: 1, duration }];
   }).sort((a, b) => a.start - b.start || a.index - b.index);
@@ -112,3 +112,33 @@ export function timetableLayout<T extends ItinerarySpot>(spots: T[], day?: DayCl
   return { blocks, untimed: spots.map((spot, index) => ({ spot, index })).filter(({ spot }) => dayAxisMinute(spot, day) === null) };
 }
 export function placeIdentity(spot: ItinerarySpot, index: number) { return spot.id || `${index}:${spot.name}:${spot.time || ''}`; }
+
+
+// Timestamps refer to the written local date and each stop's own timezone.
+// Untimed rows can change the physical distance between anchors, never their times.
+export function stopStartMs(day: DayClock, spot: ItinerarySpot): number | null {
+  if (itineraryMinute(spot.time) === null) return null;
+  const local = calendarTime(day.date, spot.time);
+  if (!local) return null;
+  try {
+    const stamp = epochMinutes(calendarInstant(local, spot.timezone || day.timezone || 'Asia/Hong_Kong')) * 60000;
+    return Number.isFinite(stamp) ? stamp : null;
+  } catch { return null; }
+}
+
+export type ScheduleCursor = { first: number; from: number; to: number; fraction: number; started: boolean; live: boolean };
+
+export function scheduleCursor(starts: readonly (number | null)[], now: number): ScheduleCursor | null {
+  let first = -1, from = -1, to = -1;
+  starts.forEach((time, i) => {
+    if (time === null) return;
+    if (first < 0 || time < starts[first]!) first = i;
+    if (time <= now && (from < 0 || time >= starts[from]!)) from = i;
+    if (time > now && (to < 0 || time < starts[to]!)) to = i;
+  });
+  if (first < 0) return null;
+  if (from < 0) return { first, from: first, to: first, fraction: 0, started: false, live: false };
+  const fraction = to < 0 ? 0 : (now - starts[from]!) / (starts[to]! - starts[from]!);
+  return { first, from, to: to < 0 ? from : to, fraction, started: true,
+    live: to >= 0 || Math.floor(now / 60000) === Math.floor(starts[from]! / 60000) };
+}

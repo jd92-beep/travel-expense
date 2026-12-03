@@ -170,7 +170,8 @@ export function useSyncEngine(
     pendingCount: pendingCount(state.syncQueue),
     failedCount: failedCount(state.syncQueue),
     error: state.syncError || undefined,
-  }), [state.globalSyncStatus, state.lastSyncedAt, state.syncQueue, state.syncError]);
+    purgedTripCount: state.syncPurgedTripCount,
+  }), [state.globalSyncStatus, state.lastSyncedAt, state.syncQueue, state.syncError, state.syncPurgedTripCount]);
 
   const updateSyncState = useCallback((patch: {
     status: SyncEngineState['status'];
@@ -181,6 +182,7 @@ export function useSyncEngine(
     setState((current) => ({
       ...current,
       globalSyncStatus: patch.status,
+      syncPurgedTripCount: undefined,
       lastSyncedAt: patch.lastSyncedAt !== undefined ? patch.lastSyncedAt : current.lastSyncedAt,
       syncError: patch.error !== undefined ? patch.error : current.syncError,
     }));
@@ -620,10 +622,10 @@ export function useSyncEngine(
       let computedPending = 0;
       // One-sync-cycle banner when this pull purged trips (membership revoked / trip deleted),
       // so the removal is visible instead of silently dropping shared records.
-      let purgeNotice = '';
       if (isOperationCurrent(generation)) {
         setState((current) => {
           if (!isOperationCurrent(generation)) return current;
+          let purgedTripCount = 0;
           const mergedBase = mergePulledData(current, receipts, trips, supabaseData.tombstones);
           let finalState = mergedBase;
           if (settings) {
@@ -733,7 +735,7 @@ export function useSyncEngine(
                   && !(item.payload?.tripId && purgedTripIds.has(item.payload.tripId))),
               };
               console.warn('[SyncEngine] purged revoked/deleted trips from local cache:', [...purgedTripIds]);
-              purgeNotice = `你已被移出或旅程已刪除（${purgedTripIds.size} 個），相關共享紀錄已從本機移除。`;
+              purgedTripCount = purgedTripIds.size;
             }
           }
           // Server truth beats the local flag: if this pull shows no storage photo for a
@@ -857,9 +859,10 @@ export function useSyncEngine(
             syncQueue: freshQueue,
             // Transient-only pull failures don't earn the red banner: stay 'queued'/'idle' and let
             // the retry loop heal it. lastSyncedAt already isn't advanced on any error (nextSyncedAt).
-            globalSyncStatus: purgeNotice ? 'error' : (hardPullError || failedItem ? 'error' : (computedPending ? 'queued' : (pullErrors.length ? 'idle' : 'synced'))),
+            globalSyncStatus: hardPullError || failedItem ? 'error' : (computedPending ? 'queued' : (pullErrors.length ? 'idle' : 'synced')),
             lastSyncedAt: nextSyncedAt,
-            syncError: purgeNotice || (hardPullError ? pullErrors.join(' | ') : failedItem?.error || ''),
+            syncError: hardPullError ? pullErrors.join(' | ') : failedItem?.error || '',
+            syncPurgedTripCount: purgedTripCount || undefined,
           };
         });
       }

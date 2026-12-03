@@ -15,8 +15,14 @@ const PERSONS = [
   { id: 'p2', name: 'B', emoji: '🧳', color: '#1E4D6B' },
 ];
 
-test('duplicate offline save remains one queued change after reconnect', async ({ page }) => {
+for (const edits of [[120], [28, 48, 77], [901, 6, 83, 10, 3]]) {
+test('offline receipt survives ' + edits.length + ' edits and reconnect with one queued identity', async ({ page }) => {
   const logs = [];
+  const offlineWrites = [];
+  let offline = false;
+  page.on('request', request => {
+    if (offline && request.url().endsWith('/notion/request') && request.postDataJSON()?.method === 'POST') offlineWrites.push(request.url());
+  });
   page.on('console', (msg) => logs.push(msg.text()));
   // Abort everything that is not the local dev server (Notion/broker/Supabase/fonts…).
   await page.route(/^https?:\/\/(?!localhost|127\.0\.0\.1)/, (route) => route.abort());
@@ -60,6 +66,7 @@ test('duplicate offline save remains one queued change after reconnect', async (
 
   // ---- Go offline, then edit + save the receipt ----
   await page.evaluate(() => window.__setOnline(false));
+  offline = true;
   await page.locator('.receipt-main', { hasText: '離線便利店' }).first().click();
   await expect(page.getByRole('heading', { name: '編輯紀錄' })).toBeVisible();
   await page.getByLabel('分帳', { exact: true }).selectOption('private');
@@ -72,19 +79,21 @@ test('duplicate offline save remains one queued change after reconnect', async (
     return { split: r?.splitMode, queued: (s.syncQueue || []).filter((q) => q.type === 'receipt' && q.status !== 'synced').length };
   })).toEqual({ split: 'private', queued: 1 });
 
-  // A second offline edit of the same receipt must merge into the existing journal entry.
-  await page.locator('.receipt-main', { hasText: '離線便利店' }).first().click();
-  await expect(page.getByRole('heading', { name: '編輯紀錄' })).toBeVisible();
-  await page.getByLabel('金額', { exact: true }).fill('120');
-  await page.getByRole('button', { name: '儲存' }).click();
-  const duplicateQueue = await page.evaluate(() => {
-    const queue = JSON.parse(localStorage.getItem('boss-japan-tracker') || '{}').syncQueue || [];
-    return queue.filter((item) => item.type === 'receipt' && item.entityId === 'r_off').length;
-  });
-  expect(duplicateQueue).toBe(1);
+  for (const amount of edits) {
+    await page.locator('.receipt-main', { hasText: '離線便利店' }).first().click();
+    await page.getByLabel('金額', { exact: true }).fill(String(amount));
+    await page.getByRole('button', { name: '儲存' }).click();
+    await expect.poll(() => page.evaluate(() => {
+      const state = JSON.parse(localStorage.getItem('boss-japan-tracker'));
+      return {
+        amount: state.receipts.find(receipt => receipt.id === 'r_off')?.total,
+        pending: state.syncQueue.filter(item => item.type === 'receipt' && item.entityId === 'r_off').length,
+      };
+    })).toEqual({ amount, pending: 1 });
+  }
 
-  // Debounced push fires (~3s) and must bail out on the offline gate.
-  await expect.poll(() => logs.some((l) => l.includes('push() skipped — offline')), { timeout: 10_000 }).toBe(true);
+  expect(offlineWrites).toEqual([]);
+  offline = false;
 
   // ---- Reconnect: the 'online' event alone must kick off a sync ----
   const before = logs.length;
@@ -99,6 +108,7 @@ test('duplicate offline save remains one queued change after reconnect', async (
   });
   expect(queueAfter).toBe(1);
 });
+}
 
 test('boot retries a persisted retryable error with auto auth recovery', async ({ page }) => {
   let pageCreateAttempts = 0;

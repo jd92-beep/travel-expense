@@ -94,7 +94,7 @@ test('Password unlock registers a trusted device and trusted reload refreshes br
   });
 
   await page.goto(`${APP_ORIGIN}/travel-expense/compact/`);
-  await expect(page.getByText('先解鎖再使用')).toBeVisible();
+  await expect(page.getByText('解鎖旅程')).toBeVisible();
   await expect.poll(() => page.evaluate(() => document.activeElement?.tagName || '')).not.toBe('INPUT');
   await page.getByLabel('密碼').fill('1234');
   await page.getByRole('button', { name: /解鎖/ }).click();

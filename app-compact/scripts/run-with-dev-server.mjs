@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const separatorIndex = process.argv.indexOf('--');
@@ -8,6 +10,8 @@ if (separatorIndex === -1 || separatorIndex === process.argv.length - 1) {
 }
 
 const command = process.argv.slice(separatorIndex + 1);
+const cloudFixtures = process.argv.slice(2, separatorIndex).includes('--cloud-fixtures');
+let smokeCache;
 const appPath = '/travel-expense/compact/';
 const defaultBaseUrl = `http://127.0.0.1:8903${appPath}`;
 const explicitBaseUrl = process.env.COMPACT_SMOKE_BASE_URL || '';
@@ -28,6 +32,8 @@ const allowedEnvNames = new Set([
   'PWD',
   'SHELL',
   'SUPABASE_REDIRECT_SMOKE',
+  'SUPABASE_MIRROR_SMOKE',
+  'SUPABASE_TRIP_ACTIVE_SMOKE',
   'TMPDIR',
   'USER',
   'VITE_BASE_PATH',
@@ -45,6 +51,12 @@ function buildSafeEnv() {
   for (const [key, value] of Object.entries(process.env)) {
     if (allowedEnvNames.has(key) || key.startsWith('npm_')) env[key] = value;
   }
+  if (cloudFixtures) Object.assign(env, {
+    SUPABASE_MIRROR_SMOKE: '1', SUPABASE_TRIP_ACTIVE_SMOKE: '1', SUPABASE_REDIRECT_SMOKE: '1',
+    VITE_SUPABASE_URL: 'https://test-travel-expense.supabase.co',
+    VITE_SUPABASE_PUBLISHABLE_KEY: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+  });
+  if (smokeCache) env.COMPACT_SMOKE_CACHE = smokeCache;
   env.COMPACT_SMOKE_SAFE_MODE = '1';
   env.COMPACT_TEST_ORIGIN = testOrigin;
   return env;
@@ -119,6 +131,8 @@ async function ensureServer() {
 
   const port = new URL(baseUrl).port;
   const viteCli = fileURLToPath(new URL('../node_modules/vite/bin/vite.js', import.meta.url));
+  // Multiple fixture servers must not invalidate each other's optimized React modules.
+  smokeCache = await mkdtemp(join(process.cwd(), 'node_modules', '.compact-smoke-'));
   const server = spawn(process.execPath, [viteCli, '--host', '127.0.0.1', '--port', port, '--strictPort'], {
     cwd: process.cwd(),
     env: { ...buildSafeEnv(), FORCE_COLOR: '0' },
@@ -130,7 +144,8 @@ async function ensureServer() {
   server.stderr.on('data', (chunk) => { output += String(chunk); });
 
   try {
-    for (let i = 0; i < 160; i += 1) {
+    const startupDeadline = Date.now() + 120_000;
+    while (Date.now() < startupDeadline) {
       if (server.exitCode !== null) {
         throw new Error(`Compact dev server exited early with code ${server.exitCode}\n${output.slice(-2000)}`);
       }
@@ -162,13 +177,14 @@ function runCommand() {
   });
 }
 
-const startedServer = await ensureServer();
-
+let startedServer;
 try {
+  startedServer = await ensureServer();
   await runCommand();
 } finally {
   if (startedServer) {
     await stopServer(startedServer, 'owned dev server');
     console.log('[compact-smoke] stopped owned dev server');
   }
+  if (smokeCache) await rm(smokeCache, { recursive: true, force: true });
 }

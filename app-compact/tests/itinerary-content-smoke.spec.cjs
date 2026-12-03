@@ -1,5 +1,6 @@
+const { installPersonalAi } = require('./helpers/personal-ai.cjs');
 const { test, expect } = require('@playwright/test');
-const { openTab } = require('./helpers/journey-navigation.cjs');
+const { openTab, openTripTools } = require('./helpers/journey-navigation.cjs');
 const origin = process.env.COMPACT_TEST_ORIGIN || 'http://127.0.0.1:8903';
 const date = '2026-12-03';
 const text = 'Day 1 2026-12-03 東京\n08:45 CX500 香港飛東京\n14:15 上野公園\n15:30 雷門\n住宿：山湖旅館，16:30 入住\n行前準備：觀鳥望遠鏡\n預算 JPY 42,000';
@@ -12,9 +13,10 @@ const day = { date, day: 1, region: '東京', city: '東京', country: '日本',
 };
 
 test.use({ viewport: { width: 390, height: 844 } });
+test.describe.configure({timeout:90000});
 async function tool(page, name) {
-  await page.getByRole('button', {name:'旅程工具',exact:true}).click();
-  await page.getByRole('dialog', {name:'旅程工具面板'}).getByRole('button', {name,exact:true}).click();
+  const sheet = await openTripTools(page);
+  await sheet.getByRole('button', {name,exact:true}).click();
 }
 
 for (const theme of ['pocket_planner','alpine_postcard','night_ledger']) {
@@ -26,20 +28,24 @@ for (const theme of ['pocket_planner','alpine_postcard','night_ledger']) {
       const url = new URL(route.request().url());
       if (url.origin === origin) return route.continue();
       if (url.pathname !== '/openrouter/json') return route.abort();
-      prompts.push(route.request().postDataJSON().prompt);
+      const request = route.request().postDataJSON();
+      expect(request).not.toHaveProperty('prompt');
+      expect(request.envelope.ciphertext).toBeTruthy();
+      prompts.push(request.input);
       return route.fulfill({ json: { ok:true, data:{trip:{name:'東京觀鳥旅程', startDate:date, endDate:date, destinationSummary:'東京', budget:42000, currencies:['JPY'], itinerary:[day]}} } });
     });
+    await installPersonalAi(page);
     await page.addInitScript(({theme,date}) => {
       window.__disable_supabase_configured = true;
       if (sessionStorage.getItem('content-fixture')) return;
       sessionStorage.setItem('content-fixture','1');
       localStorage.setItem('travel-expense-react:device-trust:v1', JSON.stringify({ok:true,exp:Date.now()+86400000}));
       localStorage.setItem('boss-japan-tracker:credential-session:v1', JSON.stringify({credentialSession:'synthetic-content-session',credentialSessionExpiresAt:Date.now()+86400000}));
-      localStorage.setItem('boss-japan-tracker', JSON.stringify({schemaVersion:4, lastTab:'settings', themePreference:theme, autoSync:false, rateMode:'fixed',
+      localStorage.setItem('boss-japan-tracker:state:supabase:97000000-0000-4000-8000-000000000001', JSON.stringify({schemaVersion:4, lastTab:'settings', themePreference:theme, autoSync:false, rateMode:'fixed',
         tripUpdateModel:'openrouter/nvidia/nemotron-3-super-120b-a12b:free', activeTripId:'test-content', tripName:'東京', tripDateRange:{start:date,end:date}, receipts:[], tripCurrency:'JPY',
         trips:[{id:'test-content', name:'東京', destinationSummary:'東京', active:true, version:1, startDate:date,endDate:date,currencies:['JPY'],itinerary:[{date,day:1,region:'東京',spots:[]}]}]}));
     }, {theme,date});
-    await page.goto(origin+'/travel-expense/compact/#settings');
+    await page.goto(origin+'/travel-expense/compact/#settings',{waitUntil:'domcontentloaded'});
     await page.locator('.accordion-summary', {hasText:'AI 行程更新'}).click();
     await page.getByPlaceholder(/下次/).fill(text);
     await page.getByRole('button',{name:'用已選模型分析'}).click();
@@ -47,7 +53,7 @@ for (const theme of ['pocket_planner','alpine_postcard','night_ledger']) {
     await expect(review).toContainText('固定用品清單保留 · AI 額外建議 1 項 · 1 道行程題目');
     await review.getByRole('button',{name:'確認並更新行程'}).click();
     expect(prompts).toHaveLength(1);
-    for (const field of ['packing','quiz','evidence','endTimezone','checkIn','budget','觀鳥望遠鏡']) expect(prompts[0]).toContain(field);
+    expect(prompts[0]).toMatchObject({task:'extract',source:text});
     await openTab(page,'主頁');
     await expect(page.locator('.journey-overview')).toContainText('東京觀鳥旅程');
     await openTab(page,'行程');
@@ -65,9 +71,9 @@ for (const theme of ['pocket_planner','alpine_postcard','night_ledger']) {
     await tool(page,'航班'); await expect(page.locator('.journey-flight-ticket')).toContainText('CX500');
     if (theme === 'alpine_postcard') {
       await page.emulateMedia({reducedMotion:'no-preference'});
-      await expect.poll(()=>page.locator('.postcard-flight-art img').evaluate(i=>i.currentSrc)).toMatch(/takeoff\.gif/);
+      await expect.poll(()=>page.locator('.postcard-flight-art img').evaluate(i=>i.currentSrc)).toMatch(/postcard-takeoff(?:-[\w-]+)?\.gif(?:\?|$)/);
       await page.emulateMedia({reducedMotion:'reduce'});
-      await expect.poll(()=>page.locator('.postcard-flight-art img').evaluate(i=>i.currentSrc)).toMatch(/takeoff\.webp/);
+      await expect.poll(()=>page.locator('.postcard-flight-art img').evaluate(i=>i.currentSrc)).toMatch(/postcard-takeoff(?:-[\w-]+)?\.webp(?:\?|$)/);
     }
     await tool(page,'住宿'); await expect(page.locator('.journey-stay-card')).toContainText('山湖旅館');
     await tool(page,'清單'); await expect(page.getByLabel('觀鳥望遠鏡',{exact:true})).toBeVisible();

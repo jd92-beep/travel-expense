@@ -12,7 +12,7 @@ import {
   todayForReceipts,
 } from '../src/lib/domain.ts';
 import { amountToHkd, hkdToCurrency, perHkdForCurrency } from '../src/lib/currency.ts';
-import { stampReceiptForTrip } from '../src/domain/trip/normalize.ts';
+import { migrateAppState, stampReceiptForTrip } from '../src/domain/trip/normalize.ts';
 import type { AppState, Receipt } from '../src/lib/types.ts';
 
 const baseState = {
@@ -134,5 +134,22 @@ assert.equal(percents.reduce((a, b) => a + b, 0), 100);
 assert.deepEqual(percents, [34, 33, 33], 'unset person takes the mean of positive ratios (50) → equal thirds, remainder to first');
 const legacy = sharePercents(['p_a', 'p_b'], { p_a: 1, p_b: 1 });
 assert.deepEqual(legacy, [50, 50]);
+
+
+// Missing-rate legacy rows must keep their purchase/refund snapshot across hydration
+// and subsequent changes to the live rate. Exercise the full migration/read path.
+for (const sign of [-1, 1]) {
+  for (const originalAmount of [32, 99, 1_000, 4_371]) {
+    for (const snapshotHkd of [3, 5, 75, 223]) {
+      const original = receipt({ total: sign * originalAmount, hkdAmount: sign * snapshotHkd, currency: 'JPY' });
+      const first = migrateAppState({ ...baseState, rate: 25, receipts: [original] }).receipts[0];
+      const second = migrateAppState({ ...baseState, rate: 10, receipts: [first] }).receipts[0];
+      assert.equal(first.hkdAmount, original.hkdAmount);
+      assert.equal(second.hkdAmount, original.hkdAmount);
+      assert.equal(getReceiptHkdAmount(second, baseState), original.hkdAmount);
+      assert.equal(second.exchangeRate, originalAmount / snapshotHkd);
+    }
+  }
+}
 
 console.log('domain-currency-math: all assertions passed');

@@ -328,11 +328,13 @@ function isThemeKey(value: unknown): value is AppThemeKey {
   return typeof value === 'string' && Object.prototype.hasOwnProperty.call(TRIP_THEMES, value);
 }
 
-export function TripThemeProvider({ state, ready = true, children }: { state: AppState; ready?: boolean; children: ReactNode }) {
+export function TripThemeProvider({ state, ready = true, signedOut = false, children }: { state: AppState; ready?: boolean; signedOut?: boolean; children: ReactNode }) {
   const trip = activeTrip(state);
   const currency = trip.currencies?.find((code) => code !== 'HKD') || state.tripCurrency || 'JPY';
   const intelligence = normalizeTripIntelligence(trip.intelligence, trip.destinationSummary, currency, trip.timezones?.[0]);
-  const preference: ThemePreference = state.themePreference;
+  // The account snapshot is inaccessible at login. The boot script restores its public theme hint.
+  const deviceTheme = signedOut ? document.documentElement.dataset.appTheme : undefined;
+  const preference: ThemePreference = isThemeKey(deviceTheme) ? deviceTheme : state.themePreference;
   const manualTheme = isThemeKey(preference);
   const source = manualTheme ? 'manual' : 'auto';
   const resolvedTheme = manualTheme ? preference : intelligence.themeKey;

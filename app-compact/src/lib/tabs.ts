@@ -11,10 +11,9 @@ export const TAB_MANIFEST: Array<{ id: TabId; label: string }> = [
 ];
 
 export const MOBILE_PRIMARY_TABS = ['dashboard', 'timeline', 'scan', 'history'] as const;
+export const MORE_TABS = ['weather', 'stats', 'settings'] as const;
+const dockOrder: readonly TabId[] = [...MOBILE_PRIMARY_TABS, ...MORE_TABS];
 
 export function tabDirection(current: TabId, next: TabId) {
-  const order: readonly TabId[] = window.matchMedia('(min-width: 768px)').matches
-    ? TAB_MANIFEST.map(tab => tab.id)
-    : [...MOBILE_PRIMARY_TABS, 'weather', 'stats', 'settings'];
-  return Math.sign(order.indexOf(next) - order.indexOf(current));
+  return Math.sign(dockOrder.indexOf(next) - dockOrder.indexOf(current));
 }

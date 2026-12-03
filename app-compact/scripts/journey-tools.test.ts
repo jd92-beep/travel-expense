@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { AI_CHECKLIST_GROUP, aiChecklistItems, calendarInstant, calendarTime, checklistStorageKey, defaultChecklist, pocketChecklist, reconcileChecklist, itineraryCalendar, mergeChecklist, parseChecklist, routeDirections } from '../src/lib/journeyTools.ts';
+import { AI_CHECKLIST_GROUP, aiChecklistItems, calendarInstant, calendarTime, checklistStorageKey, defaultChecklist, itineraryLeg, pocketChecklist, reconcileChecklist, itineraryCalendar, mergeChecklist, parseChecklist, routeDirections } from '../src/lib/journeyTools.ts';
 import { dayAxisMinute, flightRoute, isFlightSpot } from '../src/lib/plannerLayout.ts';
 import type { ItineraryDay } from '../src/lib/types.ts';
 
@@ -100,3 +100,14 @@ assert.equal(dayAxisMinute({ name: 'x', type: 'transport', time: '15:50', timezo
 assert.equal(isFlightSpot({ type: 'transport', name: 'UO690 離港 HKG→NGO' }), true);
 assert.equal(isFlightSpot({ type: 'transport', name: 'JR 名古屋站' }), false);
 assert.deepEqual(flightRoute('UO690 離港 HKG→NGO'), { from: 'HKG', to: 'NGO' });
+
+for (const [mode,key] of [['driving','driving'],['transit','transit'],['walking','walking']]) {
+  const stops = [{name:'關西機場',type:'sightseeing'}, {name:'南海電鐵',type:'transport'}, {name:'難波站',type:'sightseeing'}, {name:'有時間先去道頓堀',type:'sightseeing'}] as ItineraryDay['spots'];
+  for (const index of [0,1,2]) {
+    const url = new URL(itineraryLeg(stops,index,mode)!.href);
+    assert.deepEqual([url.searchParams.get('origin'),url.searchParams.get('destination'),url.searchParams.get('travelmode')],['關西機場','難波站',key]);
+  }
+  assert.doesNotMatch(decodeURIComponent(routeDirections(stops)!),/南海電鐵|道頓堀/);
+}
+const optionalDay = {...days[0],spots:[...days[0].spots,{name:'有時間先去道頓堀',type:'other' as const,time:'15:30'}]};
+assert.doesNotMatch(itineraryCalendar('sample',[optionalDay]),/道頓堀/);

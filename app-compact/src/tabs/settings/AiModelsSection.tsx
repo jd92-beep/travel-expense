@@ -1,25 +1,20 @@
-import { FlaskConical, KeyRound, LoaderCircle, Sparkles, X } from 'lucide-react';
+import { FlaskConical, LoaderCircle, Sparkles } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { AccordionCard } from '../../components/AccordionCard';
-import { AI_MODELS, DEFAULT_TRIP_UPDATE_MODEL_ID } from '../../lib/constants';
-import {
-  redactedError,
-  rotateProviderCredential,
-  type CredentialProvider,
-} from '../../lib/credentialBroker';
+import { AI_MODELS } from '../../lib/constants';
+import { savePersonalKey, forgetPersonalKey, hasPersonalKey, redactedError, type AiProvider } from '../../lib/credentialBroker';
+import { usePersonalAiSession } from '../../security/usePersonalAiSession';
 import type { AppState } from '../../lib/types';
 import { AI_TRANSLATION_LANGUAGES } from '../../lib/aiPrompts';
 import { type SettingsContext } from './shared';
 import { AiModelField, scanModel } from './aiModels';
 
-export function AiModelsSection({ ctx, brokerReady }: { ctx: SettingsContext; brokerReady: boolean }) {
-  const { state, updateState, setStatus, cloudSyncAvailable, showStressPanel } = ctx;
-  const [apiKeyModalOpen, setApiKeyModalOpen] = useState(false);
-  const [apiKeyProvider, setApiKeyProvider] = useState<CredentialProvider>('kimi');
-  const [apiKeySecret, setApiKeySecret] = useState('');
-  const [apiKeyAdmin, setApiKeyAdmin] = useState('');
-  const [apiKeyStatus, setApiKeyStatus] = useState<'idle' | 'testing' | 'success' | 'error'>('idle');
-  const [apiKeyMessage, setApiKeyMessage] = useState('');
+export function AiModelsSection({ ctx }: { ctx: SettingsContext }) {
+  const { state, updateState, setStatus } = ctx;
+  const session = usePersonalAiSession();
+  const [provider,setProvider] = useState<AiProvider>('openrouter');
+  const [saving,setSaving] = useState(false);
+  const [,refresh] = useState(0);
   const [modelScanProgress, setModelScanProgress] = useState<{ done: number; total: number } | null>(null);
   const aiScanSummary = useMemo(() => {
     const scan = state.aiModelScan;
@@ -43,12 +38,13 @@ export function AiModelsSection({ ctx, brokerReady }: { ctx: SettingsContext; br
   // One request per model; quota stops the scan and leaves untested models unchanged.
   async function runModelScan() {
     if (modelScanProgress) return;
-    if (!brokerReady && !cloudSyncAvailable) {
-      setStatus('模型掃描需要先連接 Credential Broker 或者登入 Supabase。');
+    if (!session) {
+      setStatus('模型掃描需要用 Google 登入並保存供應商金鑰。');
       return;
     }
     const visibleIds = AI_MODELS.map((model) => model.id);
-    const candidates = visibleIds;
+    const candidates = visibleIds.filter(id => hasPersonalKey(session, id.split('/')[0] as AiProvider));
+    if (!candidates.length) { setStatus('請先儲存個人供應商金鑰。'); return; }
     setModelScanProgress({ done: 0, total: candidates.length });
     const results: Record<string, 'ok' | 'quota' | 'failed'> = {};
     try {
@@ -61,7 +57,7 @@ export function AiModelsSection({ ctx, brokerReady }: { ctx: SettingsContext; br
     } finally {
       setModelScanProgress(null);
     }
-    const nextHidden = candidates.filter(id => results[id] === 'failed' || (!results[id] && state.hiddenAiModels?.includes(id)));
+    const nextHidden = visibleIds.filter(id => results[id] === 'failed' || (!results[id] && state.hiddenAiModels?.includes(id)));
     const quotaIds = candidates.filter((id) => results[id] === 'quota');
     const restored = (state.hiddenAiModels || []).filter((id) => results[id] === 'ok');
     updateState({
@@ -106,7 +102,30 @@ export function AiModelsSection({ ctx, brokerReady }: { ctx: SettingsContext; br
         </span>
       )}
     >
-      <p className="muted">所有功能預設使用 DeepSeek V4.1 Flash 1017。可改選 Qwen3.7 Flash，或 Ling 等免費模型；每次只用所選模型，失敗或限流會顯示錯誤。語音先由瀏覽器轉成文字，再交所選模型處理。掃描只測每款一次。</p>
+      <section aria-label="個人 AI 金鑰" className="personal-ai-settings">
+        <h3>個人 AI 金鑰</h3>
+        {session ? <form key={session.user.id + provider} onSubmit={async event => {
+          event.preventDefault();
+          if (saving) return;
+          const form = event.currentTarget;
+          const field = form.elements.namedItem('personalKey') as HTMLInputElement;
+          const secret = field.value.trim();
+          if (!secret) return;
+          setSaving(true);
+          field.value = '';
+          try { await savePersonalKey(state,session.user.id,provider,secret); refresh(n=>n+1); setStatus('已將加密封套儲存喺呢部裝置。'); }
+          catch (error) { setStatus(redactedError(error)); }
+          finally { setSaving(false); }
+        }}>
+          <p className="muted">{session.user.email} · 用返呢個 Google 帳戶就可以喺本機重用金鑰。</p>
+          <label>供應商<select value={provider} disabled={saving} onChange={e=>setProvider(e.target.value as AiProvider)}>
+            {['openrouter','opencode','google','kimi','mimo','volcano'].map(p=><option key={p} value={p}>{p}</option>)}
+          </select></label>
+          <label>{hasPersonalKey(session,provider) ? '已儲存 · 更換金鑰' : 'API key'}<input name="personalKey" type="password" autoComplete="off" maxLength={2048} required disabled={saving} /></label>
+          <div className="action-row wrap"><button className="primary" disabled={saving}>{saving ? '加密中…' : '加密並儲存'}</button>
+            {hasPersonalKey(session,provider) && <button type="button" className="secondary" disabled={saving} onClick={()=>{forgetPersonalKey(session,provider); refresh(n=>n+1);}}>移除本機金鑰</button>}</div>
+        </form> : <p className="muted">請用 Google 帳戶登入，再喺呢度加入你嘅供應商金鑰。</p>}
+      </section>
       {aiScanSummary && (
         <p className="muted">
           上次掃描:{aiScanSummary.atLabel} · {aiScanSummary.ok}/{aiScanSummary.total} 個連接到
@@ -124,138 +143,7 @@ export function AiModelsSection({ ctx, brokerReady }: { ctx: SettingsContext; br
         <AiModelField task="email" label="Email 模型" value={state.emailModel} state={state} hiddenModels={state.hiddenAiModels || []} scanResults={state.aiModelScan?.results} onChange={(emailModel) => updateState({ emailModel })} />
         <AiModelField task="trip-update" label="行程更新模型" value={state.tripUpdateModel || 'auto'} state={state} hiddenModels={state.hiddenAiModels || []} scanResults={state.aiModelScan?.results} onChange={(tripUpdateModel) => updateState({ tripUpdateModel })} />
       </div>
-      {showStressPanel && (
-        <>
-          <label>Google backup model
-            <input value={state.googleBackupModel || ''} onChange={(e) => updateState({ googleBackupModel: e.target.value })} />
-          </label>
-          <div style={{ marginTop: '0.75rem' }}>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => setApiKeyModalOpen(true)}
-            >
-              <KeyRound size={14} /> Change API Key
-            </button>
-          </div>
-        </>
-      )}
     </AccordionCard>
-
-    {apiKeyModalOpen && (
-      <div
-        className="modal-backdrop"
-        role="presentation"
-        onClick={() => { setApiKeyModalOpen(false); setApiKeyStatus('idle'); setApiKeyMessage(''); }}
-      >
-        <section
-          className="modal"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="api-key-modal-title"
-          onClick={(event) => event.stopPropagation()}
-          style={{ maxWidth: '420px' }}
-        >
-          <div className="modal-head">
-            <div>
-              <h2 id="api-key-modal-title">Change API Key</h2>
-              <p className="muted">更新 LLM provider 嘅 API key。Key 會安全儲存喺 Credential Broker。</p>
-            </div>
-            <button className="icon-button" type="button" aria-label="Close" onClick={() => { setApiKeyModalOpen(false); setApiKeyStatus('idle'); setApiKeyMessage(''); }}>
-              <X size={18} />
-            </button>
-          </div>
-
-          <div className="form-grid" style={{ gap: '0.75rem' }}>
-            <label>Provider
-              <select value={apiKeyProvider} onChange={(e) => { setApiKeyProvider(e.target.value as CredentialProvider); setApiKeyStatus('idle'); setApiKeyMessage(''); }}>
-                <option value="openrouter">OpenRouter</option>
-                <option value="opencode">OpenCode Zen</option>
-                <option value="kimi">Kimi (kimi-code, kimi-8k, kimi-32k, kimi-k2.6, kimi-for-coding)</option>
-                <option value="google">Google (Gemini, Gemma — all Google models)</option>
-                <option value="mimo">Mimo (Mimo v2.5, Mimo v2.5 Pro)</option>
-                <option value="volcano">Volcano Engine (5 app LLM models)</option>
-                <option value="weatherapi">WeatherAPI (weather forecasts)</option>
-              </select>
-            </label>
-
-            <label>New API Key
-              <input
-                type="password"
-                value={apiKeySecret}
-                onChange={(e) => setApiKeySecret(e.target.value)}
-                placeholder="Enter new API key"
-                autoComplete="off"
-              />
-            </label>
-
-            <label>Admin Passphrase
-              <input
-                type="password"
-                value={apiKeyAdmin}
-                onChange={(e) => setApiKeyAdmin(e.target.value)}
-                placeholder="Admin maintenance passphrase"
-                autoComplete="off"
-              />
-            </label>
-          </div>
-
-          {apiKeyStatus !== 'idle' && (
-            <div style={{
-              margin: '0.75rem 0',
-              padding: '0.5rem 0.75rem',
-              borderRadius: '8px',
-              fontSize: '0.85rem',
-              background: apiKeyStatus === 'success' ? 'rgba(34,197,94,0.15)' : apiKeyStatus === 'error' ? 'rgba(239,68,68,0.15)' : 'rgba(59,130,246,0.15)',
-              color: apiKeyStatus === 'success' ? '#22c55e' : apiKeyStatus === 'error' ? '#ef4444' : '#3b82f6',
-            }}>
-              {apiKeyStatus === 'testing' && '🔄 Testing API key...'}
-              {apiKeyStatus === 'success' && `✅ ${apiKeyMessage}`}
-              {apiKeyStatus === 'error' && `❌ ${apiKeyMessage}`}
-            </div>
-          )}
-
-          <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end', marginTop: '0.75rem' }}>
-            <button
-              type="button"
-              className="secondary"
-              onClick={() => { setApiKeyModalOpen(false); setApiKeyStatus('idle'); setApiKeyMessage(''); }}
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              className="primary"
-              disabled={!apiKeySecret.trim() || !apiKeyAdmin.trim() || apiKeyStatus === 'testing'}
-              onClick={async () => {
-                setApiKeyStatus('testing');
-                setApiKeyMessage('Testing new API key...');
-                // rotateProviderCredential is atomic server-side: the broker tests the CANDIDATE
-                // key first and only writes it to the vault when the test passes, so a failed
-                // test aborts here with the existing key untouched.
-                try {
-                  const result = await rotateProviderCredential(state, apiKeyProvider, apiKeySecret.trim(), apiKeyAdmin.trim(), {});
-                  if (result.status === 'connected') {
-                    setApiKeyStatus('success');
-                    setApiKeyMessage(`New key tested OK and saved for ${apiKeyProvider}. All related models now use the new key.`);
-                    setApiKeySecret('');
-                    setApiKeyAdmin('');
-                  } else {
-                    setApiKeyStatus('error');
-                    setApiKeyMessage(`New ${apiKeyProvider} key failed the connection test (${result.status}). Key was not updated — the existing key is unchanged.`);
-                  }
-                } catch (err) {
-                  setApiKeyStatus('error');
-                  setApiKeyMessage(`New key failed testing, nothing was saved: ${redactedError(err)}`);
-                }
-              }}
-            >
-              {apiKeyStatus === 'testing' ? 'Testing...' : 'Test & Save'}
-            </button>
-          </div>
-        </section>
-      </div>
-    )}
     </>
   );
 }

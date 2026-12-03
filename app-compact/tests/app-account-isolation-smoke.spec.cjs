@@ -6,7 +6,7 @@ async function boot(page, tripId) {
   page.on('pageerror', error => console.error(error.message));
   await page.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
   await page.route('**/src/lib/supabase.ts', route => route.fulfill({ contentType: 'application/javascript', body: `
-    import React from '/travel-expense/compact/node_modules/.vite/deps/react.js';
+    import React from '/travel-expense/compact/tests/fixtures/react.ts';
     export * from '/travel-expense/compact/src/lib/supabase.ts?actual';
     export function useSupabaseAuth() {
       const [session, setSession] = React.useState({ user: { id: 'account-a', email: 'a@example.com' }, access_token: 'fixture-a' });

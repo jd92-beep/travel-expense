@@ -9,6 +9,7 @@ import './styles/style-kit-fx.css';
 import './styles/journey.css';
 import './styles/planner.css';
 import './styles/video-themes.css';
+import './styles/entry.css';
 
 const root = ReactDOM.createRoot(document.getElementById('root')!);
 

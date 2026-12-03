@@ -1,3 +1,4 @@
+const {installPersonalAi} = require('./helpers/personal-ai.cjs');
 const { openTab } = require('./helpers/journey-navigation.cjs');
 const { test, expect } = require('@playwright/test');
 
@@ -65,6 +66,34 @@ async function openDashboard(page, statsIncludeTransportLodging, extraState = {}
   // 今日狀態 shows the budget percentage once (ring only).
   expect(await page.locator('.washi-today-stats-card').evaluate((card) => (card.textContent || '').match(/\d+%/g)?.length || 0)).toBe(1);
 }
+
+test('today’s itinerary keeps its title readable beside map and receipt actions as the page resizes', async ({ page }) => {
+  await openDashboard(page, true, {
+    themePreference: 'pocket_planner',
+    receipts: [{ id: 'matched-food', store: 'Dashboard Food', total: 13600, date: '2026-05-08', category: 'food', payment: 'cash', personId: 'p_boss', splitMode: 'shared', createdAt: 1 }],
+  });
+  const row = page.locator('.dashboard-compact-itinerary-row').filter({ hasText: 'Dashboard Food' });
+  await expect(row.locator('.dashboard-compact-itinerary-actions button')).toHaveCount(2);
+  for (const width of [320, 390, 740, 1440, 320]) {
+    await page.setViewportSize({ width, height: 850 });
+    const layout = await row.evaluate(row => {
+      const title = row.querySelector('.dashboard-compact-itinerary-main strong');
+      const actions = Array.from(row.querySelectorAll('.dashboard-compact-itinerary-actions button'));
+      const rowBox = row.getBoundingClientRect();
+      return {
+        titleWidth: title.clientWidth,
+        titleOverflow: title.scrollWidth - title.clientWidth,
+        reachableActions: actions.every(button => {
+          const box = button.getBoundingClientRect();
+          return box.height >= 44 && box.left >= rowBox.left && box.right <= rowBox.right;
+        }),
+      };
+    });
+    expect(layout.titleWidth, `${width}px`).toBeGreaterThanOrEqual(100);
+    expect(layout.titleOverflow, `${width}px`).toBeLessThanOrEqual(1);
+    expect(layout.reachableActions, `${width}px`).toBe(true);
+  }
+});
 
 test('Dashboard spending toggle matches legacy semantics for today stats but budget is consistent', async ({ browser }) => {
   const defaultContext = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
@@ -174,6 +203,7 @@ test('Dashboard budget currency toggle follows active Korea trip currency', asyn
 });
 
 test('Dashboard new trip wizard lets users choose trip days on step two', async ({ page }) => {
+  await installPersonalAi(page,['kimi','google','mimo','openrouter','opencode'],false);
   const tripIntelligenceCalls = [];
   await page.route('https://zh.wikivoyage.org/w/api.php**', async (route) => route.fulfill({
     status: 200,
@@ -195,7 +225,7 @@ test('Dashboard new trip wizard lets users choose trip days on step two', async 
   await page.route('**/openrouter/json', async (route) => {
     const body = route.request().postDataJSON();
     tripIntelligenceCalls.push(body);
-    const isStage1 = String(body.prompt || '').includes('stage 1 of a two-stage');
+    const isStage1 = body.input?.task === 'organize';
     if (isStage1) {
       await route.fulfill({
         status: 200,
@@ -305,7 +335,7 @@ Day 2 (2026-05-09): Jeju City.`,
   await expect(page.getByText('Step 4 of 4')).toHaveCount(0);
 
   expect(tripIntelligenceCalls.length).toBe(1);
-  expect(tripIntelligenceCalls[0].prompt).toContain('濟州');
+  expect(tripIntelligenceCalls[0].input.source).toContain('濟州');
   expect(tripIntelligenceCalls[0].model).toBe('deepseek/deepseek-v4.1-flash-1017');
 
   const created = await page.evaluate(() => {
@@ -337,6 +367,7 @@ Day 2 (2026-05-09): Jeju City.`,
 });
 
 test('Dashboard new trip wizard uses the selected Qwen model for itinerary generation', async ({ page }) => {
+  await installPersonalAi(page,['kimi','google','mimo','openrouter','opencode'],false);
   const calls = [];
   await page.route('https://zh.wikivoyage.org/w/api.php**', async (route) => route.fulfill({ json: { query: { search: [] } } }));
   await page.route('https://en.wikivoyage.org/w/api.php**', async (route) => route.fulfill({ json: { query: { search: [] } } }));
@@ -344,7 +375,7 @@ test('Dashboard new trip wizard uses the selected Qwen model for itinerary gener
   await page.route('**/openrouter/json', async (route) => {
     const body = route.request().postDataJSON();
     calls.push({ path: 'openrouter', model: body.model });
-    const isStage1 = String(body.prompt || '').includes('stage 1 of a two-stage');
+    const isStage1 = body.input?.task === 'organize';
     if (isStage1) {
       await route.fulfill({
         status: 200,
@@ -436,6 +467,7 @@ Day 2 (2026-05-09): Jeju City.`,
 });
 
 test('Dashboard new trip wizard uses destination suggestions after non-quota model failures', async ({ page }) => {
+  await installPersonalAi(page,['kimi','google','mimo','openrouter','opencode'],false);
   const calls = [];
   await page.route('https://zh.wikivoyage.org/w/api.php**', async (route) => route.fulfill({ json: { query: { search: [] } } }));
   await page.route('https://en.wikivoyage.org/w/api.php**', async (route) => route.fulfill({ json: { query: { search: [] } } }));

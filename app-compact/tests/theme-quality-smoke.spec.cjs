@@ -1,6 +1,6 @@
 const { test, expect } = require('@playwright/test');
 const fs = require('node:fs');
-const { openTab } = require('./helpers/journey-navigation.cjs');
+const { openTab, openTripTools } = require('./helpers/journey-navigation.cjs');
 const ORIGIN = process.env.COMPACT_TEST_ORIGIN || 'http://127.0.0.1:8903';
 const APP = `${ORIGIN}/travel-expense/compact/`;
 const KEYS = ['japan_washi', 'korea_editorial', 'taiwan_nightmarket', 'europe_rail', 'global_journal', 'tokyo_neon', 'tropical_candy', 'uk_london', 'nordic_aurora', 'mexico_fiesta', 'india_holi', 'brazil_carnival', 'sketch_notebook', 'marshmallow_cloud', 'kids_blocks', 'kawaii_sticker', 'cyberpunk_hud', 'pixel_quest', 'japan_ukiyoe', 'korea_dancheong', 'night_ledger', 'harbor_blueprint', 'sunset_terrace', 'pocket_planner', 'alpine_postcard'];
@@ -295,19 +295,24 @@ for (const width of [344, 1280]) {
           ? [] : [event.querySelector('.timeline-title').textContent];
       }));
       issues.push(...axisIssues.map(name => key + ' / time axis / ' + name));
-      await check('day', ['.timeline-day-date-primary','.timeline-day-title h2','.timeline-now','.timeline-time > span','.planner-tools-handle']);
+      await check('day', ['.timeline-day-date-primary','.timeline-day-title h2','.timeline-now','.timeline-time > span']);
       await views.getByRole('button', {name:'多日',exact:true}).click();
-      await check('calendar', ['.planner-calendar-pager > span','.planner-grid-heading strong','.planner-time-block time','.planner-time-block strong','.journey-calendar-day small']);
+      // The timeline preserves the selected date across themes. A horizontal calendar
+      // deliberately keeps other dates outside the viewport; inspect the day the user chose.
+      await page.getByLabel('選擇行程日子').getByRole('button', { name: /Day 1 / }).click();
+      const currentDay = '.journey-calendar-day.is-selected';
+      await expect(page.locator(currentDay + ' header')).toBeInViewport();
+      await check('calendar', ['.planner-calendar-pager > span', ...['.planner-grid-heading strong','.planner-time-block time','.planner-time-block strong','small'].map(part => currentDay + ' ' + part)]);
       await page.getByLabel('選擇行程日子').getByRole('button',{name:/Day 3 /}).click();
       await expect(page.locator('.journey-calendar-day.is-selected header')).toBeInViewport();
       if (key === 'pocket_planner') {
-        await page.getByRole('button',{name:'旅程工具',exact:true}).click();
-        await page.getByRole('dialog',{name:'旅程工具面板'}).getByRole('button',{name:/Google Maps/}).click();
+        const sheet = await openTripTools(page);
+        await sheet.getByRole('button',{name:/Google Maps/}).click();
       } else await views.getByRole('button', {name:'地圖',exact:true}).click();
       await check('map', ['.planner-place h3','.planner-place p','.planner-map-actions a.primary','.planner-panel-heading h3']);
-      await page.getByRole('button',{name:'旅程工具',exact:true}).click();
+      const sheet = await openTripTools(page);
       await check('tools', ['.planner-tools-sheet h2','.planner-sync-status small','.planner-tools-grid small','.planner-tools-shortcuts button']);
-      await page.getByRole('dialog',{name:'旅程工具面板'}).getByRole('button',{name:'清單',exact:true}).click();
+      await sheet.getByRole('button',{name:'清單',exact:true}).click();
       await check('checklist', ['.journey-check-progress strong','.journey-check-group h3','.journey-check-row strong']);
       await route('scan');
       await check('scan', ['.scan-stamp-face strong','.scan-route','.planner-panel-heading h3','.scan-calc-launch strong']);
@@ -345,15 +350,16 @@ test('video themes expose the reference interactions and retain current routes',
   await expect(editor).toHaveCount(0);
   await page.getByRole('button',{name:'攜帶用品',exact:true}).click();
   await expect(page.locator('.journey-check-group').first()).toBeVisible();
-  const handle = page.getByRole('button',{name:'旅程工具',exact:true});
-  const box = await handle.boundingBox();
+  const sheet = await openTripTools(page);
+  await expect(sheet).toBeInViewport();
+  await page.screenshot({path:info.outputPath('pocket-tools.png')});
+  const grip = sheet.getByRole('button',{name:'收起旅程工具'});
+  const box = await grip.boundingBox();
   await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
   await page.mouse.down();
-  await page.mouse.move(box.x+box.width/2,box.y-64,{steps:5});
+  await page.mouse.move(box.x+box.width/2,box.y+box.height+64,{steps:5});
   await page.mouse.up();
-  await expect(page.getByRole('dialog',{name:'旅程工具面板'})).toBeInViewport();
-  await page.screenshot({path:info.outputPath('pocket-tools.png')});
-  await page.getByRole('button',{name:'收起旅程工具'}).click();
+  await expect(sheet).toHaveCount(0);
   await page.getByRole('button',{name:'費用總覽',exact:true}).click();
   await expect(page.locator('.journey-shell')).toHaveAttribute('data-active-tab','stats');
   await go(page, '設定');
@@ -397,19 +403,54 @@ test('Pocket Planner touch preserves the second tap target and rejects short dra
   await expect(page.getByRole('dialog', {name: '編輯行程點'})).toBeVisible();
   await page.keyboard.press('Escape');
 
-  const handle = page.getByRole('button', {name:'旅程工具', exact:true});
-  const h = await handle.boundingBox();
+  const sheet = await openTripTools(page);
+  const grip = sheet.getByRole('button',{name:'收起旅程工具'});
+  const h = await grip.boundingBox();
   const hx = h.x + h.width / 2, hy = h.y + h.height / 2;
-  for (const [dx,dy,end] of [[0,-13,'touchEnd'],[40,0,'touchEnd'],[0,-60,'touchCancel']]) {
+  for (const [dx,dy,end] of [[0,13,'touchEnd'],[40,0,'touchEnd'],[0,60,'touchCancel']]) {
     await press('touchStart',hx,hy);
     await press('touchMove',hx+dx,hy+dy);
     await press(end);
-    await expect(handle).toHaveAttribute('aria-expanded','false');
+    await expect(sheet).toBeVisible();
   }
-  await handle.focus();
-  await page.keyboard.press('Enter');
-  await expect(page.getByRole('dialog',{name:'旅程工具面板'})).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(handle).toBeFocused();
+  await grip.press('Enter');
+  await expect(sheet).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'更多',exact:true})).toBeFocused();
   await touch.detach();
 });
+
+for (const width of [320, 1280]) {
+  test(`unlock page follows every saved theme at ${width}px`, async ({ page }, info) => {
+    test.setTimeout(120000);
+    await page.setViewportSize({ width, height: width === 320 ? 640 : 800 });
+    await page.route('**/*', route => new URL(route.request().url()).origin === ORIGIN ? route.continue() : route.abort());
+    await page.addInitScript(() => {
+      const themePreference = new URLSearchParams(location.search).get('fixtureTheme');
+      window.__disable_supabase_configured = true;
+      localStorage.setItem('boss-japan-tracker', JSON.stringify({schemaVersion:4,themePreference}));
+    });
+    for (const theme of KEYS) {
+      await page.goto(APP + '?fixtureTheme=' + theme);
+      await expect(page.locator('html')).toHaveAttribute('data-app-theme', theme);
+      const panel = page.getByLabel('Travel Expense unlock');
+      const input = panel.getByLabel('密碼', {exact:true});
+      await expect(input).toBeInViewport();
+      await input.fill('fixture');
+      await expect(panel.getByRole('button', {name:'解鎖',exact:true})).toBeEnabled();
+      await expect.poll(() => page.locator('.entry-print img').evaluate(img => img.naturalWidth)).toBeGreaterThan(0);
+      const metrics = await panel.evaluate(el => {
+        const r = el.getBoundingClientRect(), btn = el.querySelector('button[type=submit]').getBoundingClientRect();
+        const styles = getComputedStyle(el.querySelector('h1'));
+        return { left:r.left, right:r.right, center:r.x+r.width/2, button:btn.height, color:styles.color, paper:getComputedStyle(el.querySelector('.entry-content')).backgroundColor };
+      });
+      expect(metrics.left,theme).toBeGreaterThanOrEqual(0);
+      expect(metrics.right,theme).toBeLessThanOrEqual(width);
+      expect(Math.abs(metrics.center-width/2),theme).toBeLessThan(2);
+      expect(metrics.button,theme).toBeGreaterThanOrEqual(44);
+      expect(contrast(metrics.color, metrics.paper),theme).toBeGreaterThanOrEqual(4.5);
+      if (['japan_washi','cyberpunk_hud','alpine_postcard'].includes(theme)) {
+        await page.screenshot({path:info.outputPath(theme+'-'+width+'.png')});
+      }
+    }
+  });
+}

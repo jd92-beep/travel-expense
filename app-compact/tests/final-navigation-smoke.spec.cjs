@@ -96,7 +96,7 @@ test('Final lock gate smoke without trusted device', async ({ page }) => {
     }));
   });
   await page.goto(`${APP_ORIGIN}/travel-expense/compact/`);
-  await expect(page.getByText(/本機安全防護鎖|先解鎖再使用/).first()).toBeVisible();
+  await expect(page.getByText(/本機安全防護鎖|解鎖旅程/).first()).toBeVisible();
 });
 
 // Both rigs below drive the sync-error banner the way production actually reaches it: seed a

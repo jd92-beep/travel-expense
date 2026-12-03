@@ -1,7 +1,7 @@
 {
   "name": "travel-expense-compact",
   "private": true,
-  "version": "0.36.8",
+  "version": "0.39.4",
   "type": "module",
   "engines": {
     "node": "22.x"
@@ -37,16 +37,16 @@
     "smoke:six-person": "node scripts/run-with-dev-server.mjs -- playwright test tests/six-person-share-smoke.spec.cjs --workers=1 --browser=chromium --reporter=line",
     "smoke:privacy": "node scripts/run-with-dev-server.mjs -- playwright test tests/receipt-privacy-smoke.spec.cjs --workers=1 --browser=chromium --reporter=line",
     "smoke:offline": "node scripts/run-with-dev-server.mjs -- playwright test tests/offline-sync-smoke.spec.cjs --workers=1 --browser=chromium --reporter=line",
-    "smoke:session": "VITE_SUPABASE_URL=https://test-travel-expense.supabase.co VITE_SUPABASE_PUBLISHABLE_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa node scripts/run-with-dev-server.mjs -- ./node_modules/.bin/playwright test tests/session-persistence-smoke.spec.cjs --workers=1 --browser=chromium --reporter=line",
+    "smoke:session": "node scripts/run-with-dev-server.mjs --cloud-fixtures -- ./node_modules/.bin/playwright test tests/session-persistence-smoke.spec.cjs --workers=1 --browser=chromium --reporter=line",
     "smoke:sync-classify": "node scripts/run-with-dev-server.mjs -- playwright test tests/sync-error-classify-smoke.spec.cjs --workers=1 --browser=chromium --reporter=line",
-    "smoke:sync-regression": "VITE_SUPABASE_URL=https://test-travel-expense.supabase.co VITE_SUPABASE_PUBLISHABLE_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa node scripts/run-with-dev-server.mjs -- playwright test tests/sync-regression-smoke.spec.cjs --workers=1 --browser=chromium --reporter=line",
+    "smoke:sync-regression": "node scripts/run-with-dev-server.mjs --cloud-fixtures -- playwright test tests/sync-regression-smoke.spec.cjs --workers=1 --browser=chromium --reporter=line",
     "smoke:stats": "node scripts/run-with-dev-server.mjs -- playwright test tests/stats-smoke.spec.cjs --workers=1 --browser=chromium --reporter=line",
     "smoke:settings": "node scripts/run-with-dev-server.mjs -- node node_modules/@playwright/test/cli.js test tests/settings-smoke.spec.cjs tests/export-download-smoke.spec.cjs --workers=1 --browser=chromium --reporter=line",
     "smoke:welcome-guide": "node scripts/run-with-dev-server.mjs -- playwright test tests/welcome-guide-smoke.spec.cjs --workers=1 --browser=chromium --reporter=line",
     "smoke:a11y-touch": "node scripts/run-with-dev-server.mjs -- playwright test tests/a11y-touch-smoke.spec.cjs --workers=1 --browser=chromium --reporter=line",
     "smoke:security": "node scripts/run-with-dev-server.mjs -- playwright test tests/security-smoke.spec.cjs --workers=1 --browser=chromium --reporter=line",
-    "smoke:supabase-notion-mirror": "node scripts/run-with-dev-server.mjs -- playwright test tests/supabase-notion-mirror-smoke.spec.cjs --workers=1 --browser=chromium --reporter=line",
-    "smoke:supabase-backfill": "node scripts/run-with-dev-server.mjs -- playwright test tests/supabase-backfill-smoke.spec.cjs --workers=1 --browser=chromium --reporter=line",
+    "smoke:supabase-notion-mirror": "node scripts/run-with-dev-server.mjs --cloud-fixtures -- playwright test tests/supabase-notion-mirror-smoke.spec.cjs --workers=1 --browser=chromium --reporter=line",
+    "smoke:supabase-backfill": "node scripts/run-with-dev-server.mjs --cloud-fixtures -- playwright test tests/supabase-backfill-smoke.spec.cjs --workers=1 --browser=chromium --reporter=line",
     "smoke:broker-live": "node scripts/broker-live-preflight.mjs",
     "broker-vault:prepare": "node scripts/broker-vault-prepare.mjs",
     "smoke:broker-vault": "node scripts/broker-vault-verify.mjs",
@@ -69,10 +69,16 @@
     "test:audit": "node scripts/run-vite-test.mjs scripts/audit-regressions.test.ts",
     "test:current-location": "node scripts/run-vite-test.mjs scripts/current-location.test.ts",
     "smoke:exports": "node scripts/run-with-dev-server.mjs -- node node_modules/@playwright/test/cli.js test tests/export-download-smoke.spec.cjs --workers=1 --browser=chromium --reporter=line",
+    "test:personal-ai": "node --experimental-strip-types scripts/personal-ai-properties.test.ts",
     "test:journey-tools": "node --experimental-strip-types scripts/journey-tools.test.ts",
     "smoke:journey-planner": "node scripts/run-with-dev-server.mjs -- playwright test tests/journey-planner-smoke.spec.cjs --workers=1 --browser=chromium --reporter=line",
     "test:trip-export": "node --experimental-strip-types scripts/trip-export.test.ts",
-    "test:planner-layout": "node --experimental-strip-types scripts/planner-layout.test.ts"
+    "test:planner-layout": "node --experimental-strip-types scripts/planner-layout.test.ts",
+    "test:historical-properties": "COMPACT_SMOKE_SAFE_MODE=1 VITE_COMPACT_PUBLIC_URL= VITE_CLOUD_DATA_ORIGIN= VITE_SUPABASE_URL=https://compact-fixture.supabase.co VITE_SUPABASE_PUBLISHABLE_KEY=synthetic-session-fixture-key node scripts/run-vite-test.mjs scripts/historical-properties.test.ts",
+    "test:properties": "npm run test:historical-properties && COMPACT_SMOKE_SAFE_MODE=1 VITE_CLOUD_DATA_ORIGIN= VITE_SUPABASE_URL=https://compact-fixture.supabase.co VITE_SUPABASE_PUBLISHABLE_KEY=synthetic-photo-lookup-fixture-key node scripts/run-vite-test.mjs scripts/cloud-pull-properties.test.ts scripts/cloud-write-properties.test.ts scripts/notion-history-properties.test.ts scripts/map-launch-properties.test.ts scripts/trip-date-properties.test.ts",
+    "bench:data": "COMPACT_SMOKE_SAFE_MODE=1 node scripts/run-vite-test.mjs scripts/data-path-benchmark.test.ts",
+    "bench:routes": "node scripts/route-benchmark.mjs",
+    "smoke:all": "node scripts/run-browser-matrix.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.106.2",

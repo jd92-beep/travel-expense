@@ -1,7 +1,7 @@
 import { useRef, useState, type MouseEvent, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { BedDouble, CalendarDays, ChevronUp, Cloud, Download, Gamepad2, ListChecks, MapPin, Plane, Settings, Upload, X } from 'lucide-react';
+import { BedDouble, CalendarDays, Cloud, Download, Gamepad2, ListChecks, MapPin, Plane, Settings, Upload, X } from 'lucide-react';
 import { useTripTheme } from '../../theme/tripTheme';
 import { activeTrip } from '../../domain/trip/normalize';
 import { downloadJson, getItinerary, getScheduleSpots } from '../../lib/domain';
@@ -12,8 +12,15 @@ import { useModalAccessibility } from '../../lib/useModalAccessibility';
 import { useModalOpenClass } from '../../lib/useModalOpenClass';
 import type { PlannerView } from './JourneyPlanner';
 
-export function TripTools({ state, syncState, onView, onSettings }: { state: AppState; syncState?: SyncEngineState; onView: (view: PlannerView) => void; onSettings: (section: string) => void }) {
-  const [open, setOpen] = useState(false), [notice, setNotice] = useState('');
+export function TripTools({ open, onClose, state, syncState, onView, onSettings }: {
+  open: boolean;
+  onClose: () => void;
+  state: AppState;
+  syncState?: SyncEngineState;
+  onView: (view: PlannerView) => void;
+  onSettings: (section: string) => void;
+}) {
+  const [notice, setNotice] = useState('');
   const pocket = useTripTheme().theme.id === 'pocket_planner';
   const swipeStart = useRef<{ id: number; x: number; y: number } | null>(null);
   const suppressClick = useRef(false);
@@ -27,41 +34,41 @@ export function TripTools({ state, syncState, onView, onSettings }: { state: App
     const start = swipeStart.current;
     if (start?.id === event.pointerId && Math.hypot(event.clientX - start.x, event.clientY - start.y) >= 8) suppressClick.current = true;
   }
-  function endSwipe(event: PointerEvent<HTMLButtonElement>, opening: boolean) {
+  function endSwipe(event: PointerEvent<HTMLButtonElement>) {
     const start = swipeStart.current;
     if (start?.id !== event.pointerId) return;
     moveSwipe(event);
     swipeStart.current = null;
-    const distance = (event.clientY - start.y) * (opening ? -1 : 1);
-    if (distance >= 32 && distance > Math.abs(event.clientX - start.x)) {
-      setNotice('');
-      setOpen(opening);
-    }
+    const distance = event.clientY - start.y;
+    if (distance >= 32 && distance > Math.abs(event.clientX - start.x)) close();
   }
   function cancelSwipe() {
     swipeStart.current = null;
     suppressClick.current = true;
   }
-  function clickGrip(event: MouseEvent<HTMLButtonElement>, opening: boolean) {
+  function clickGrip(event: MouseEvent<HTMLButtonElement>) {
     // Browsers can synthesize a click on the captured grip after a short drag.
-    if (pocket && event.detail > 0 && suppressClick.current) return;
+    if (event.detail > 0 && suppressClick.current) return;
+    close();
+  }
+  function close() {
     setNotice('');
-    setOpen(opening);
+    onClose();
   }
   const reduced = useReducedMotion();
-  const ref = useModalAccessibility(open, () => setOpen(false));
+  const ref = useModalAccessibility(open, close, () =>
+    Array.from(document.querySelectorAll<HTMLButtonElement>('.journey-tools-command, .journey-more-trigger'))
+      .find(button => button.getClientRects().length > 0));
   useModalOpenClass(open);
   const trip = activeTrip(state);
   const failed = syncState?.failedCount || state.syncQueue?.filter(x => x.status === 'failed').length || 0;
   const syncText = failed || syncState?.status === 'error' ? '同步有未完成項目，請到設定查看' : !state.autoSync ? '自動同步已關閉' : (syncState?.status === 'pushing' || syncState?.status === 'pulling') ? '正在同步…' : syncState?.pendingCount ? `${syncState.pendingCount} 項等待同步` : syncState?.lastSyncedAt ? `上次同步 ${new Date(syncState.lastSyncedAt).toLocaleString('zh-HK')}` : '尚未確認雲端同步';
-  const view = (next: PlannerView) => { setOpen(false); onView(next); };
-  const settings = (section: string) => { setOpen(false); onSettings(section); };
-  return <>
-    {createPortal(<button type="button" className="planner-tools-handle" aria-haspopup="dialog" aria-expanded={open} onPointerDown={pocket ? startSwipe : undefined} onPointerUp={pocket ? event => endSwipe(event, true) : undefined} onPointerMove={pocket ? moveSwipe : undefined} onPointerCancel={cancelSwipe} onClick={event => clickGrip(event, true)}><ChevronUp size={18} /> 旅程工具</button>, document.body)}
-    {createPortal(<AnimatePresence>{open && <motion.div className="planner-tools-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: reduced ? 0 : .18 }} onClick={() => setOpen(false)}>
+  const view = (next: PlannerView) => { close(); onView(next); };
+  const settings = (section: string) => { close(); onSettings(section); };
+  return createPortal(<AnimatePresence>{open && <motion.div className="planner-tools-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: reduced ? 0 : .18 }} onClick={close}>
       <motion.div ref={ref} className="planner-tools-sheet" role="dialog" aria-modal="true" aria-label="旅程工具面板" initial={{ y: reduced ? 0 : '100%' }} animate={{ y: 0 }} exit={{ y: reduced ? 0 : '100%' }} transition={{ duration: reduced ? 0 : .3, ease: [.16, 1, .3, 1] }} onClick={e => e.stopPropagation()}>
-        {pocket && <button type="button" className="pocket-sheet-grip" aria-label="收起旅程工具" onPointerDown={startSwipe} onPointerUp={event => endSwipe(event, false)} onPointerMove={moveSwipe} onPointerCancel={cancelSwipe} onClick={event => clickGrip(event, false)}><span /></button>}
-        <header><div><h2>旅程工具</h2><p>{trip.name}</p></div><button type="button" className="journey-icon-button" aria-label="關閉旅程工具" onClick={() => setOpen(false)}><X size={22} /></button></header>
+        {pocket && <button type="button" className="pocket-sheet-grip" aria-label="收起旅程工具" onPointerDown={startSwipe} onPointerUp={endSwipe} onPointerMove={moveSwipe} onPointerCancel={cancelSwipe} onClick={clickGrip}><span /></button>}
+        <header><div><h2>旅程工具</h2><p>{trip.name}</p></div><button type="button" className="journey-icon-button" aria-label="關閉旅程工具" onClick={close}><X size={22} /></button></header>
         <button type="button" className="planner-sync-status" onClick={() => settings('settings-data')}><Cloud size={20} /><span>{syncText}<small>查看同步與資料管理</small></span></button>
         <nav className="planner-tools-shortcuts" aria-label="更多行程工具">{[{ id: 'flights', label: '航班', icon: Plane }, { id: 'stays', label: '住宿', icon: BedDouble }, { id: 'checklist', label: '清單', icon: ListChecks }, { id: 'play', label: '小遊戲', icon: Gamepad2 }].map(item => <button type="button" key={item.id} onClick={() => view(item.id as PlannerView)}><item.icon size={21} />{item.label}</button>)}</nav>
         <div className="planner-tools-grid">
@@ -74,6 +81,5 @@ export function TripTools({ state, syncState, onView, onSettings }: { state: App
         </div>
         {notice && <p className="journey-feedback" role="status">{notice}</p>}
       </motion.div>
-    </motion.div>}</AnimatePresence>, document.body)}
-  </>;
+    </motion.div>}</AnimatePresence>, document.body);
 }

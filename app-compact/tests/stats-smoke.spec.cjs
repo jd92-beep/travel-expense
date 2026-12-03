@@ -95,6 +95,25 @@ test('Stats settlement, filters, top expenses, and trend are usable', async ({ p
   expect(compassMetrics.width, JSON.stringify(compassMetrics, null, 2)).toBeLessThanOrEqual(354);
   expect(compassMetrics.scrollWidth, JSON.stringify(compassMetrics, null, 2)).toBeLessThanOrEqual(390);
   expect(compassMetrics.ringBackground).toContain('conic-gradient');
+  for (const width of [320, 667, 768, 1024, 1440]) {
+    await page.setViewportSize({ width, height: width === 667 ? 375 : 844 });
+    const geometry = await compass.evaluate(node => {
+      const ring = node.querySelector('.spending-compass-ring').getBoundingClientRect();
+      const legend = node.querySelector('.spending-compass-legend').getBoundingClientRect();
+      const chart = node.querySelector('.preview-budget-main').getBoundingClientRect();
+      const metrics = node.querySelector('.preview-budget-side').getBoundingClientRect();
+      return {
+        roundness: Math.abs(ring.width - ring.height),
+        legendGap: legend.top - ring.bottom,
+        withinChart: legend.left >= chart.left - 1 && legend.right <= chart.right + 1,
+        awayFromMetrics: legend.bottom <= metrics.top + 1 || legend.right <= metrics.left + 1,
+      };
+    });
+    expect(geometry.roundness, `${width}px`).toBeLessThanOrEqual(1);
+    expect(geometry.legendGap, `${width}px`).toBeGreaterThanOrEqual(4);
+    expect(geometry.withinChart && geometry.awayFromMetrics, `${width}px`).toBe(true);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
   const story = page.locator('.stats-story-grid');
   await expect(story).toBeVisible();
   await expect(story.locator('.stats-story-card')).toHaveCount(2);

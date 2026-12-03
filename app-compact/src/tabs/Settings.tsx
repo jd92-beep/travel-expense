@@ -84,12 +84,6 @@ export function Settings({
   );
   const trips = state.trips?.length ? state.trips : [currentTrip];
   const nonHomeCurrencyForTrip = (trip: Partial<TripProfile> | undefined, fallback = 'JPY') => nonHomeCurrency(state, trip, fallback);
-  const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && window.innerWidth <= 768);
-  useEffect(() => {
-    const handleResize = () => setIsMobile(window.innerWidth <= 768);
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, []);
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState('');
   const [tripDraft, setTripDraft] = useState<TripDraft | null>(null);
@@ -329,7 +323,7 @@ export function Settings({
       <div className="stack w-full relative z-10">
       <GlassCard className="settings-command">
         <div>
-          <h2>設定控制中心</h2>
+          <h2>常用設定</h2>
           <TooltipProvider>
             <div className="stats-status-row settings-status-tooltips">
               <Tooltip>
@@ -414,7 +408,7 @@ export function Settings({
         />
       )}
       <PeopleSection ctx={ctx} />
-      <AiModelsSection ctx={ctx} brokerReady={brokerReady} />
+      <AiModelsSection ctx={ctx} />
       <TripManagerSection ctx={ctx} openTripDraft={(draft) => { setTripDraft(draft); setTripDraftModalOpen(true); }} />
       <ExchangeRateSection ctx={ctx} />
       <TripSharingSection ctx={ctx} sharingSession={sharingSession} />

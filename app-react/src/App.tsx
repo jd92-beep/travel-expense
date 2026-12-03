@@ -1,3 +1,4 @@
+import { clearAccountAiData, prepareGoogleAiSession } from './lib/credentialBroker';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { ErrorBoundary } from './app/ErrorBoundary';
@@ -76,6 +77,11 @@ export function App() {
   const userEmail = effectiveSupabaseSession?.user?.email || null;
   const storageScope = hasSupabaseSession(effectiveSupabaseSession) ? `supabase:${effectiveSupabaseSession.user.id}` : 'local';
   const { state, setState, updateState, upsertReceipt, deleteReceipt, resetLocal, clearPersistedScope, isHydratingScope } = useAppState(isCloudSyncActive, storageScope, userEmail);
+  useEffect(() => {
+    const session = supabaseAuth.session;
+    if (session?.provider_token) void prepareGoogleAiSession({credentialBrokerUrl:state.credentialBrokerUrl},session).catch(() => {});
+  }, [supabaseAuth.session,state.credentialBrokerUrl]);
+
   
   const [globalOcrBusy, setGlobalOcrBusy] = useState('');
   const [batch, setBatch] = useState<Array<Receipt & { selected?: boolean }>>([]);
@@ -178,6 +184,7 @@ export function App() {
   const safeTab = safeTabId(tab);
   const clearSupabaseDeviceData = async () => {
     const scope = hasSupabaseSession(effectiveSupabaseSession) ? `supabase:${effectiveSupabaseSession.user.id}` : storageScope;
+    if (effectiveSupabaseSession) clearAccountAiData(effectiveSupabaseSession);
     await clearPersistedScope(scope);
     clearCredentialSession();
     await clearDeviceTrust();

@@ -217,6 +217,8 @@ export function CurrencyCalculator({ state, onClose }: { state: AppState; onClos
       }
       const target = event.target as HTMLElement | null;
       if (target?.tagName === 'INPUT') return;
+      // Let focused rate tabs, disclosure controls and links use native Enter activation.
+      if (event.key === 'Enter' && target?.closest('[role="tab"], a, summary')) return;
       const key = /^[0-9.]$/.test(event.key) ? event.key : map[event.key];
       if (key) { event.preventDefault(); press(key); }
     };

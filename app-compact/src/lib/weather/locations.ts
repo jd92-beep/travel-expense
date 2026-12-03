@@ -123,7 +123,9 @@ export async function resolveCoordsForDay(day: ItineraryDay, limit = Infinity): 
     // A city query names one destination, not every homonymous city in the response.
     if (scoped[0]) {
       const result = scoped[0];
-      return [{ label: result.name || query, lat: Number(result.latitude), lon: Number(result.longitude), countryCode: result.country_code?.toUpperCase(), timezone: weatherTimezone(result.timezone), origin: 'city-geocode', query }];
+      // Keep the itinerary’s Chinese place name when the geocoder supplies an English display name.
+      const label = /[\u3400-\u9fff]/u.test(query) ? query : result.name || query;
+      return [{ label, lat: Number(result.latitude), lon: Number(result.longitude), countryCode: result.country_code?.toUpperCase(), timezone: weatherTimezone(result.timezone), origin: 'city-geocode', query }];
     }
   }
   return coords;

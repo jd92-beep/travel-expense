@@ -46,19 +46,6 @@ body {
   opacity: .86;
 }
 
-.topbar-canva {
-  border-radius: 8px;
-  background:
-    linear-gradient(135deg, rgba(255,255,255,.74), rgba(255,248,236,.54)),
-    rgba(255, 252, 245, .66);
-  border-color: var(--compact-line);
-  box-shadow: var(--compact-shadow), inset 0 1px 0 rgba(255,255,255,.72);
-}
-
-.topbar-title-block h1 {
-  letter-spacing: 0;
-}
-
 .content {
   min-height: auto;
   padding-bottom: 0;
@@ -72,7 +59,6 @@ body {
 .card,
 .glass-card,
 .metric,
-.big-action,
 .notice,
 .liquid-surface-strong,
 .liquid-surface-control {
@@ -84,8 +70,7 @@ body {
   padding: 0 10px max(6px, env(safe-area-inset-bottom)) !important;
 }
 
-.app-floating-dock-mobile,
-.app-floating-dock-desktop {
+.app-floating-dock-mobile {
   position: relative;
   overflow: visible;
   border-radius: 999px !important;
@@ -103,21 +88,18 @@ body {
   padding: 4px 6px !important;
 }
 
-.app-floating-dock-mobile button,
-.app-floating-dock-desktop button {
+.app-floating-dock-mobile button {
   min-width: 0 !important;
   min-height: 34px !important;
   color: var(--compact-blue) !important;
 }
 
-.app-floating-dock-mobile button svg,
-.app-floating-dock-desktop button svg {
+.app-floating-dock-mobile button svg {
   width: 18px;
   height: 18px;
 }
 
-.app-floating-dock-mobile .dock-item-scan,
-.app-floating-dock-desktop .dock-item-scan {
+.app-floating-dock-mobile .dock-item-scan {
   z-index: 3;
   width: 52px;
   height: 52px;
@@ -132,14 +114,12 @@ body {
   box-shadow: 0 12px 24px rgba(194, 59, 94, .36), inset 0 1px 0 rgba(255,255,255,.35) !important;
 }
 
-.app-floating-dock-mobile .dock-item-scan svg,
-.app-floating-dock-desktop .dock-item-scan svg {
+.app-floating-dock-mobile .dock-item-scan svg {
   width: 22px;
   height: 22px;
 }
 
-.app-floating-dock-mobile [aria-current="page"]:not(.dock-item-scan),
-.app-floating-dock-desktop [aria-current="page"]:not(.dock-item-scan) {
+.app-floating-dock-mobile [aria-current="page"]:not(.dock-item-scan) {
   background: rgba(24, 57, 92, .08) !important;
   border-color: rgba(24, 57, 92, .14) !important;
 }
@@ -173,8 +153,7 @@ body {
     padding: 20px 16px 132px !important;
   }
 
-  .topbar,
-  .topbar-canva {
+  .topbar {
     display: none !important;
   }
 
@@ -223,28 +202,6 @@ body {
   .app-shell {
     padding-bottom: calc(62px + env(safe-area-inset-bottom)) !important;
   }
-}
-
-.washi-btn {
-  position: relative;
-  overflow: hidden;
-}
-.washi-btn::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  right: 0;
-  width: 0;
-  height: 0;
-  border-style: solid;
-  border-width: 0 24px 24px 0;
-  border-color: transparent rgba(139, 115, 85, 0.42) transparent transparent;
-  box-shadow: -2px 2px 4px rgba(42, 34, 22, 0.12);
-  transition: border-width 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
-  z-index: 10;
-}
-.washi-btn:hover::before {
-  border-width: 0 32px 32px 0;
 }
 
 .compact-touch-action {
@@ -508,44 +465,6 @@ body {
 /* Voice Parse Sparkle Button */
 
 /* Weather Tab hourly rail glassmorphism overrides */
-.preview-weather-hourly-rail {
-  display: flex !important;
-  overflow-x: auto !important;
-  gap: 10px !important;
-  scrollbar-width: none !important;
-  -ms-overflow-style: none !important;
-  padding: 8px 12px !important;
-  border-radius: 16px !important;
-  background: rgba(255, 255, 255, 0.12) !important;
-  backdrop-filter: blur(8px) !important;
-  border: 1px solid rgba(255, 255, 255, 0.15) !important;
-}
-
-.preview-weather-hourly-rail::-webkit-scrollbar {
-  display: none !important;
-}
-
-.preview-weather-hourly-chip {
-  flex: 0 0 auto !important;
-  display: flex !important;
-  flex-direction: column !important;
-  align-items: center !important;
-  justify-content: center !important;
-  width: 58px !important;
-  height: 74px !important;
-  background: rgba(255, 252, 245, 0.68) !important;
-  border: 1px solid rgba(255, 255, 255, 0.74) !important;
-  border-radius: 14px !important;
-  box-shadow: 0 4px 10px rgba(67, 46, 24, 0.04) !important;
-  transition: all 0.25s ease !important;
-}
-
-.preview-weather-hourly-chip:hover {
-  transform: translateY(-2px) !important;
-  background: rgba(255, 252, 245, 0.9) !important;
-  border-color: var(--compact-gold) !important;
-  box-shadow: 0 6px 14px rgba(212, 168, 67, 0.12) !important;
-}
 
 /* Budget pace over-budget diagonal slashes pattern (Koubai red) */
 .budget-pace-day.over .budget-pace-bar i {
@@ -561,9 +480,6 @@ body {
 /* ========== 🖥️ 桌機端 (Large Screen / Desktop) 極致視覺與排版硬化 ========== */
 @media (min-width: 768px) {
   /* 1. 隱藏手機端的 Header 和底部 Dock 導航欄，絕不允許雙導航 BUG */
-  .compact-mobile-header {
-    display: none !important;
-  }
   .fixed-tab-bar {
     display: none !important;
   }
@@ -580,23 +496,8 @@ body {
   }
 
   /* 3. 隱藏 Dashboard.tsx 自帶的重複標題 switcher，避免 Double Header 冗餘 */
-  .dashboard-trip-switcher {
-    display: none !important;
-  }
 
   /* 4. 硬化桌機頂欄 (Topbar) 樣式，精緻化為 CanvasTORII 和風 */
-  .topbar-canva {
-    display: flex !important;
-    overflow: visible !important;
-    z-index: 100 !important;
-    border-radius: 20px !important;
-    padding: 12px 24px !important;
-    margin: 0 0 24px 0 !important;
-    border: 1px solid rgba(255, 255, 255, 0.8) !important;
-    background: rgba(255, 252, 245, 0.86) !important;
-    backdrop-filter: blur(12px) !important;
-    box-shadow: 0 16px 36px rgba(54, 39, 24, 0.08) !important;
-  }
 
   /* 5. 桌機版 shell padding 適配 */
   .app-shell {
@@ -626,24 +527,13 @@ body {
   .compact-desktop-rail {
     display: none !important;
   }
-  .topbar-canva {
-    display: none !important;
-  }
 
   /* 2. 顯示手機端底部固定 Dock 導航與 Header */
   .fixed-tab-bar {
     display: block !important;
   }
-  .compact-mobile-header {
-    display: grid !important;
-    overflow: visible !important;
-    z-index: 100 !important;
-  }
 
   /* 3. 隱藏 Dashboard.tsx 自帶的重複標題 switcher，避免 Double Header 冗餘 */
-  .dashboard-trip-switcher {
-    display: none !important;
-  }
 
   /* 4. 手機端 shell padding 適配，底部留 76px 給 Dock */
   .app-shell {
@@ -665,9 +555,6 @@ body:has(.modal-backdrop) .fixed-tab-bar {
 }
 
 /* 隱藏 Tab 內置的重複 floating tabbar */
-.washi-floating-tabbar {
-  display: none !important;
-}
 
 /* 手機端 modal 優雅 max-height */
 @media (max-width: 767px) {
@@ -678,14 +565,5 @@ body:has(.modal-backdrop) .fixed-tab-bar {
 }
 
 /* 強制頂部 Header 下拉選單具有極高層級，防止被下方卡片遮擋 */
-.topbar-title-block .absolute,
-.compact-mobile-heading .absolute {
-  z-index: 99999 !important;
-}
 
 /* 確保 Header 容器層級高於主體內容 */
-.topbar-canva,
-.compact-mobile-header {
-  position: relative !important;
-  z-index: 2000 !important;
-}

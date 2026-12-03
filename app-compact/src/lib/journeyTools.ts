@@ -188,12 +188,20 @@ export function spotEndInstant(day: Pick<ItineraryDay, 'date' | 'timezone'>, spo
   return calendarInstant(end, endZone);
 }
 
+export function optionalPlan(spot: ItinerarySpot): boolean {
+  return /有時間先|有時間再|時間許可|if time (?:permits|allows)|if there(?:'s| is) time/i.test(spot.name + ' ' + (spot.note || ''));
+}
+function railService(spot: ItinerarySpot): boolean {
+  return spot.type === 'transport' && !spot.address && !/機場|駅|車站|巴士站|airport|station/i.test(spot.name)
+    && /電鐵|電鉄|列車|鐵路|快綫|express|railway|南海電車|shinkansen/i.test(spot.name);
+}
 export function itineraryCalendar(name: string, days: ItineraryDay[], now = new Date()): string {
   const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Travel Ledger//Journey//ZH-HANT', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', `X-WR-CALNAME:${escapeCalendar(name)}`];
   // Local deterministic identifiers exclude cloud IDs, booking references and account identity.
   const hash = [...name].reduce((value, char) => (Math.imul(value, 31) + char.charCodeAt(0)) | 0, 0) >>> 0;
   const stamp = now.toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
   for (const day of days) for (const [index, spot] of day.spots.entries()) {
+    if (optionalPlan(spot) || (!spot.time && !/全日|全天|all.day/i.test(spot.name + ' ' + (spot.note || '')))) continue;
     const start = calendarTime(day.date, spot.time);
     if (!start || !spot.name.trim()) continue;
     const timezone = spot.timezone || day.timezone || '';
@@ -213,13 +221,32 @@ export function itineraryCalendar(name: string, days: ItineraryDay[], now = new 
 }
 
 export function routeDirections(spots: ItinerarySpot[]): string | null {
-  const places = spots.filter(spot => spot.name.trim()).map(spot => spot.address?.trim() || spot.name.trim());
+  const places = spots.filter(spot => spot.name.trim() && !optionalPlan(spot) && !railService(spot)).map(spot => spot.address?.trim() || spot.name.trim());
   if (!places.length) return null;
-  if (places.length === 1) return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(places[0])}`;
+  if (places.length === 1) {
+    const url = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(places[0])}`;
+    return url.length <= 2048 ? url : null;
+  }
   const params = new URLSearchParams({ api: '1', origin: places[0], destination: places[places.length - 1] });
   // Three waypoints is the mobile-web Maps limit; longer days keep per-stop map links.
   if (places.length > 5) return null;
   if (places.length > 2) params.set('waypoints', places.slice(1, -1).join('|'));
   const url = `https://www.google.com/maps/dir/?${params}`;
   return url.length <= 2048 ? url : null;
+}
+
+/** A named rail service between two stops is the means of travel, not a waypoint. */
+export function itineraryLeg(spots: ItinerarySpot[], index: number, mode = 'transit') {
+  const before = spots.slice(0,index).reverse().find(s => !railService(s) && !optionalPlan(s));
+  const current = spots[index];
+  const after = spots.slice(index + 1).find(s => !railService(s) && !optionalPlan(s));
+  if (!current) return null;
+  const origin = before || (!railService(current) ? current : undefined);
+  const destination = before && !railService(current) ? current : after;
+  if (!origin || !destination || origin === destination) return null;
+  const places = [origin,destination].map(s=>s.address?.trim() || s.name.trim());
+  if (!places[0] || !places[1] || places[0] === places[1]) return null;
+  const params = new URLSearchParams({api:'1',origin:places[0],destination:places[1]});
+  if (['driving','transit','walking'].includes(mode)) params.set('travelmode',mode);
+  return { origin:origin.name, destination:destination.name, href:'https://www.google.com/maps/dir/?' + params };
 }

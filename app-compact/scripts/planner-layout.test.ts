@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { minuteOfDay, spotDuration, timetableLayout, clockLabel, endLabel, dayAxisMinute, freeMinutes } from '../src/lib/plannerLayout.ts';
+import { minuteOfDay, spotDuration, timetableLayout, clockLabel, endLabel, dayAxisMinute, freeMinutes, scheduleCursor, stopStartMs } from '../src/lib/plannerLayout.ts';
 const spot = (time: string, timeEnd?: string) => ({ name: 'Fixture', type: 'food', time, timeEnd });
 assert.equal(minuteOfDay('24:00'), null);
 assert.equal(minuteOfDay('08:59'), 539);
@@ -33,3 +33,20 @@ assert.equal(freeMinutes(flightDay, longFlight, spot('10:40')), null, 'the next 
 assert.equal(clockLabel('9:05'), '09:05');
 assert.equal(spotDuration(spot('9:05', '10:05'), tokyo), 60);
 assert.equal(endLabel({...spot('23:30','1:15'), endTimezone: tokyo.timezone}, tokyo.date, tokyo.timezone), '翌日 01:15');
+
+// Position is a time fraction between known stops, regardless of unscheduled rows.
+const base = Date.parse('2026-12-03T12:00:00Z');
+for (const gap of [1, 7, 45, 270, 840, 1440]) {
+  const starts = [base, null, base + gap * 60000];
+  for (let minute = 0; minute < gap; minute++) {
+    const cursor = scheduleCursor(starts, base + minute * 60000)!;
+    assert.deepEqual([cursor.from,cursor.to,cursor.fraction,cursor.live], [0,2,minute/gap,true]);
+  }
+  assert.equal(scheduleCursor(starts, base-1)?.started,false);
+  assert.equal(scheduleCursor(starts, starts[2]! + 60000)?.live,false);
+}
+assert.equal(scheduleCursor([null,null],base),null);
+assert.equal(scheduleCursor([base,base,base+60000],base)?.from,1);
+assert.equal(stopStartMs(tokyo,incoming),Date.parse('2026-12-03T00:45:00Z'));
+assert.equal(stopStartMs(tokyo,spot('25:05')),Date.parse('2026-12-03T16:05:00Z'));
+assert.equal(stopStartMs(tokyo,spot('')),null);

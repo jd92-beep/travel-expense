@@ -147,6 +147,7 @@ export function sanitizePublicDemoState(state: AppState, scope: string, userEmai
     peopleByTripId: stripDemoKey(state.peopleByTripId),
     shareRatiosByTripId: stripDemoKey(state.shareRatiosByTripId),
     activeTripId,
+    budget: trips.length ? state.budget : 0,
     tripName: active?.name || (trips.length ? state.tripName : ''),
     tripDateRange: active
       ? { start: active.startDate, end: active.endDate }

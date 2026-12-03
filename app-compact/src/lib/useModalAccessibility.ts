@@ -1,10 +1,12 @@
 import { useEffect, useRef } from 'react';
 
-export function useModalAccessibility(isOpen: boolean, onClose: () => void) {
+export function useModalAccessibility(isOpen: boolean, onClose: () => void, getFallbackFocus?: () => HTMLElement | undefined) {
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const onCloseRef = useRef(onClose);
+  const fallbackFocusRef = useRef(getFallbackFocus);
   onCloseRef.current = onClose;
+  fallbackFocusRef.current = getFallbackFocus;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -50,7 +52,9 @@ export function useModalAccessibility(isOpen: boolean, onClose: () => void) {
     document.addEventListener('keydown', handleKeyDown);
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
-      if (previousFocusRef.current?.isConnected) previousFocusRef.current.focus({ preventScroll: true });
+      const previous = previousFocusRef.current;
+      const target = previous?.isConnected && previous.getClientRects().length ? previous : fallbackFocusRef.current?.();
+      target?.focus({ preventScroll: true });
     };
   }, [isOpen]);
 

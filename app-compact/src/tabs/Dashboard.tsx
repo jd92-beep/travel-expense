@@ -7,15 +7,11 @@ import {
   Lightbulb,
   MapPin,
   Pencil,
-  Plus,
   X,
   Castle,
   Utensils,
   ShoppingBag,
   Bath,
-  Compass,
-  BarChart3,
-  MoreHorizontal,
   Camera,
   Wallet,
   CircleCheck,
@@ -26,7 +22,6 @@ import { ReceiptPhotoModal } from '../components/ReceiptPhotoModal';
 import { VisualIcon } from '../components/VisualIcon';
 import { DashboardWeatherChip } from '../components/DashboardWeatherChip';
 import { GlassCard, Reveal, TickerMoney } from '../components/ui';
-import { BorderBeam } from '../components/ui/border-beam';
 import { AnimatedCircularProgressBar } from '../components/ui/animated-circular-progress-bar';
 import { amountToHkd, currencyPrefix, formatCurrencyAmount, hkdToCurrency } from '../lib/currency';
 import {
@@ -47,7 +42,7 @@ import {
   getReceiptTripAmount,
   getResolvedTripCurrency
 } from '../lib/domain';
-import { activeTrip, createTripProfile, normalizeItinerary, scopedReceiptsForTrip, switchTrip } from '../domain/trip/normalize';
+import { activeTrip, createTripProfile, normalizeItinerary, scopedReceiptsForTrip } from '../domain/trip/normalize';
 import type { AppState, ItineraryDay, ItinerarySpot, Receipt, SyncQueueItem, TabId, TripProfile } from '../lib/types';
 import { parseTripParagraph } from '../lib/ai';
 import { enqueueChange } from '../lib/changeJournal';
@@ -61,15 +56,6 @@ type DestinationIdea = {
   detail: string;
   source: 'online' | 'fallback';
 };
-
-function displayDateRange(startDate: string, endDate: string) {
-  const fmtDate = (date: string) => {
-    const parsed = new Date(`${date}T00:00:00`);
-    if (Number.isNaN(parsed.getTime())) return date;
-    return new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).format(parsed);
-  };
-  return `${fmtDate(startDate)} – ${fmtDate(endDate)}`;
-}
 
 function chineseDateLabel(date: string) {
   const parsed = new Date(`${date}T00:00:00`);
@@ -444,6 +430,8 @@ export function Dashboard({
   onOpen,
   onTab,
   onPlanner,
+  selectedDate,
+  onSelectDate,
   onManual,
   isWizardOpen,
   setIsWizardOpen
@@ -453,6 +441,8 @@ export function Dashboard({
   updateState: (patch: Partial<AppState>) => void;
   onOpen: (receipt: Receipt) => void;
   onTab: (tab: TabId) => void;
+  selectedDate?: string;
+  onSelectDate: (date: string) => void;
   onPlanner?: (view: PlannerView) => void;
   onManual: () => void;
   isWizardOpen?: boolean;
@@ -463,9 +453,6 @@ export function Dashboard({
   const [isEditingBudget, setIsEditingBudget] = useState(false);
   const [editBudgetVal, setEditBudgetVal] = useState('');
 
-  // Dropdown & Wizard States
-  const [isTripDropdownOpen, setIsTripDropdownOpen] = useState(false);
-  const tripDropdownRef = useRef<HTMLDivElement>(null);
   const [localIsWizardOpen, setLocalIsWizardOpen] = useState(false);
   const activeIsWizardOpen = isWizardOpen !== undefined ? isWizardOpen : localIsWizardOpen;
   const activeSetIsWizardOpen = setIsWizardOpen !== undefined ? setIsWizardOpen : setLocalIsWizardOpen;
@@ -503,16 +490,6 @@ export function Dashboard({
     }
   }, [activeIsWizardOpen]);
 
-  useEffect(() => {
-    if (!isTripDropdownOpen) return;
-    const handleOutsideClick = (e: MouseEvent) => {
-      if (tripDropdownRef.current && !tripDropdownRef.current.contains(e.target as Node)) {
-        setIsTripDropdownOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleOutsideClick);
-    return () => document.removeEventListener('mousedown', handleOutsideClick);
-  }, [isTripDropdownOpen]);
 
   // 2. 🗺️ 目的地與結算幣種「智能自動聯動」
   useEffect(() => {
@@ -644,11 +621,6 @@ export function Dashboard({
     if (!newTripName.trim() || newTripName.includes('新旅程')) {
       setNewTripName(`${newTripDestination || idea.label} Trip`);
     }
-  };
-
-  const handleSwitchTrip = (tripId: string) => {
-    const patch = switchTrip(state, tripId);
-    if (patch) updateState(patch);
   };
 
   const wizardDateInvalid = !!(newTripStartDate && newTripEndDate && newTripEndDate < newTripStartDate);
@@ -953,7 +925,7 @@ export function Dashboard({
       <div className="japanese-sakura-decor" />
 
       {/* 1. Header 標題與日曆按鈕 */}
-      <JourneyOverview state={state} onTab={onTab} onPlanner={onPlanner} onManual={onManual} />
+      <JourneyOverview selectedDate={selectedDate} onSelectDate={onSelectDate} state={state} onTab={onTab} onPlanner={onPlanner} onManual={onManual} />
 
       <div className="stack w-full relative z-10 preview-dashboard-grid">
       <Reveal className="dashboard-reveal">

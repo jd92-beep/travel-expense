@@ -40,11 +40,8 @@
   & .turing-backdrop,
   & .japanese-sun-decor,
   & .japanese-sakura-decor,
-  & .compact-mobile-header > svg.absolute,
   & .topbar > svg.absolute,
-  & .glass-card > [class~='-z-20'],
-  & .timeline-command-texture,
-  & .timeline-command-wash {
+  & .glass-card > [class~='-z-20'] {
     display: none !important;
   }
 
@@ -173,13 +170,11 @@
     border-bottom-color: transparent !important;
   }
 
-  & .app-floating-dock-mobile,
-  & .app-floating-dock-desktop {
+  & .app-floating-dock-mobile {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
   }
 
-  & .compact-mobile-header,
   & .topbar {
     backdrop-filter: none !important;
   }
@@ -305,23 +300,11 @@
   & textarea { border: 2px solid var(--st-ink) !important; border-radius: 10px 4px 12px 5px / 5px 12px 4px 10px !important; }
 
   /* Header: page title written above a pen stroke. */
-  & .compact-mobile-header,
   & .topbar {
     background: transparent !important;
     border: 0 !important;
     box-shadow: none !important;
   }
-  & .compact-mobile-header::after {
-    content: '' !important;
-    display: block !important;
-    position: absolute !important;
-    inset: auto 16px 2px 16px !important;
-    width: auto !important;
-    height: 8px !important;
-    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 8' preserveAspectRatio='none'%3E%3Cpath d='M1 5.5C18 2.5 34 6.5 52 4S88 2 119 4.5' fill='none' stroke='%23262523' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E") center / 100% 100% no-repeat !important;
-    opacity: .85 !important;
-  }
-  & .compact-mobile-heading h1 { font-size: 1.45rem !important; }
 
   /* Dock: a torn-off strip of the notebook; the active tab gets circled in pen. */
   & .app-floating-dock-mobile {
@@ -354,8 +337,6 @@
   & .app-floating-dock-mobile .dock-item-scan:active { translate: 2px 3px; box-shadow: 0 0 0 var(--st-ink) !important; }
 
   & .compact-desktop-rail { background: #FFFEFA !important; border-right: 2px solid var(--st-ink) !important; box-shadow: none !important; }
-  & .compact-rail-button.active { box-shadow: none !important; background: var(--st-highlight) !important; border-radius: var(--st-btn-radius) !important; }
-  & .compact-rail-button.active::after { background: none !important; }
 
   & .bar-track { border: 1.5px solid var(--st-ink); border-radius: 6px 2px 7px 3px; background: transparent !important; }
   & .scan-stamp-shutter { rotate: -3deg; }
@@ -439,13 +420,6 @@
   & :is(input, select, textarea):focus { box-shadow: inset 0 3px 8px rgba(116, 97, 224, .12), 0 0 0 4px rgba(116, 97, 224, .22) !important; }
 
   /* Header floats as a soft cloud with the title centred over the page. */
-  & .compact-mobile-header {
-    background: transparent !important;
-    border: 0 !important;
-    box-shadow: none !important;
-  }
-  & .compact-mobile-heading { text-align: center; }
-  & .compact-mobile-heading h1 { font-size: 1.5rem !important; color: #6A55C8 !important; }
   & .topbar { background: transparent !important; border: 0 !important; box-shadow: none !important; }
 
   /* Dock: a floating marshmallow capsule, inset from every edge. */
@@ -487,9 +461,6 @@
   & .app-floating-dock-mobile .dock-item-scan:active { transform: scale(.88); }
 
   & .compact-desktop-rail { background: rgba(255, 255, 255, .8) !important; border-right: 0 !important; box-shadow: 18px 0 40px -28px rgba(116, 97, 224, .5) !important; }
-  & .compact-rail-button { border-radius: 999px !important; }
-  & .compact-rail-button.active { background: #F2EDFF !important; box-shadow: inset 0 1px 0 #fff, 0 8px 18px -10px rgba(116, 97, 224, .5) !important; }
-  & .compact-rail-button.active::after { background: none !important; }
 
   & .bar-track { border-radius: 999px !important; background: #F1ECFF !important; box-shadow: inset 0 2px 4px rgba(116, 97, 224, .15); }
   & .bar-track > * { border-radius: 999px !important; }
@@ -564,14 +535,6 @@
   & :is(input, select, textarea):focus { background: #FFF8D6 !important; }
 
   /* Header: a sunny banner with a chunky outline. */
-  & .compact-mobile-header {
-    background: #FFC233 !important;
-    border: 0 !important;
-    border-bottom: 3px solid var(--st-ink) !important;
-    box-shadow: 0 4px 0 rgba(27, 35, 64, .16) !important;
-  }
-  & .compact-mobile-heading h1 { font-size: 1.6rem !important; font-weight: 900 !important; }
-  & .compact-mobile-heading p { color: var(--st-ink) !important; }
   & .topbar { background: #FFC233 !important; border: 3px solid var(--st-ink) !important; box-shadow: 0 5px 0 var(--st-ink) !important; }
 
   /* Dock: every tab is its own coloured block; the pressed-in one fills with its colour. */
@@ -606,9 +569,6 @@
   & .app-floating-dock-mobile .dock-item-scan:active { translate: 0 5px; box-shadow: 0 1px 0 var(--st-ink) !important; }
 
   & .compact-desktop-rail { background: #fff !important; border-right: 3px solid var(--st-ink) !important; box-shadow: none !important; }
-  & .compact-rail-button { border-radius: 14px !important; }
-  & .compact-rail-button.active { background: #FFC233 !important; color: var(--st-ink) !important; box-shadow: inset 0 0 0 3px var(--st-ink), 0 4px 0 var(--st-ink) !important; }
-  & .compact-rail-button.active::after { background: none !important; }
 
   & .bar-track { border: 2.5px solid var(--st-ink) !important; border-radius: 999px !important; background: #fff !important; height: 16px !important; }
   & .bar-track > * { border-radius: 999px !important; }
@@ -696,14 +656,6 @@
   & :is(input, select, textarea):focus { border-color: #8A5CD6 !important; box-shadow: 0 0 0 4px rgba(138, 92, 214, .18) !important; }
 
   /* Header: a scalloped sticker strip hanging from the top edge. */
-  & .compact-mobile-header {
-    background: #fff !important;
-    border: 0 !important;
-    border-radius: 0 0 28px 28px !important;
-    box-shadow: 0 0 0 4px #fff, 0 3px 0 5px rgba(232, 140, 182, .45), 0 14px 24px -12px rgba(201, 58, 118, .35) !important;
-    margin-bottom: 10px;
-  }
-  & .compact-mobile-heading h1 { color: #C93A76 !important; font-size: 1.45rem !important; }
   & .topbar { background: #fff !important; border: 0 !important; border-radius: 26px !important; box-shadow: var(--st-card-shadow) !important; }
 
   /* Dock: a stitched sticker capsule; the active tab gets a pink bubble that wiggles once. */
@@ -738,9 +690,6 @@
   }
 
   & .compact-desktop-rail { background: #fff !important; border-right: 2px dashed #F6B8CF !important; box-shadow: none !important; }
-  & .compact-rail-button { border-radius: 999px !important; }
-  & .compact-rail-button.active { background: #FFE0EC !important; box-shadow: none !important; }
-  & .compact-rail-button.active::after { background: none !important; }
 
   & .bar-track { border-radius: 999px !important; background: #FFE6F0 !important; border: 1.5px dashed #EE9BC0; }
   & .bar-track > * { border-radius: 999px !important; }
@@ -885,7 +834,6 @@
   & :is(input, select, textarea):focus { border-bottom-color: #FCEE0A !important; background: rgba(252, 238, 10, .05) !important; }
 
   /* Header: status bar with hazard tape along its bottom edge. */
-  & .compact-mobile-header,
   & .topbar {
     background: #0A0A12 !important;
     border: 0 !important;
@@ -894,7 +842,6 @@
     position: relative;
     padding-bottom: 14px !important;
   }
-  & .compact-mobile-header::after,
   & .topbar::after {
     content: '' !important;
     display: block !important;
@@ -905,7 +852,6 @@
     background: repeating-linear-gradient(-45deg, #FCEE0A 0 8px, #0A0A0F 8px 16px) !important;
     opacity: 1 !important;
   }
-  & .compact-mobile-heading h1 { letter-spacing: .04em !important; }
 
   /* Dock: hard full-width control bar; the active slot is a yellow chamfered block. */
   & .app-floating-dock-mobile {
@@ -934,10 +880,6 @@
   & .app-floating-dock-mobile .dock-item-scan:active { background: #05D9E8 !important; }
 
   & .compact-desktop-rail { background: #0A0A12 !important; border-right: 1px solid rgba(5, 217, 232, .38) !important; box-shadow: none !important; }
-  & .compact-rail-button { border-radius: 0 !important; }
-  & .compact-rail-button.active { background: #FCEE0A !important; color: #0A0A0F !important; box-shadow: none !important; }
-  & .compact-rail-button.active .compact-rail-icon { color: #0A0A0F !important; }
-  & .compact-rail-button.active::after { background: none !important; }
 
   & .bar-track { border-radius: 0 !important; background: rgba(5, 217, 232, .1) !important; border: 1px solid rgba(5, 217, 232, .35); }
   & .bar-track > * { border-radius: 0 !important; }
@@ -1022,14 +964,12 @@
   & .search-field input, & .search-field input:focus { box-shadow: none !important; }
 
   /* Header: the top window of an RPG menu. */
-  & .compact-mobile-header,
   & .topbar {
     background: linear-gradient(180deg, #2C42C8, #1C2A8A) !important;
     border: 0 !important;
     border-radius: 0 !important;
     box-shadow: inset 0 -3px 0 #FFFFFF, inset 0 -5px 0 #0B1150, 0 3px 0 #0B0B22 !important;
   }
-  & .compact-mobile-heading h1 { color: #FFFFFF !important; text-shadow: 2px 2px 0 #0B1150; }
 
   /* Dock: a hotbar of square item slots; a gold cursor bobs over the selected slot. */
   & .app-floating-dock-mobile {
@@ -1078,10 +1018,6 @@
   }
 
   & .compact-desktop-rail { background: linear-gradient(180deg, #2C42C8, #131D66) !important; border-right: 0 !important; box-shadow: inset -3px 0 0 #FFFFFF, inset -5px 0 0 #0B1150 !important; }
-  & .compact-rail-button { border-radius: 0 !important; color: #FFFFFF !important; }
-  & .compact-rail-button.active { background: transparent !important; color: #FFD23F !important; box-shadow: inset 0 0 0 3px #FFD23F !important; }
-  & .compact-rail-button.active .compact-rail-icon { color: #FFD23F !important; }
-  & .compact-rail-button.active::after { background: none !important; }
 
   /* HP-bar progress: square track, segmented fill. */
   & .bar-track { border-radius: 0 !important; background: #0B1150 !important; box-shadow: 0 0 0 2px #FFFFFF; height: 12px !important; }
@@ -1171,7 +1107,6 @@
   & :is(input, select, textarea):focus { border-bottom-color: var(--jp-shu) !important; }
 
   /* Header: a shop noren in Prussian blue, split into flaps along its hem. */
-  & .compact-mobile-header,
   & .topbar {
     background: var(--jp-indigo) !important;
     border: 0 !important;
@@ -1179,7 +1114,6 @@
     box-shadow: 0 6px 0 -3px var(--jp-shu) !important;
     padding-bottom: 16px !important;
   }
-  & .compact-mobile-header::after,
   & .topbar::after {
     content: '' !important;
     display: block !important;
@@ -1192,7 +1126,6 @@
   }
   & :is(.compact-mobile-heading h1, .compact-mobile-heading p, .compact-mobile-title-art, .compact-mobile-trip-trigger, .topbar h1, .topbar-trip-trigger-title, .topbar p) { color: var(--jp-paper) !important; -webkit-text-fill-color: var(--jp-paper) !important; }
   & :is(.compact-mobile-trip-trigger, .topbar-trip-trigger) svg { color: var(--jp-paper); }
-  & .compact-mobile-heading h1 { letter-spacing: .1em !important; font-weight: 900 !important; }
 
   /* Dock: an indigo band of family crests; the active crest turns vermilion. */
   & .app-floating-dock-mobile {
@@ -1218,10 +1151,6 @@
   & .app-floating-dock-mobile .dock-item-scan .kit-ico { color: var(--jp-paper); }
 
   & .compact-desktop-rail { background: var(--jp-paper) !important; border-right: 2px solid var(--st-ink) !important; box-shadow: 6px 0 0 -3px var(--jp-indigo) !important; --kit-ico-paper: var(--jp-paper); }
-  & .compact-rail-button { border-radius: 2px !important; color: var(--jp-indigo) !important; }
-  & .compact-rail-button.active { background: rgba(31, 58, 95, .1) !important; box-shadow: inset 0 0 0 1.5px var(--st-ink) !important; color: var(--st-ink) !important; }
-  & .compact-rail-button.active .kit-ico { color: var(--jp-shu); }
-  & .compact-rail-button.active::after { background: none !important; }
 }
 
 /* ============================================================ 韓屋丹青 · korea */
@@ -1293,7 +1222,6 @@
   & :is(input, select, textarea):focus { border-color: var(--ko-blue) !important; box-shadow: 0 0 0 3px rgba(30, 90, 168, .16) !important; }
 
   /* Header: hanji paper with a painted dancheong eave along its edge. */
-  & .compact-mobile-header,
   & .topbar {
     background: linear-gradient(180deg, #FFFDF8, #F8F2E4) !important;
     border: 0 !important;
@@ -1301,7 +1229,6 @@
     box-shadow: 0 10px 20px -18px rgba(38, 34, 30, .6) !important;
     padding-bottom: 14px !important;
   }
-  & .compact-mobile-header::after,
   & .topbar::after {
     content: '' !important;
     display: block !important;
@@ -1340,10 +1267,6 @@
   }
 
   & .compact-desktop-rail { background: #FFFDF8 !important; border-right: 1px solid rgba(38, 34, 30, .14) !important; box-shadow: inset -6px 0 0 -2px var(--ko-red), inset -8px 0 0 -2px var(--ko-yellow) !important; }
-  & .compact-rail-button { border-radius: 10px !important; color: var(--ko-blue) !important; }
-  & .compact-rail-button.active { background: #F2ECDE !important; box-shadow: none !important; color: var(--st-ink) !important; }
-  & .compact-rail-button.active .kit-ico { color: var(--ko-green); }
-  & .compact-rail-button.active::after { background: none !important; }
 }
 
 /* Quiet styles: native fonts, static surfaces, and the existing component geometry. */
@@ -1384,13 +1307,11 @@
     background: color-mix(in srgb, var(--theme-accent) 14%, var(--theme-surface)) !important;
     box-shadow: inset 0 -3px 0 var(--theme-accent) !important;
   }
-  & .compact-rail-button.active::after { background: none !important; }
   & :is(.preview-dashboard-ring-copy strong, .ticker-money, .history-ledger-amount strong) { font-variant-numeric: tabular-nums; }
 }
 :root[data-app-style='night_ledger'][data-app-theme][data-color-scheme] {
   --st-row-rule: 1px solid var(--theme-border);
   & :is(.glass-card, .card, .accordion-card) { border-top: 2px solid var(--theme-border) !important; }
-  & .compact-mobile-header { border-bottom: 1px solid var(--theme-border) !important; }
 }
 :root[data-app-style='harbor_blueprint'][data-app-theme][data-color-scheme] {
   --st-page: linear-gradient(90deg, #1361840c 1px, transparent 1px) 0 0 / 24px 24px, linear-gradient(#1361840c 1px, transparent 1px) 0 0 / 24px 24px, var(--theme-canvas);

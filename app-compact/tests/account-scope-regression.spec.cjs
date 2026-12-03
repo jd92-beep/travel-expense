@@ -135,3 +135,48 @@ test('service requests keep their initiating bearer, mutation keys, and deleted 
   expect(keys).toHaveLength(3); expect(keys[0]).toBe(keys[1]); expect(keys[2]).not.toBe(keys[0]);
   expect(calls.at(-1).body.p_trip_id).toBe('33333333-3333-4333-8333-333333333333');
 });
+
+for (const operation of ['push', 'pull']) {
+  for (const switches of [1, 2, 5]) {
+    test(operation + ' cannot mutate the active account after ' + switches + ' switch(es)', async ({ page }) => {
+      await boot(page);
+      await hydrate(page, 'A');
+      if (operation === 'push') await queueReceipt(page);
+      else {
+        await page.evaluate(() => { window.pullDone = window.api.pull(); });
+        await expect.poll(() => page.evaluate(() => window.calls.length)).toBe(1);
+      }
+      // Delay every intervening hydration as well as the original cloud request.
+      await page.evaluate(() => { window.staleSetters = []; });
+      for (let i = 1; i <= switches; i++) {
+        const next = i % 2 ? 'B' : 'A';
+        const before = await page.evaluate(() => window.hydrates.length);
+        await page.evaluate(next => {
+          window.staleSetters.push(window.api.setState);
+          window.api.switchAccount(next);
+        }, next);
+        await expect.poll(() => page.evaluate(() => window.hydrates.length)).toBeGreaterThan(before);
+      }
+      const expectedAccount = switches % 2 ? 'B' : 'A';
+      const budget = 750 + switches;
+      await page.evaluate(({ expectedAccount, budget }) => {
+        const active = window.hydrates.at(-1);
+        active.resolve({ ...window.seed(expectedAccount), budget });
+      }, { expectedAccount, budget });
+      await expect.poll(() => page.evaluate(() => window.api.state.budget)).toBe(budget);
+      await page.evaluate(({ receipt, operation }) => {
+        for (const setter of window.staleSetters.reverse()) setter(s => ({ ...s, budget: -4 }));
+        for (const pending of window.hydrates.slice(0, -1).reverse()) {
+          pending.resolve({ ...window.seed(pending.account), budget: 999, receipts: [receipt] });
+        }
+        const act = window.calls[0];
+        act.resolve(operation === 'push' ? { ...act.value, supabaseId: 'old-cloud', version: 9 }
+          : { trips: [], receipts: [receipt], tombstones: [], settings: { budget: 999 } });
+        return operation === 'push' ? window.pushDone : window.pullDone;
+      }, { receipt, operation });
+      await expect.poll(() => page.evaluate(() => ({ account: window.api.account, budget: window.api.state.budget,
+        receipts: window.api.state.receipts, queue: window.api.state.syncQueue || [] })))
+        .toEqual({ account: expectedAccount, budget, receipts: [], queue: [] });
+    });
+  }
+}

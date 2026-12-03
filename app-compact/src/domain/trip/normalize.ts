@@ -21,11 +21,19 @@ function localYmd(now = Date.now()): string {
   return `${yyyy}-${mm}-${dd}`;
 }
 
-function inclusiveDays(startDate: string, endDate: string): number {
-  const start = new Date(`${startDate}T00:00:00`);
-  const end = new Date(`${endDate}T00:00:00`);
-  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) return 1;
-  return Math.max(1, Math.round((end.getTime() - start.getTime()) / 86_400_000) + 1);
+// A trip stores civil dates. A day can be 23 or 25 hours on the creating device.
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+export function inclusiveDateSeries(startDate: string, endDate: string): string[] {
+  if (!ISO_DATE.test(startDate) || !ISO_DATE.test(endDate) || endDate < startDate) return [];
+  const cursor = new Date(`${startDate}T00:00:00Z`);
+  const last = new Date(`${endDate}T00:00:00Z`);
+  const dates: string[] = [];
+  while (cursor <= last) {
+    dates.push(cursor.toISOString().slice(0, 10));
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  return dates;
 }
 
 export function stableDayId(tripId: string, date: string): string {
@@ -173,18 +181,16 @@ export function createTripProfile(input: {
   const timezone = timezoneForDestination(destinationSummary);
   const intelligence = normalizeTripIntelligence(input.intelligence, destinationSummary, currency, timezone);
   const id = `trip_${startDate.replace(/-/g, '')}_${slug(`${destinationSummary}_${now.toString(36)}`) || now.toString(36)}`;
+  const dates = inclusiveDateSeries(startDate, endDate);
   const itinerary = normalizeItinerary(
-    Array.from({ length: inclusiveDays(startDate, endDate) }, (_, idx) => {
-      const date = localYmd(new Date(`${startDate}T00:00:00`).getTime() + idx * 86_400_000);
-      return {
-        day: idx + 1,
-        date,
-        region: destinationSummary,
-        timezone,
-        currency,
-        spots: [],
-      };
-    }),
+    (dates.length ? dates : [startDate]).map((date, idx) => ({
+      day: idx + 1,
+      date,
+      region: destinationSummary,
+      timezone,
+      currency,
+      spots: [],
+    })),
     id,
     currency,
   );
@@ -210,6 +216,16 @@ export function createTripProfile(input: {
 }
 
 export function tripFromLegacyState(input: Partial<AppState>): TripProfile {
+  // A first-run public account explicitly has no selected trip. Legacy snapshots
+  // without this marker still need their single-trip fields to be migrated.
+  if (input.trips?.length === 0 && input.activeTripId === '' && !input.tripName
+    && !input.tripDateRange?.start && !input.tripDateRange?.end && !input.customItinerary?.length) {
+    return {
+      id: '', name: '尚未建立旅程', destinationSummary: '', startDate: '', endDate: '',
+      homeCurrency: 'HKD', currencies: [], timezones: [], version: 0, active: false,
+      itinerary: [], budget: 0, createdAt: 0, updatedAt: 0,
+    };
+  }
   const tripId = input.activeTripId || DEFAULT_STATE.activeTripId || 'trip_default';
   const itinerary = normalizeItinerary(
     Array.isArray(input.customItinerary) && input.customItinerary.length ? input.customItinerary : ITINERARY,
@@ -335,11 +351,9 @@ export function stampReceiptForTrip(state: AppState, receipt: Receipt, options: 
   if (!trip) {
     const active = activeTrip(state);
     const PREP_WINDOW_DAYS = 30;
-    const prepStartDate = active?.startDate
-      ? localYmd(new Date(`${active.startDate}T00:00:00`).getTime() - PREP_WINDOW_DAYS * 86_400_000)
-      : '';
-    const isWithinPrepWindow = active && active.startDate && receipt.date && receipt.date >= prepStartDate && receipt.date <= active.endDate;
-    if (isWithinPrepWindow && isDefaultOrEmptyTripId && active) {
+    // Compare civil dates at UTC midnight so DST cannot move the 30-day boundary.
+    const earliest = Date.parse(`${active.startDate}T00:00:00Z`) - PREP_WINDOW_DAYS * 86_400_000;
+    if (isDefaultOrEmptyTripId && Date.parse(`${receipt.date}T00:00:00Z`) >= earliest && receipt.date <= active.endDate) {
       trip = active;
       tripLinkSource = 'prep-auto';
     }
@@ -353,28 +367,20 @@ export function stampReceiptForTrip(state: AppState, receipt: Receipt, options: 
   const day = trip.itinerary?.find((item) => item.date === receipt.date);
   const region = receipt.regionSnapshot || receipt.region || day?.region || '';
   const currency = receipt.currency || receipt.originalCurrency || day?.currency || state.tripCurrency || 'JPY';
-  // 鎖定匯率嘅收據（用户手動釘死，例如出發前唱錢）唔准用而家嘅匯率重新 stamp。
-  const pinnedRate = receipt.exchangeRatePinned ? Number(receipt.exchangeRate) : 0;
-  const storedRate = Number(receipt.exchangeRate);
-  const rate = currency.toUpperCase() === 'HKD' ? 1
-    : Number.isFinite(storedRate) && storedRate > 0 ? storedRate
-      : perHkdForCurrency(state, currency);
-
-  // 港幣折算自我修復：只修「缺失」同真正矛盾嘅行內數據。
-  // 用戶釘死匯率 / 已有正數 hkdAmount 嘅歷史單，唔可以因為今日市場匯率漂移而被改寫。
-  let hkdAmt = Number(receipt.hkdAmount) || 0;
   const total = Number(receipt.total) || 0;
-  const hasPinnedRate = Number.isFinite(pinnedRate) && pinnedRate > 0;
-  if (hkdAmt <= 0) {
-    hkdAmt = Math.round(total / rate);
-  } else if (!hasPinnedRate && total > 0 && !Number.isFinite(Number(receipt.exchangeRate))) {
-    // 行內冇匯率紀錄先做寬鬆校驗；有 exchangeRate 就信任當時折算。
-    const ratio = total / hkdAmt;
-    const percentDiff = Math.abs(ratio - rate) / rate;
-    if (percentDiff >= 0.1) {
-      hkdAmt = Math.round(total / rate);
-    }
-  }
+  const storedRate = Number(receipt.exchangeRate);
+  const storedHkd = Number(receipt.hkdAmount);
+  // A legacy row can contain both amounts without its original rate. Derive that rate
+  // from the row so changing the trip rate cannot rewrite a purchase or a refund on reload.
+  const impliedRate = total / storedHkd;
+  const hasSnapshot = Number.isFinite(impliedRate) && impliedRate > 0;
+  const isHkd = currency.toUpperCase() === 'HKD';
+  const rate = isHkd ? 1
+    : Number.isFinite(storedRate) && storedRate > 0 ? storedRate
+      : hasSnapshot ? impliedRate : perHkdForCurrency(state, currency);
+  const hkdAmount = hasSnapshot && (!isHkd || storedHkd === total) && !receipt.exchangeRatePinned
+    ? storedHkd
+    : Math.round(total / rate);
 
   return {
     ...receipt,
@@ -384,7 +390,7 @@ export function stampReceiptForTrip(state: AppState, receipt: Receipt, options: 
     sourceId: receipt.sourceId || (receipt.supabaseId || receipt.notionPageId ? undefined : receipt.id),
     // Ensure every receipt carries an explicit version for Supabase optimistic locking.
     version: receipt.version || 1,
-    tripId: trip.id,
+    tripId: trip.id || originalTripId,
     tripLinkSource,
     tripVersion: receipt.tripVersion || trip.version,
     tripDayId: day?.dayId || day?.id || receipt.tripDayId,
@@ -392,7 +398,7 @@ export function stampReceiptForTrip(state: AppState, receipt: Receipt, options: 
     originalCurrency: receipt.originalCurrency || currency,
     originalAmount: Number(receipt.originalAmount ?? receipt.total) || 0,
     exchangeRate: rate,
-    hkdAmount: hkdAmt,
+    hkdAmount,
     regionSnapshot: region,
     mapUrl: receipt.mapUrl || '',
     updatedAt: options.preserveUpdatedAt ? receipt.updatedAt : Date.now(),
@@ -404,7 +410,7 @@ export function migrateAppState(input: unknown): AppState {
   const trip = Array.isArray(parsed.trips) && parsed.trips.length
     ? { ...parsed.trips[0], itinerary: normalizeItinerary(parsed.trips[0].itinerary || [], parsed.trips[0].id, parsed.tripCurrency || 'JPY') }
     : tripFromLegacyState(parsed);
-  const rawTrips = Array.isArray(parsed.trips) && parsed.trips.length ? parsed.trips : [trip];
+  const rawTrips = Array.isArray(parsed.trips) && parsed.trips.length ? parsed.trips : trip.id ? [trip] : [];
   const preferredActiveId = parsed.activeTripId || trip.id;
   const nextActiveId = rawTrips.find((item) => item.id === preferredActiveId && !item.archived)?.id
     || rawTrips.find((item) => item.active && !item.archived)?.id
@@ -438,7 +444,7 @@ export function migrateAppState(input: unknown): AppState {
           Array.isArray(item.timezones) ? item.timezones[0] : trip.timezones?.[0],
         ),
       }))
-    : [trip];
+    : rawTrips;
 
   const currentActiveTrip = trips.find((t) => t.id === nextActiveId) || trips.find((t) => t.active) || trips[0];
   const resolvedBudget = (parsed.budget !== undefined && parsed.budget !== null && !Number.isNaN(Number(parsed.budget)))
@@ -467,7 +473,7 @@ export function migrateAppState(input: unknown): AppState {
     activeTripId: nextActiveId,
     trips: finalTrips,
     budget: resolvedBudget,
-    tripName: parsed.tripName || currentActiveTrip?.name || trip.name,
+    tripName: parsed.tripName || currentActiveTrip?.name || '',
     tripDateRange: {
       start: currentActiveTrip?.startDate || parsed.tripDateRange?.start || trip.startDate,
       end: currentActiveTrip?.endDate || parsed.tripDateRange?.end || trip.endDate,

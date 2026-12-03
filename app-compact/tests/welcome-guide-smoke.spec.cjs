@@ -7,7 +7,7 @@ test.use({ viewport: { width: 390, height: 844 } });
 const userId = '33333333-3333-4333-8333-333333333333';
 const scopedStorageKey = `boss-japan-tracker:state:supabase:${userId}`;
 
-test('New Supabase account guide captures trip members and split ratios', async ({ page }) => {
+async function openGuide(page) {
   await page.route('https://test-travel-expense.supabase.co/**', async (route) => {
     await route.fulfill({
       status: 500,
@@ -43,6 +43,10 @@ test('New Supabase account guide captures trip members and split ratios', async 
   await page.goto(`${APP_ORIGIN}/travel-expense/compact/`);
 
   await expect(page.getByText('旅伴與分帳比例')).toBeVisible();
+}
+
+test('New Supabase account guide captures trip members and split ratios', async ({ page }) => {
+  await openGuide(page);
   await expect(page.getByRole('button', { name: '增加人數' })).toBeVisible();
   await expect(page.getByLabel('你嘅顯示名稱')).toBeVisible();
   await expect(page.getByLabel('First-run personalization')).toBeVisible();
@@ -105,3 +109,55 @@ test('New Supabase account guide captures trip members and split ratios', async 
   expect(stored.receipts || []).toHaveLength(0);
 
 });
+
+for (const [width, targets] of [[320, [2, 8, 1]], [390, [4, 1, 8]], [1024, [8, 2, 1]]]) {
+  test('onboarding keeps the party, invitations and discard guard consistent at width ' + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await openGuide(page);
+    const guide = page.locator('.welcome-guide-modal');
+    const plus = guide.getByRole('button', { name: '增加人數' });
+    const minus = guide.getByRole('button', { name: '減少人數' });
+    const weights = guide.getByRole('spinbutton');
+    let size = 1;
+    for (const target of targets) {
+      while (size !== target) {
+        const delta = target > size ? 1 : -1;
+        await (delta > 0 ? plus : minus).click();
+        size += delta;
+        await expect(weights).toHaveCount(size);
+        expect(await weights.evaluateAll(fields => fields.reduce((sum, field) => sum + Number(field.value), 0))).toBe(100);
+      }
+      expect(await minus.isDisabled()).toBe(target === 1);
+      expect(await plus.isDisabled()).toBe(target === 8);
+    }
+    const email = guide.getByRole('textbox', { name: 'Email', exact: true });
+    const checkbox = guide.getByLabel('同時加入分帳名單');
+    const add = guide.getByRole('button', { name: '加入邀請' });
+    const emailBox = await email.boundingBox(), checkboxBox = await checkbox.boundingBox(), addBox = await add.boundingBox();
+    expect(emailBox.width).toBeGreaterThan(150);
+    expect(checkboxBox.y + checkboxBox.height).toBeLessThanOrEqual(addBox.y);
+    await checkbox.uncheck();
+    for (const value of ['Companion@Example.invalid', 'COMPANION@example.invalid']) {
+      await email.fill(value);
+      await email.press('Enter');
+      await expect(guide.getByText('1 個邀請')).toBeVisible();
+      await expect(weights).toHaveCount(size);
+    }
+    for (const outcome of ['dismiss', 'accept']) {
+      const dialog = page.waitForEvent('dialog');
+      const escape = page.keyboard.press('Escape');
+      const confirmation = await dialog;
+      expect(confirmation.message()).toContain('未建立旅程');
+      await confirmation[outcome]();
+      await escape;
+      if (outcome === 'dismiss') await expect(guide).toBeVisible();
+    }
+    await expect(guide).toHaveCount(0);
+    const stored = await page.evaluate(key => JSON.parse(localStorage.getItem(key) || '{}'), scopedStorageKey);
+    expect(stored.receipts || []).toHaveLength(0);
+    expect(stored.trips).toEqual([]);
+    expect(stored.budget).toBe(0);
+    await expect(page.getByText('名古屋 2026', { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: '尚未建立旅程' })).toBeVisible();
+  });
+}

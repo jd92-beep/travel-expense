@@ -620,11 +620,6 @@ html[data-app-theme] [aria-current='page']:not(.dock-item-scan) {
   color: var(--theme-fn-timeline, var(--theme-accent)) !important;
 }
 
-html[data-color-scheme='dark'] .preview-weather-facts b,
-html[data-app-theme] .preview-weather-place {
-  color: var(--theme-fn-weather, var(--theme-status-info)) !important;
-}
-
 html[data-app-theme] .stats-command-title {
   color: var(--theme-text) !important;
 }
@@ -735,8 +730,7 @@ html[data-app-theme='brazil_carnival'] body::after {
 }
 
 html:not([data-app-theme='japan_washi']) .japanese-sun-decor,
-html:not([data-app-theme='japan_washi']) .japanese-sakura-decor,
-html:not([data-app-theme='japan_washi']) .stats-command-copy::before { display: none !important; content: none; }
+html:not([data-app-theme='japan_washi']) .japanese-sakura-decor { display: none !important; content: none; }
 /* The ledger icon carries .washi-nippon-stamp for its Japan seal look; other themes keep the icon, just not the seal styling. */
 html:not([data-app-theme='japan_washi']) .washi-nippon-stamp { transform: none !important; box-shadow: none !important; }
 
@@ -769,15 +763,12 @@ html[data-app-theme][data-color-scheme] .japanese-washi-bg {
 html[data-app-theme][data-color-scheme] .glass-card,
 html[data-app-theme][data-color-scheme] .card,
 html[data-app-theme][data-color-scheme] .accordion-card,
-html[data-app-theme][data-color-scheme] .metric-card,
 html[data-app-theme][data-color-scheme] .lock-panel,
 html[data-app-theme][data-color-scheme] .modal,
-html[data-app-theme][data-color-scheme] .modal-sheet,
 html[data-app-theme][data-color-scheme] .trip-confirm-modal,
 html[data-app-theme][data-color-scheme] .receipt-delete-confirm,
 html[data-app-theme][data-color-scheme] .action-sheet,
 html[data-app-theme][data-color-scheme] .receipt-row,
-html[data-app-theme][data-color-scheme] .person-card,
 html[data-app-theme][data-color-scheme] .toast {
   background: var(--theme-card) !important;
   border-color: var(--theme-border) !important;
@@ -785,33 +776,26 @@ html[data-app-theme][data-color-scheme] .toast {
 }
 
 html[data-app-theme][data-color-scheme] .topbar,
-html[data-app-theme][data-color-scheme] .compact-mobile-header,
 html[data-app-theme][data-color-scheme] .app-floating-dock-mobile,
-html[data-app-theme][data-color-scheme] .app-floating-dock-desktop,
 html[data-app-theme][data-color-scheme] .fixed-tab-bar > nav {
   background: var(--theme-surface) !important;
   border-color: var(--theme-border) !important;
   color: var(--theme-text) !important;
 }
 
-html[data-app-theme][data-color-scheme] .app-floating-dock-mobile button,
-html[data-app-theme][data-color-scheme] .app-floating-dock-desktop button {
+html[data-app-theme][data-color-scheme] .app-floating-dock-mobile button {
   color: var(--theme-text) !important;
 }
 
-html[data-app-theme][data-color-scheme] .compact-mobile-title-art,
-html[data-app-theme][data-color-scheme] .compact-mobile-heading h1,
 html[data-app-theme][data-color-scheme] .settings-command h2 {
   color: var(--theme-text) !important;
 }
 
-html[data-app-theme][data-color-scheme] .compact-mobile-heading p,
 html[data-app-theme][data-color-scheme] .settings-preview-controls button small {
   color: var(--theme-muted) !important;
 }
 
-html[data-app-theme][data-color-scheme] .settings-preview-controls button,
-html[data-app-theme][data-color-scheme] .compact-mobile-status {
+html[data-app-theme][data-color-scheme] .settings-preview-controls button {
   background: var(--theme-card) !important;
   border-color: var(--theme-border) !important;
   color: var(--theme-text) !important;
@@ -824,13 +808,11 @@ html[data-app-theme][data-color-scheme] .pwa-chip {
   color: var(--theme-text) !important;
 }
 
-html[data-app-theme][data-color-scheme] .app-floating-dock-mobile [aria-current='page']:not(.dock-item-scan),
-html[data-app-theme][data-color-scheme] .app-floating-dock-desktop [aria-current='page']:not(.dock-item-scan) {
+html[data-app-theme][data-color-scheme] .app-floating-dock-mobile [aria-current='page']:not(.dock-item-scan) {
   color: var(--theme-accent) !important;
 }
 
-html[data-app-theme][data-color-scheme] .app-floating-dock-mobile .dock-item-scan,
-html[data-app-theme][data-color-scheme] .app-floating-dock-desktop .dock-item-scan {
+html[data-app-theme][data-color-scheme] .app-floating-dock-mobile .dock-item-scan {
   background: var(--theme-accent) !important;
   border-color: var(--theme-accent) !important;
   color: var(--theme-on-accent) !important;
@@ -852,8 +834,6 @@ html[data-app-theme][data-color-scheme] .primary {
 }
 
 html[data-app-theme][data-color-scheme] .secondary,
-html[data-app-theme][data-color-scheme] .button-like,
-html[data-app-theme][data-color-scheme] .action-list a,
 html[data-app-theme][data-color-scheme] .icon-btn {
   background: var(--theme-card) !important;
   border-color: var(--theme-border) !important;
@@ -911,10 +891,6 @@ html[data-app-theme][data-color-scheme] .lock-proof-strip span {
 }
 
 html[data-app-theme] :focus-visible { outline-color: var(--theme-focus) !important; }
-html[data-app-theme] .chart-legend-dot:nth-child(4n + 1) { background: var(--theme-chart-1); }
-html[data-app-theme] .chart-legend-dot:nth-child(4n + 2) { background: var(--theme-chart-2); }
-html[data-app-theme] .chart-legend-dot:nth-child(4n + 3) { background: var(--theme-chart-3); }
-html[data-app-theme] .chart-legend-dot:nth-child(4n) { background: var(--theme-chart-4); }
 
 html[data-app-theme] .canva-lock-panel,
 html[data-app-theme] .compact-login-panel,
@@ -968,33 +944,21 @@ html[data-app-theme='taiwan_nightmarket'] .glass-card::after,
 html[data-app-theme='taiwan_nightmarket'] .card::before,
 html[data-app-theme='taiwan_nightmarket'] .card::after,
 html[data-app-theme='taiwan_nightmarket'] .accordion-card::before,
-html[data-app-theme='taiwan_nightmarket'] .compact-mobile-header::before,
-html[data-app-theme='taiwan_nightmarket'] .compact-mobile-header::after,
-html[data-app-theme='taiwan_nightmarket'] .glass-card > .opacity-70,
 html[data-app-theme='tokyo_neon'] .glass-card::before,
 html[data-app-theme='tokyo_neon'] .glass-card::after,
 html[data-app-theme='tokyo_neon'] .card::before,
 html[data-app-theme='tokyo_neon'] .card::after,
 html[data-app-theme='tokyo_neon'] .accordion-card::before,
-html[data-app-theme='tokyo_neon'] .compact-mobile-header::before,
-html[data-app-theme='tokyo_neon'] .compact-mobile-header::after,
-html[data-app-theme='tokyo_neon'] .glass-card > .opacity-70,
 html[data-app-theme='nordic_aurora'] .glass-card::before,
 html[data-app-theme='nordic_aurora'] .glass-card::after,
 html[data-app-theme='nordic_aurora'] .card::before,
 html[data-app-theme='nordic_aurora'] .card::after,
 html[data-app-theme='nordic_aurora'] .accordion-card::before,
-html[data-app-theme='nordic_aurora'] .compact-mobile-header::before,
-html[data-app-theme='nordic_aurora'] .compact-mobile-header::after,
-html[data-app-theme='nordic_aurora'] .glass-card > .opacity-70,
 html[data-app-theme='brazil_carnival'] .glass-card::before,
 html[data-app-theme='brazil_carnival'] .glass-card::after,
 html[data-app-theme='brazil_carnival'] .card::before,
 html[data-app-theme='brazil_carnival'] .card::after,
-html[data-app-theme='brazil_carnival'] .accordion-card::before,
-html[data-app-theme='brazil_carnival'] .compact-mobile-header::before,
-html[data-app-theme='brazil_carnival'] .compact-mobile-header::after,
-html[data-app-theme='brazil_carnival'] .glass-card > .opacity-70 {
+html[data-app-theme='brazil_carnival'] .accordion-card::before {
   display: none !important;
   content: none !important;
   background: none !important;
@@ -1079,8 +1043,7 @@ html[data-color-scheme='dark'] .preview-dashboard-today-head h3 {
 }
 
 html[data-color-scheme='dark'] .preview-dashboard-ring-copy strong,
-html[data-color-scheme='dark'] .preview-dashboard-budget-row strong,
-html[data-color-scheme='dark'] .preview-dashboard-today-grid strong {
+html[data-color-scheme='dark'] .preview-dashboard-budget-row strong {
   color: var(--theme-text) !important;
 }
 
@@ -1088,20 +1051,16 @@ html[data-color-scheme='dark'] .preview-dashboard-ring-copy span,
 html[data-color-scheme='dark'] .preview-dashboard-budget-row span,
 html[data-color-scheme='dark'] .preview-dashboard-budget-tip,
 html[data-color-scheme='dark'] .preview-dashboard-today-head > span,
-html[data-color-scheme='dark'] .preview-dashboard-today-head small,
-html[data-color-scheme='dark'] .preview-dashboard-today-grid span,
-html[data-color-scheme='dark'] .preview-dashboard-today-grid small {
+html[data-color-scheme='dark'] .preview-dashboard-today-head small {
   color: var(--theme-muted) !important;
 }
 
 html[data-color-scheme='dark'] .preview-dashboard-budget-row.is-used span,
-html[data-color-scheme='dark'] .preview-dashboard-budget-row.is-used strong,
-html[data-color-scheme='dark'] .preview-dashboard-today-grid > div:first-child strong {
+html[data-color-scheme='dark'] .preview-dashboard-budget-row.is-used strong {
   color: var(--theme-status-danger) !important;
 }
 
-html[data-color-scheme='dark'] .preview-dashboard-budget-row.is-left strong,
-html[data-color-scheme='dark'] .preview-dashboard-today-grid > div:nth-child(3) strong {
+html[data-color-scheme='dark'] .preview-dashboard-budget-row.is-left strong {
   color: var(--theme-status-success) !important;
 }
 
@@ -1137,46 +1096,6 @@ html[data-color-scheme='dark'] .history-photo-slot {
 html[data-color-scheme='dark'] .history-date-title .pill {
   background: var(--theme-surface) !important;
   color: var(--theme-text) !important;
-}
-
-html[data-color-scheme='dark'] .preview-weather-source-strip span,
-html[data-color-scheme='dark'] .weather-location-meta span,
-html[data-color-scheme='dark'] .preview-weather-facts span,
-html[data-color-scheme='dark'] .preview-weather-hourly-chip {
-  background: var(--theme-surface) !important;
-  border-color: var(--theme-border) !important;
-  background-image: none !important;
-}
-
-html[data-color-scheme='dark'] .preview-weather-temp strong,
-html[data-color-scheme='dark'] .preview-weather-temp span,
-html[data-color-scheme='dark'] .preview-weather-source-strip span,
-html[data-color-scheme='dark'] .weather-location-meta span,
-html[data-color-scheme='dark'] .preview-weather-hourly-chip {
-  color: var(--theme-text) !important;
-}
-
-html[data-color-scheme='dark'] .preview-weather-temp small,
-html[data-color-scheme='dark'] .preview-weather-facts span {
-  color: var(--theme-muted) !important;
-}
-
-html[data-color-scheme='dark'] .preview-weather-place,
-html[data-color-scheme='dark'] .preview-weather-facts b {
-  color: var(--theme-status-info) !important;
-}
-
-html[data-color-scheme='dark'] .preview-weather-facts .hot {
-  color: var(--theme-status-danger) !important;
-}
-
-html[data-color-scheme='dark'] .preview-weather-source-strip .weather-fallback-chip,
-html[data-color-scheme='dark'] .weather-location-meta .weather-fallback-chip {
-  color: var(--theme-status-warning) !important;
-}
-
-html[data-color-scheme='dark'] .weather-command-row::before {
-  color: var(--theme-muted) !important;
 }
 
 html[data-color-scheme='dark'] .preview-budget-side,
@@ -1257,61 +1176,9 @@ html[data-color-scheme='dark'] .stats-switch {
     border-right-color: var(--theme-border) !important;
     box-shadow: 10px 0 32px var(--cream-shadow) !important;
   }
-
-  html[data-app-theme] .compact-rail-mark {
-    background: var(--theme-card) !important;
-    border-color: var(--theme-border) !important;
-    box-shadow: 0 8px 18px var(--cream-shadow) !important;
-  }
-
-  html[data-app-theme] .rail-brand { border-bottom-color: var(--theme-border) !important; }
-  html[data-app-theme] .rail-footer { border-top-color: var(--theme-border) !important; }
-
-  html[data-app-theme] .rail-brand-copy strong,
-  html[data-app-theme] .rail-trip-name { color: var(--theme-text) !important; }
-  html[data-app-theme] .rail-brand-copy span,
-  html[data-app-theme] .rail-trip-label,
-  html[data-app-theme] .rail-trip-dates { color: var(--theme-muted) !important; }
-
-  html[data-app-theme] .rail-trip-card {
-    background: var(--theme-card) !important;
-    border-color: var(--theme-border) !important;
-    box-shadow: 0 8px 20px var(--cream-shadow) !important;
-  }
-
-  html[data-app-theme] .compact-rail-button { color: var(--theme-muted) !important; }
-  html[data-app-theme] .compact-rail-button:hover {
-    background: color-mix(in srgb, var(--theme-focus) 9%, transparent) !important;
-  }
-  html[data-app-theme] .compact-rail-button.active {
-    background: color-mix(in srgb, var(--theme-focus) 13%, var(--theme-card)) !important;
-    color: var(--theme-text) !important;
-    box-shadow:
-      inset 0 0 0 1px color-mix(in srgb, var(--theme-focus) 30%, transparent),
-      0 8px 18px var(--cream-shadow) !important;
-  }
-  html[data-app-theme] .compact-rail-button.active .compact-rail-icon { color: var(--theme-accent) !important; }
-  html[data-app-theme] .compact-rail-button.active::after {
-    background: conic-gradient(from 180deg at 100% 0%, color-mix(in srgb, var(--theme-chart-3) 34%, transparent), transparent 32%) !important;
-  }
-
-  html[data-app-theme] .rail-net.is-online {
-    color: var(--theme-status-success) !important;
-    background: color-mix(in srgb, var(--theme-status-success) 12%, transparent) !important;
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--theme-status-success) 24%, transparent) !important;
-  }
-  html[data-app-theme] .rail-net.is-offline {
-    color: var(--theme-status-warning) !important;
-    background: color-mix(in srgb, var(--theme-status-warning) 12%, transparent) !important;
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--theme-status-warning) 26%, transparent) !important;
-  }
 }
 
 @media (min-width: 1100px) {
-  html[data-app-theme] .app-shell[data-active-tab] .topbar-canva {
-    border-color: var(--theme-border) !important;
-    box-shadow: 0 18px 40px var(--cream-shadow) !important;
-  }
 
   html[data-app-theme] .app-shell--history .history-screen .stack > .history-filter-deck {
     background: var(--theme-card) !important;
@@ -1337,11 +1204,6 @@ html[data-color-scheme='dark'] .stats-switch {
 }
 
 /* Non-Japan themes omit the decorative mark; let the actual heading own the first column. */
-@media (max-width: 767px) {
-  .compact-mobile-header:not(:has(> .compact-mobile-mark)) {
-    grid-template-columns: minmax(0, 1fr) auto auto !important;
-  }
-}
 
 /* History chips had phone (≤767px) and desktop (≥1100px) styles but none in between, so fold/tablet
    widths showed raw browser buttons. Mirror the phone chip row there. */

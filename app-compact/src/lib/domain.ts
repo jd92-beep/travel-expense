@@ -8,8 +8,8 @@ import { coordinateNumber } from './geo';
 import { enqueueChange } from './changeJournal';
 import type { AppState, CategoryId, ItineraryDay, ItinerarySpot, PaymentId, Person, Receipt, SettlementSnapshot, TripPhase, TripProfile } from './types';
 
-export const fmt = (n: number | string | undefined) =>
-  new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(Number(n) || 0);
+const wholeAmountFormatter = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
+export const fmt = (n: number | string | undefined) => wholeAmountFormatter.format(Number(n) || 0);
 
 export const categoryById = (id: CategoryId | string | undefined) =>
   CATEGORIES.find((c) => c.id === id) || CATEGORIES[CATEGORIES.length - 1];
@@ -22,53 +22,28 @@ function isIsoDate(value: string | undefined): value is string {
   return !!value && /^\d{4}-\d{2}-\d{2}$/.test(value);
 }
 
-function itineraryRangeForTrip(state: AppState, trip: TripProfile): { start: string; end: string } | null {
+export function getItinerary(state: AppState): ItineraryDay[] {
+  const trip = activeTrip(state);
   const start = trip.startDate || state.tripDateRange?.start;
   const end = trip.endDate || state.tripDateRange?.end;
-  if (!isIsoDate(start) || !isIsoDate(end) || end < start) return null;
-  return { start, end };
-}
-
-
-function isDefaultNagoyaTrip(state: AppState, trip: TripProfile): boolean {
-  const range = itineraryRangeForTrip(state, trip);
-  return !!range && isNagoyaCanonicalRange({
-    id: trip.id,
-    name: `${trip.name} ${state.tripName || ''}`,
-    destinationSummary: trip.destinationSummary,
-    startDate: range.start,
-    endDate: range.end,
+  const currency = getResolvedTripCurrency(state, trip);
+  const defaultTrip = isNagoyaCanonicalRange({
+    id: trip.id, name: `${trip.name} ${state.tripName || ''}`, destinationSummary: trip.destinationSummary,
+    startDate: start, endDate: end,
   });
-}
-
-function repairItineraryForTrip(state: AppState, trip: TripProfile, source: ItineraryDay[], currency: string): ItineraryDay[] {
-  const range = itineraryRangeForTrip(state, trip);
-  const normalized = normalizeItinerary(source, trip.id, currency);
-  if (!range) return normalized;
-  const fallback = [
-    ...(state.customItinerary || []),
-    ...(isDefaultNagoyaTrip(state, trip) ? ITINERARY : []),
-  ];
+  const fallback = defaultTrip ? ITINERARY : [];
+  const source = trip.itinerary?.length ? trip.itinerary : state.customItinerary?.length ? state.customItinerary : fallback;
+  if (!isIsoDate(start) || !isIsoDate(end) || end < start) return normalizeItinerary(source, trip.id, currency);
   return canonicalizeItineraryRange({
     tripId: trip.id,
-    startDate: range.start,
-    endDate: range.end,
-    itinerary: normalized,
-    fallbackItinerary: fallback,
+    startDate: start,
+    endDate: end,
+    itinerary: source,
+    fallbackItinerary: [...(state.customItinerary || []), ...fallback],
     fallbackCurrency: currency,
     fallbackRegion: trip.destinationSummary || trip.name,
     fallbackTimezone: trip.timezones?.[0],
   }).itinerary;
-}
-
-export function getItinerary(state: AppState): ItineraryDay[] {
-  const trip = activeTrip(state);
-  const currency = getResolvedTripCurrency(state, trip);
-  // Must match getResolvedTripCurrency: currencies[] order is not guaranteed (default trip is ['JPY','HKD']).
-  if (trip?.itinerary?.length) return repairItineraryForTrip(state, trip, trip.itinerary, currency);
-  if (state.customItinerary && state.customItinerary.length) return repairItineraryForTrip(state, trip, state.customItinerary, currency);
-  // Fallback: always normalize the constant ITINERARY to ensure stable dayId/spotId
-  return repairItineraryForTrip(state, trip, isDefaultNagoyaTrip(state, trip) ? ITINERARY : [], currency || state.tripCurrency || 'JPY');
 }
 
 export function validateItinerary(input: unknown): { ok: true; itinerary: ItineraryDay[] } | { ok: false; error: string } {
@@ -279,10 +254,10 @@ export function getResolvedTripCurrency(state: AppState, trip: any): string {
   return String(state.tripCurrency || 'JPY').toUpperCase();
 }
 
-export function receiptRegion(state: AppState, receipt: Receipt): string {
+export function receiptRegion(state: AppState, receipt: Receipt, itinerary?: ItineraryDay[]): string {
   if (receipt.regionSnapshot) return receipt.regionSnapshot;
   if (receipt.region) return receipt.region;
-  const day = getItinerary(state).find((d) => d.date === receipt.date);
+  const day = (itinerary ?? getItinerary(state)).find((d) => d.date === receipt.date);
   if (day) return day.region;
   const phase = getTripPhase(state, receipt.date);
   if (phase === 'prep') return '準備階段';
@@ -441,11 +416,14 @@ export function dayLooseReceipts(
   return tripReceipts.filter((r) => r.date === day.date && !spotIds.has(r.id));
 }
 
+function isAppleMobile(): boolean {
+  return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+
 export function mapsUrl(name: string, address?: string): string {
-  const q = encodeURIComponent([name, address].filter(Boolean).join(' ') || name || address || '');
-  const isiOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
+  const q = encodeURIComponent([name, address].filter(Boolean).join(' '));
   const google = `https://www.google.com/maps/search/?api=1&query=${q}`;
-  if (isiOS) return `https://maps.apple.com/?q=${q}`;
+  if (isAppleMobile()) return `https://maps.apple.com/?q=${q}`;
   if (/Android/i.test(navigator.userAgent)) {
     return `intent://www.google.com/maps/search/?api=1&query=${q}#Intent;scheme=https;package=com.google.android.apps.maps;S.browser_fallback_url=${encodeURIComponent(google)};end`;
   }
@@ -455,12 +433,16 @@ export function mapsUrl(name: string, address?: string): string {
 export function safeExternalUrl(value: unknown, fallback = ''): string {
   const raw = String(value || '').trim();
   if (!raw) return fallback;
-  if (/^intent:\/\/www\.google\.com\/maps\/search\//i.test(raw)) return raw;
   try {
     const url = new URL(raw, window.location.origin);
     const protocol = url.protocol.toLowerCase();
     const host = url.hostname.toLowerCase();
-    if (protocol === 'https:' && ['www.google.com', 'google.com', 'maps.google.com', 'maps.apple.com'].includes(host)) return url.href;
+    if (protocol === 'intent:' && host === 'www.google.com' && url.pathname === '/maps/search/') {
+      const query = url.searchParams.get('query');
+      return query ? mapsUrl(query) : fallback;
+    }
+    if (protocol === 'https:' && ['www.google.com', 'google.com', 'maps.google.com', 'maps.apple.com', 'maps.app.goo.gl'].includes(host)) return url.href;
+    if (protocol === 'https:' && host === 'goo.gl' && url.pathname.startsWith('/maps/')) return url.href;
     if (['maps:', 'geo:'].includes(protocol)) return raw;
   } catch {
     return fallback;
@@ -648,7 +630,10 @@ export function receiptCsv(state: AppState, photos: Record<string, { file: strin
   const firstId = persons[0].id;
   const trips = state.trips || [];
   const currentTrip = activeTrip(state);
-  for (const r of scopedReceiptsForTrip(state, currentTrip).slice().sort((a, b) => `${a.date} ${a.time || ''}`.localeCompare(`${b.date} ${b.time || ''}`) || a.id.localeCompare(b.id))) {
+  const receipts = scopedReceiptsForTrip(state, currentTrip).sort((a, b) =>
+    `${a.date} ${a.time || ''}`.localeCompare(`${b.date} ${b.time || ''}`) || a.id.localeCompare(b.id));
+  const itinerary = receipts.some(r => !r.regionSnapshot && !r.region) ? getItinerary(state) : [];
+  for (const r of receipts) {
     const person = persons.find((p) => p.id === (r.personId || firstId));
     const trip = trips.find((item) => item.id === r.tripId);
     rows.push([
@@ -664,7 +649,7 @@ export function receiptCsv(state: AppState, photos: Record<string, { file: strin
       // Same resolver as every on-screen total (pinned rate + stale-snapshot repair).
       String(getReceiptHkdAmount(r, state)),
       r.payers?.length ? r.payers.map((payer) => `${persons.find((p) => p.id === payer.personId)?.name || payer.personId} (${payer.amount} ${r.currency || state.tripCurrency})`).join('; ') : person ? `${person.emoji} ${person.name}` : r.personId || '',
-      receiptRegion(state, r),
+      receiptRegion(state, r, itinerary),
       r.address || '',
       r.bookingRef || '',
       r.note || '',
@@ -814,98 +799,25 @@ export async function prepareForOCR(base64: string, mime?: string): Promise<{ ba
 }
 
 export function openMapExternal(mapUrl: string | undefined, name: string, address?: string): void {
-  let targetUrl = '';
-  const raw = String(mapUrl || '').trim();
-  const ua = navigator.userAgent;
-  const isAndroid = /Android/i.test(ua);
-  const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  const isStandalone = typeof navigator !== 'undefined'
-    && ((navigator as Navigator & { standalone?: boolean }).standalone === true
-      || window.matchMedia('(display-mode: standalone)').matches);
-
-  // 1. Resolve raw URL if it's an intent:// link
-  if (raw.startsWith('intent://')) {
-    // Extract browser_fallback_url
-    const match = raw.match(/S\.browser_fallback_url=([^;]+)/);
-    if (match && match[1]) {
-      targetUrl = decodeURIComponent(match[1]);
-    } else {
-      // Parse query from intent
-      const qMatch = raw.match(/query=([^&;#\s]+)/);
-      const queryVal = qMatch ? decodeURIComponent(qMatch[1]) : '';
-      if (queryVal) {
-        targetUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(queryVal)}`;
-      } else {
-        // Fallback to name/address
-        const q = [name, address].filter(Boolean).join(' ') || name || address || '';
-        targetUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
-      }
-    }
-  } else if (raw.startsWith('https://') || raw.startsWith('http://')) {
-    targetUrl = raw;
-  } else {
-    // No valid URL, let's build one based on name/address
-    const q = [name, address].filter(Boolean).join(' ') || name || address || '';
-    targetUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
+  let target = safeExternalUrl(mapUrl, mapsUrl(name, address));
+  const url = new URL(target);
+  if (url.protocol === 'https:' && ['www.google.com', 'google.com', 'maps.google.com'].includes(url.hostname)) {
+    const isSearch = url.pathname.startsWith('/maps/search/') || url.hostname === 'maps.google.com' || /^\/maps\/?$/.test(url.pathname);
+    const query = url.searchParams.get('query') || url.searchParams.get('q');
+    if (isSearch && query && (isAppleMobile() || /Android/i.test(navigator.userAgent))) target = mapsUrl(query);
   }
-
-  // 2. Adjust targetUrl according to current platform (especially iOS Apple Maps vs Google Maps)
-  // ONLY use Apple Maps for iOS mobile devices. Desktop macOS Chrome should always use Google Maps.
-  if (isIOS) {
-    if (targetUrl.includes('google.com/maps') || targetUrl.includes('maps.google.com')) {
-      const qMatch = targetUrl.match(/[?&]query=([^&]+)/) || targetUrl.match(/[?&]q=([^&]+)/);
-      if (qMatch && qMatch[1]) {
-        targetUrl = `https://maps.apple.com/?q=${qMatch[1]}`;
-      }
-    }
-  } else if (isAndroid) {
-    // On Android, if we have an intent URL, we can keep it, otherwise format standard URL to Android Intent
-    if (!targetUrl.startsWith('intent://') && (targetUrl.includes('google.com/maps') || targetUrl.includes('maps.google.com'))) {
-      const qMatch = targetUrl.match(/[?&]query=([^&]+)/) || targetUrl.match(/[?&]q=([^&]+)/);
-      if (qMatch && qMatch[1]) {
-        const fallback = encodeURIComponent(targetUrl);
-        targetUrl = `intent://www.google.com/maps/search/?api=1&query=${qMatch[1]}#Intent;scheme=https;package=com.google.android.apps.maps;S.browser_fallback_url=${fallback};end`;
-      }
-    }
+  if (isAppleMobile() && ((navigator as Navigator & { standalone?: boolean }).standalone || window.matchMedia('(display-mode: standalone)').matches)) {
+    window.location.assign(target);
+    return;
   }
-
-  // 3. Double-channel navigation to bypass popup blocker with strict page visibility fallback
-  const start = Date.now();
-  let opened = false;
-
+  const link = document.createElement('a');
+  link.href = target;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  document.body.appendChild(link);
   try {
-    // iOS installed PWA: target=_blank / Apple Maps often fail silently. Navigate in-place.
-    if (isIOS && isStandalone) {
-      window.location.href = targetUrl;
-      opened = true;
-    } else {
-      const a = document.createElement('a');
-      a.href = targetUrl;
-      a.target = '_blank';
-      a.rel = 'noopener noreferrer';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      opened = true;
-    }
-  } catch (err) {
-    console.error('Failed to open map via anchor click fallback to location.href:', err);
+    link.click();
+  } finally {
+    link.remove();
   }
-
-  // Visibility detection fallback (highly robust for standalone PWA modes and restricted webviews)
-  setTimeout(() => {
-    // If the browser did not go to background within 1.5s, it means the native scheme or redirect silently failed.
-    // `opened` is only a best-effort flag: treat a still-visible standalone session as a failed launch.
-    const duration = Date.now() - start;
-    const likelyFailed = !document.hidden && (isIOS && isStandalone ? duration < 2500 : (!opened || duration < 2500));
-    if (duration < 2500 && likelyFailed && !(isIOS && isStandalone && opened)) {
-      const cleanQ = [name, address].filter(Boolean).join(' ') || name || '';
-      const fallbackUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(cleanQ)}`;
-      if (isIOS && isStandalone) {
-        window.location.href = fallbackUrl;
-      } else {
-        window.open(fallbackUrl, '_blank');
-      }
-    }
-  }, 1200);
 }

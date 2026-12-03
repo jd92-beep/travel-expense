@@ -1,3 +1,4 @@
+const {installPersonalAi} = require('./helpers/personal-ai.cjs');
 const { test, expect } = require('@playwright/test');
 const ORIGIN = process.env.COMPACT_TEST_ORIGIN || 'http://127.0.0.1:8903';
 const APP = `${ORIGIN}/travel-expense/compact/`;
@@ -7,7 +8,7 @@ const savedCafe = { id: 'tokyo-cafe', sourceId: 'cafe-source', supabaseId: '1111
 test.use({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce', timezoneId: 'Asia/Hong_Kong' });
 
 async function seed(page, receipts = [], statePatch = {}) {
-  await page.route('**/*', route => new URL(route.request().url()).origin === ORIGIN ? route.continue() : route.abort());
+  await page.route('**/*', route => new URL(route.request().url()).origin === ORIGIN ? route.fallback() : route.abort());
   await page.clock.setFixedTime(new Date('2026-10-20T04:00:00Z'));
   await page.addInitScript(({ receipts, otherReceipt, statePatch }) => {
     window.__disable_supabase_configured = true;
@@ -172,6 +173,7 @@ test('nested delete confirmation returns to editing without closing or writing t
 
 for (const failed of [false, true]) {
   test(`mocked receipt recognition ${failed ? 'failure' : 'success'} reaches a recoverable review without an early write`, async ({ page }, info) => {
+    await installPersonalAi(page,['openrouter'],false);
     await seed(page);
     let release;
     let requested;

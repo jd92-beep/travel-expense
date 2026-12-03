@@ -371,6 +371,7 @@ export interface SyncEngineState {
   pendingCount: number;
   failedCount: number;
   error?: string;
+  purgedTripCount?: number;
 }
 
 export interface AppState {
@@ -427,6 +428,7 @@ export interface AppState {
   lastSyncedAt?: number;
   globalSyncStatus?: GlobalSyncStatus;
   syncError?: string;
+  syncPurgedTripCount?: number;
   settingsPulledAt?: number;
   displayCurrency?: string;
   // LOCAL-ONLY cache of AI-translated shop names for the Stats "TOP 10 支出" chart.

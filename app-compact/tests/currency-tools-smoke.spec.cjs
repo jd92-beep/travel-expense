@@ -118,3 +118,21 @@ test('closing a rate sheet invalidates its pending confirmation', async ({ page 
   await expect(page.getByRole('dialog')).toHaveAccessibleName('固定匯率');
   expect(await persisted(page)).toEqual({ mode: 'fixed', rate: 20 });
 });
+
+test('keyboard rate tabs wrap and activate only on confirmation', async ({ page }) => {
+  await openScan(page);
+  await page.getByRole('button', { name: /貨幣計數機/ }).click();
+  const tabs = page.getByRole('tablist', { name: '計算用匯率' });
+  const live = tabs.getByRole('tab', { name: '即時匯率' });
+  const fixed = tabs.getByRole('tab', { name: '固定匯率' });
+  await fixed.click();
+  await expect(fixed).toHaveAttribute('tabindex', '0');
+  for (const [key, target] of [['Home', live], ['ArrowLeft', fixed], ['ArrowRight', live], ['End', fixed], ['ArrowRight', live]]) {
+    await page.keyboard.press(key);
+    await expect(target).toBeFocused();
+    await expect(fixed).toHaveAttribute('aria-selected', 'true');
+  }
+  await page.keyboard.press('Enter');
+  await expect(live).toHaveAttribute('aria-selected', 'true');
+  await expect(fixed).toHaveAttribute('tabindex', '-1');
+});

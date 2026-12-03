@@ -9,7 +9,7 @@ html:root[data-app-style='pocket_planner'][data-app-theme][data-color-scheme] {
   --planner-outline: #383335;
   --pocket-frame: 2px solid var(--planner-outline);
 
-  & .journey-shell :is(.journey-topbar,.journey-mobile-nav,.journey-desktop-rail) { background: var(--st-page) !important; }
+  & .journey-shell :is(.journey-topbar,.journey-mobile-nav) { background: var(--st-page) !important; }
   & .journey-shell .journey-mobile-nav button.active, & .pocket-sections [aria-pressed='true'] {
     background: var(--planner-green) !important; color: #29342a !important; border: 1px solid #504d44 !important;
   }
@@ -59,7 +59,6 @@ html:root[data-app-style='pocket_planner'][data-app-theme][data-color-scheme] {
   & .pocket-legend small { color: var(--journey-muted); font-size: inherit; }
   & :is(.planner-map,.journey-check-group,.planner-capture-panel,.planner-scan-methods) { border: var(--pocket-frame); border-radius: 15px; overflow: hidden; }
   & .planner-map { margin-top: 12px; }
-  & .planner-tools-handle { background: #315749; color: #fff; border-radius: 16px 16px 0 0; }
   & .planner-tools-sheet { background: #fffdfb; border: var(--pocket-frame); border-bottom: 0; }
   & .planner-sync-status { background: #dae7d0; }
   & .planner-tools-grid button { background: #fff; border: 1px solid #c9c6c1; border-radius: 7px; }
@@ -77,8 +76,8 @@ html:root[data-app-style='alpine_postcard'][data-app-theme][data-color-scheme] {
   --planner-green: #d7e9e2;
   --planner-blue: #e1eef3;
   --planner-outline: #b4c8cb;
-  & .journey-shell :is(.journey-topbar,.journey-mobile-nav,.journey-desktop-rail) { background: #dceaf0 !important; border-color: #c3d4d8 !important; }
-  & .journey-shell :is(.journey-mobile-nav,.journey-rail-items) button.active { background: #497586 !important; color: #fff !important; border-radius: 24px !important; }
+  & .journey-shell :is(.journey-topbar,.journey-mobile-nav) { background: #dceaf0 !important; border-color: #c3d4d8 !important; }
+  & .journey-shell .journey-mobile-nav button.active { background: #497586 !important; color: #fff !important; border-radius: 24px !important; }
   & .journey-cover { border-radius: 12px; }
   & .journey-shell .journey-cover img { display: block; height: auto !important; aspect-ratio: 2.94; object-fit: cover; }
   & .journey-shell .journey-itinerary-heading { border-bottom: 1px solid #98b8af; padding-bottom: 10px; }
@@ -104,7 +103,7 @@ html:root[data-app-style='alpine_postcard'][data-app-theme][data-color-scheme] {
 .pocket-trip-summary strong, .pocket-trip-summary small { display: block; }
 .pocket-trip-summary strong { font-size: 22px; }
 .pocket-trip-summary small { color: var(--journey-muted); font-size: 11px; }
-html[data-app-style='pocket_planner'] .planner-tools-handle, .pocket-sheet-grip { touch-action: none; }
+.pocket-sheet-grip { touch-action: none; }
 html[data-app-style='pocket_planner'] .planner-tools-sheet::before { display: none; }
 .pocket-sheet-grip { display: grid; place-items: center; width: 100%; height: 44px; border: 0; background: none; }
 .pocket-sheet-grip span { width: 42px; height: 5px; border-radius: 5px; background: #89988f; }
@@ -130,7 +129,6 @@ html:root[data-app-style='pocket_planner'][data-app-theme] {
   & .planner-day-marker img { width: 100%; height: 28px; object-fit: contain; }
   & .timeline-screen[data-planner-view='calendar'] .journey-day :is(.planner-day-dot,.planner-day-marker),
   & .timeline-screen[data-planner-view='calendar'] .journey-day::before { display: block; }
-  & .timeline-day-reveal { max-height: clamp(250px, 53dvh, 620px); overflow-y: auto; scrollbar-width: thin; }
   & .planner-grid-scroll { max-height: clamp(250px, 53dvh, 620px); }
   & .planner-tools-backdrop { background: rgb(20 32 24 / .09); }
   & .planner-tools-sheet { width: min(100% - 12px, 540px); margin-bottom: max(5px,env(safe-area-inset-bottom)); border: 1px solid #c8c6bf; border-radius: 12px; padding: 0 10px 10px; }

@@ -33,7 +33,7 @@ function sessionPayload() {
   };
 }
 
-test('backfill sweep pushes local receipts that never reached Supabase', async ({ page }) => {
+for (const size of [1, 3, 7]) test(`backfill sweeps ${size} additional local records and retains an exhausted failure`, async ({ page }) => {
   const receiptPosts = [];
   const tripPosts = [];
   const itineraryRpcCalls = [];
@@ -225,10 +225,10 @@ test('backfill sweep pushes local receipts that never reached Supabase', async (
     await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ ok: false }) });
   });
 
-  await page.addInitScript(({ userId, session, tinyPng }) => {
+  await page.addInitScript(({ userId, session, tinyPng, size }) => {
     const now = Date.now();
     localStorage.clear();
-    localStorage.setItem('travel-expense-react:device-trust:v1', JSON.stringify({ ok: true, exp: now + 31_536_000_000 }));
+    if (size === 1) localStorage.setItem('travel-expense-react:device-trust:v1', JSON.stringify({ ok: true, exp: now + 31_536_000_000 }));
     localStorage.setItem('travel-expense:supabase-auth:v1', JSON.stringify(session));
     localStorage.setItem(`boss-japan-tracker:state:supabase:${userId}`, JSON.stringify({
       lastTab: 'dashboard',
@@ -261,12 +261,18 @@ test('backfill sweep pushes local receipts that never reached Supabase', async (
         // Stale flag: local state believes the photo was uploaded, but the server pull
         // returns no receipt_photos row — the engine must clear the flag and re-upload.
         { id: 'r_stale_photo', tripId: 'trip_backfill', store: '大須唐揚', total: 650, date: '2026-04-23', category: 'food', payment: 'cash', currency: 'JPY', syncStatus: 'synced', supabaseId: '44444444-4444-4444-8444-444444444444', photoThumb: tinyPng, _photoSyncedToSupabase: true, createdAt: now - 30000, updatedAt: now - 30000 },
+        ...Array.from({ length: size + 1 }, (_, i) => ({ id: 'g' + i, tripId: 'trip_backfill', store: 'Generated ' + i, total: i + 1,
+          date: '2026-04-22', category: 'food', payment: 'cash', currency: 'JPY', syncStatus: i % 2 ? 'local' : 'synced', updatedAt: now - 5000,
+          ...(i % 2 ? { supabaseId: '55555555-5555-4555-8555-' + String(i).padStart(12, '0'), photoThumb: tinyPng, _photoSyncedToSupabase: true } : {}) })),
       ],
-      syncQueue: [],
+      syncQueue: [{ id: 'exhausted', type: 'receipt', entityId: 'g' + size, op: 'update', status: 'error', attempts: 3,
+        createdAt: now, updatedAt: now, error: ['503 unavailable', 'invalid record', 'permission denied'][size === 1 ? 0 : size === 3 ? 1 : 2] }],
     }));
-  }, { userId, session: sessionPayload(), tinyPng: TINY_PNG });
+  }, { userId, session: sessionPayload(), tinyPng: TINY_PNG, size });
 
   await page.goto(`${APP_ORIGIN}/travel-expense/compact/#dashboard`);
+  await expect(page.getByRole('banner').first()).toBeVisible();
+  await expect(page.locator('input[type=password]')).toHaveCount(0);
 
   // Boot sync -> pull -> backfill sweep -> versioned receipt RPC.
   await expect.poll(() => receiptPosts.length, { timeout: 30_000 }).toBeGreaterThanOrEqual(2);
@@ -297,7 +303,7 @@ test('backfill sweep pushes local receipts that never reached Supabase', async (
   const repairedTrip = repairedState.trips.find((trip) => trip.id === 'trip_backfill');
   expect(repairedTrip.itineraryVersion).toBe(2);
   expect(repairedTrip._itineraryNeedsRepair).toBe(false);
-  expect((repairedState.syncQueue || []).filter((item) => item.status === 'error' || item.status === 'failed')).toHaveLength(0);
+  expect((repairedState.syncQueue || []).filter((item) => item.status === 'error' || item.status === 'failed').map(item => item.id)).toEqual(['exhausted']);
   const stores = receiptPosts.map((row) => row.store);
   expect(stores).toContain('味仙');
   expect(stores).toContain('驛麵通');
@@ -307,9 +313,15 @@ test('backfill sweep pushes local receipts that never reached Supabase', async (
   expect(storageSignRequests.every(({ body }) => Number(body.expiresIn) > 0 && Number(body.expiresIn) <= 900)).toBe(true);
   const stalePhotoUpload = storageUploads.some((url) => url.includes('44444444-4444-4444-8444-444444444444'));
   expect(stalePhotoUpload).toBe(true);
+  const expected = Array.from({ length: size }, (_, i) => 'Generated ' + i);
+  await expect.poll(() => receiptPosts.filter(row => row.store.startsWith('Generated ')).map(row => row.store).sort()).toEqual(expected);
+  for (let i = 1; i < size; i += 2) {
+    const id = '55555555-5555-4555-8555-' + String(i).padStart(12, '0');
+    await expect.poll(() => storageUploads.some(url => url.includes(id))).toBe(true);
+  }
 });
 
-test('successful empty cloud pull purges revoked trip data and keeps local-only trip', async ({ page }) => {
+for (const size of [1, 2, 5]) test(`empty cloud pull purges ${size} revoked trips, reports the count and keeps local-only data`, async ({ page }) => {
   await page.route('**/travel-expense/secrets.local.js', async (route) => {
     await route.fulfill({ status: 200, contentType: 'application/javascript', body: 'window.DEV_SECRETS = {};' });
   });
@@ -336,8 +348,15 @@ test('successful empty cloud pull purges revoked trip data and keeps local-only 
     await route.fulfill({ status: 200, contentType: 'application/json', body: single ? 'null' : '[]' });
   });
 
-  await page.addInitScript(({ userId, session, tripUuid }) => {
+  await page.addInitScript(({ userId, session, tripUuid, size }) => {
     const now = Date.now();
+    window.purgeNotices = [];
+    new MutationObserver(() => {
+      for (const notice of document.querySelectorAll('.top-notice[role="status"]')) {
+        const text = notice.textContent || '';
+        if (text.includes('你已被移出或旅程已刪除')) window.purgeNotices.push({ text, hasRetry: !!notice.querySelector('button') });
+      }
+    }).observe(document, { childList: true, subtree: true, characterData: true });
     localStorage.clear();
     localStorage.setItem('travel-expense-react:device-trust:v1', JSON.stringify({ ok: true, exp: now + 31_536_000_000 }));
     localStorage.setItem('travel-expense:supabase-auth:v1', JSON.stringify(session));
@@ -359,6 +378,8 @@ test('successful empty cloud pull purges revoked trip data and keeps local-only 
           homeCurrency: 'HKD', currencies: ['HKD', 'TWD'], timezones: ['Asia/Taipei'], version: 1, active: false,
           itinerary: [], createdAt: now, updatedAt: now,
         },
+        ...Array.from({ length: size - 1 }, (_, i) => ({ id: 'revoked_' + i, supabaseId: '33333333-3333-4333-8333-' + String(i + 1).padStart(12, '0'),
+          name: 'Removed ' + i, startDate: '2026-04-20', endDate: '2026-04-25', homeCurrency: 'HKD', archived: false, active: false, itinerary: [] })),
       ],
       receipts: [
         { id: 'r_revoked', tripId: 'trip_revoked', sourceId: 'r_revoked', store: 'Revoked', total: 100, date: '2026-04-21', category: 'food', payment: 'cash', version: 2, syncRevision: 8 },
@@ -375,7 +396,7 @@ test('successful empty cloud pull purges revoked trip data and keeps local-only 
         createdAt: now, updatedAt: now, payload: { tripId: 'trip_revoked', sourceId: 'r_revoked', version: 2, syncRevision: 8 },
       }],
     }));
-  }, { userId, session: sessionPayload(), tripUuid });
+  }, { userId, session: sessionPayload(), tripUuid, size });
 
   await page.goto(`${APP_ORIGIN}/travel-expense/compact/#dashboard`);
   await expect.poll(async () => page.evaluate((userId) => {
@@ -400,4 +421,5 @@ test('successful empty cloud pull purges revoked trip data and keeps local-only 
     deletedSources: [],
     activeTripId: 'trip_local',
   });
+  await expect.poll(() => page.evaluate(() => window.purgeNotices)).toContainEqual({ text: expect.stringContaining('（' + size + ' 個）'), hasRetry: false });
 });

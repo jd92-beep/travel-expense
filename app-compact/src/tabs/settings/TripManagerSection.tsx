@@ -7,14 +7,12 @@ import { getItinerary } from '../../lib/domain';
 import { receiptSourceTombstoneKey } from '../../lib/syncMerge';
 import { enqueueChange } from '../../lib/changeJournal';
 import type { AppState, Person, TripDraft, TripProfile } from '../../lib/types';
-import { useTripTheme } from '../../theme/tripTheme';
 import { nonHomeCurrency, type SettingsContext } from './shared';
 import { clampFinite } from './backup';
 
 export function TripManagerSection({ ctx, openTripDraft }: { ctx: SettingsContext; openTripDraft: (draft: TripDraft) => void }) {
   const { state, setState, updateState, setStatus, currentTrip, trips } = ctx;
   const nonHomeCurrencyForTrip = (trip: Partial<TripProfile> | undefined, fallback = 'JPY') => nonHomeCurrency(state, trip, fallback);
-  const { theme } = useTripTheme();
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   // Local state for Trip Manager
   const [managerTripId, setManagerTripId] = useState(currentTrip.id);

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { motion } from 'motion/react';
-import { BarChart3, ChevronRight, Info, Pencil, PieChart, ReceiptText, TrendingUp, Trophy, Users, WalletCards } from 'lucide-react';
+import { ArrowLeft, BarChart3, ChevronRight, Info, Pencil, PieChart, ReceiptText, TrendingUp, Trophy, Users, WalletCards } from 'lucide-react';
 import { CATEGORIES, PAYMENTS } from '../lib/constants';
 import { activeTrip, scopedReceiptsForTrip } from '../domain/trip/normalize';
 import { enqueueChange } from '../lib/changeJournal';
@@ -16,7 +16,11 @@ import '../styles/stats.css';
 
 type StatBucket = { id: string; name: string; color: string; total: number; icon?: string };
 
-export function Stats({ state, setState, updateState, onTab }: { state: AppState; setState?: Dispatch<SetStateAction<AppState>>; updateState: (patch: Partial<AppState>) => void; onTab?: (tab: any) => void }) {
+export function Stats({ state, setState, updateState, onTab, onReturnToItinerary }: {
+  state: AppState; setState?: Dispatch<SetStateAction<AppState>>;
+  updateState: (patch: Partial<AppState>) => void; onTab?: (tab: any) => void;
+  onReturnToItinerary?: () => void;
+}) {
   const trip = activeTrip(state);
   const scopedState = { ...state, receipts: scopedReceiptsForTrip(state, trip) };
   const settlement = computeSettlements(scopedState);
@@ -36,13 +40,13 @@ export function Stats({ state, setState, updateState, onTab }: { state: AppState
   // group under 本機紀錄 so the bar set still sums to the visible total.
   const memberContributions = useMemo(() => {
     if (!trip.sharing?.isShared) return [];
-    const byOwner = new Map<string, { label: string; count: number; total: number }>();
+    const byOwner = new Map<string, { owner: string; label: string; count: number; total: number }>();
     for (const r of scopedState.receipts) {
       const key = r.ownerId || 'local';
       const label = r.ownerId
         ? (r.createdByLabel === 'You' ? '你' : (r.createdByLabel || '旅伴'))
         : '本機紀錄';
-      const entry = byOwner.get(key) || { label, count: 0, total: 0 };
+      const entry = byOwner.get(key) || { owner: key, label, count: 0, total: 0 };
       entry.count += 1;
       entry.total += getReceiptTripAmount(r, state, resolvedTripCurrency);
       byOwner.set(key, entry);
@@ -140,6 +144,9 @@ export function Stats({ state, setState, updateState, onTab }: { state: AppState
 
   return (
     <section className="japanese-washi-bg w-full min-h-screen px-4 pb-28 pt-6 relative overflow-y-auto stats-tab stats-cockpit stats-screen preview-stats-screen">
+      {onReturnToItinerary && <button className="secondary stats-return-to-itinerary" type="button" onClick={onReturnToItinerary}>
+        <ArrowLeft size={17} aria-hidden="true" /> 返回行程
+      </button>}
       <div className="stack w-full relative z-10 preview-stats-grid">
       <GlassCard className="stats-command preview-stats-budget">
         <div className="stats-command-title-row">
@@ -283,7 +290,7 @@ export function Stats({ state, setState, updateState, onTab }: { state: AppState
             <span className="member-contrib-title">共享成員記帳</span>
             {memberContributions.map((entry, idx) => (
               <Bar
-                key={entry.label}
+                key={entry.owner}
                 label={`${entry.label} · ${entry.count} 筆`}
                 value={entry.total}
                 max={maxMemberTotal}
@@ -776,16 +783,6 @@ function categorySlices(categories: StatBucket[], total: number): StatBucket[] {
   const visible = sorted.slice(0, 4);
   const rest = sorted.slice(4).reduce((sum, item) => sum + item.total, 0);
   return rest > 0 ? [...visible, { id: 'other-categories', name: '其他類別', color: '#8b7d6d', total: rest }] : visible;
-}
-
-function budgetRingGradient(usedPercent: number): string {
-  const used = Math.max(0, Math.min(100, usedPercent));
-  const usedDeg = used * 3.6;
-  if (used <= 0) return 'conic-gradient(rgba(232,221,208,.84) 0deg 360deg)';
-  // --compass-reveal (0→1, animated in styles.css) sweeps the ring open on entry.
-  if (usedPercent >= 100) return 'conic-gradient(#C23B5E 0deg calc(360deg * var(--compass-reveal, 1)), rgba(232,221,208,.84) calc(360deg * var(--compass-reveal, 1)) 360deg)';
-  const stop = `calc(${usedDeg.toFixed(1)}deg * var(--compass-reveal, 1))`;
-  return `conic-gradient(#C23B5E 0deg ${stop}, #D4A843 ${stop} 360deg)`;
 }
 
 function Bar({ label, leading, value, state, color, max }: { label: string; leading?: ReactNode; value: number; state: AppState; color: string; max?: number }) {

@@ -1,12 +1,14 @@
+const {installPersonalAi} = require('./helpers/personal-ai.cjs');
 const { test, expect } = require('@playwright/test');
 const origin = process.env.COMPACT_TEST_ORIGIN || 'http://127.0.0.1:8903';
 test.use({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
 
 async function openReview(page) {
+  await installPersonalAi(page,['openrouter'],false);
   const itinerary = [{ date: '2026-11-02', day: 1, region: 'Seoul', timezone: 'Asia/Seoul', currency: 'KRW', spots: [{ time: '12:00', name: 'Lunch', type: 'food' }] }];
   await page.route('**/*', async (route) => {
     const url = new URL(route.request().url());
-    if (url.origin === origin) return route.continue();
+    if (url.origin === origin) return route.fallback();
     if (url.pathname === '/openrouter/json') return route.fulfill({ status: 200, json: { ok: true, data: {
       organizedItinerary: 'Day 1 2026-11-02 Seoul\n12:00 Lunch', summary: 'Seoul day plan', warnings: [], assumptions: [],
       trip: { name: 'Review trip', destinationSummary: 'Seoul', startDate: '2026-11-02', endDate: '2026-11-02', homeCurrency: 'HKD', currencies: ['HKD', 'KRW'], itinerary },

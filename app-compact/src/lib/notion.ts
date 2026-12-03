@@ -278,10 +278,10 @@ function aliasEntries(props: Record<string, any>, key: keyof typeof N, schema?: 
     .map((name) => ({ name, prop: unwrapProp(props[name]) }));
 }
 
-function richTextChunks(value: string, chunkSize = 1800) {
+function richTextChunks(value: string, maxChunks = 80) {
   const text = String(value || '');
-  const chunks = text.match(new RegExp(`[\\s\\S]{1,${chunkSize}}`, 'g')) || [''];
-  return chunks.slice(0, 80).map((content) => ({ text: { content } }));
+  const chunks = text.match(/[\s\S]{1,1800}/g) || [''];
+  return chunks.slice(0, maxChunks).map((content) => ({ text: { content } }));
 }
 
 const CRITICAL_NOTION_FIELDS: (keyof typeof N)[] = ['store', 'amount', 'date', 'cat', 'pay'];
@@ -1335,34 +1335,22 @@ export async function pushTripPage(state: AppState, trip: TripProfile): Promise<
   return { ...currentTrip, notionPageId: page.id };
 }
 
-// Settings payloads (esp. customItinerary) can exceed Notion's ~2000-char
-// rich_text property cap, which silently truncated the `note` field. Store the
-// full JSON in a page-level code block instead — page children have no such cap.
+// Older clients read the bounded note property. Current clients read the full JSON code block.
 async function replaceSettingsBlocks(state: AppState, pageId: string, json: string): Promise<void> {
-  try {
-    const existing = await notionFetch<{ results?: Array<{ id: string; type?: string }> }>(
-      state,
-      `/blocks/${pageId}/children?page_size=100`,
-      { method: 'GET' },
-    );
-    for (const block of existing.results || []) {
-      if (block.type === 'code') {
-        await notionFetch(state, `/blocks/${block.id}`, { method: 'DELETE' }).catch(() => null);
-      }
-    }
-  } catch (err) {
-    console.warn('[notion] settings block cleanup failed:', err);
+  const existing = await notionFetch<{ results?: Array<{ id: string; type?: string }> }>(
+    state, `/blocks/${pageId}/children?page_size=100`, { method: 'GET' },
+  );
+  const current = existing.results?.find(block => block.type === 'code');
+  // The note property is a bounded legacy preview. The canonical block must be complete.
+  const code = { language: 'json', rich_text: richTextChunks(json, Infinity) };
+  // Keep the last readable snapshot if the provider rejects this write or the device goes offline.
+  if (current) {
+    await notionFetch(state, `/blocks/${current.id}`, { method: 'PATCH', body: JSON.stringify({ code }) });
+  } else {
+    await notionFetch(state, `/blocks/${pageId}/children`, {
+      method: 'PATCH', body: JSON.stringify({ children: [{ object: 'block', type: 'code', code }] }),
+    });
   }
-  await notionFetch(state, `/blocks/${pageId}/children`, {
-    method: 'PATCH',
-    body: JSON.stringify({
-      children: [{
-        object: 'block',
-        type: 'code',
-        code: { language: 'json', rich_text: richTextChunks(json) },
-      }],
-    }),
-  });
 }
 
 async function readSettingsBlocks(state: AppState, pageId: string): Promise<string> {
@@ -1420,7 +1408,7 @@ export async function pushSettingsMeta(state: AppState): Promise<void> {
     [propName(schema, 'updatedAt')]: { date: { start: new Date().toISOString() } },
   };
   const fullJson = JSON.stringify(payload);
-  const pageId = await findPageBySourceId(state, schema, '__meta_settings__').catch(() => null);
+  const pageId = await findPageBySourceId(state, schema, '__meta_settings__');
   if (pageId) {
     await notionFetch(state, `/pages/${pageId}`, { method: 'PATCH', body: JSON.stringify({ properties }) });
     await replaceSettingsBlocks(state, pageId, fullJson);
@@ -1439,9 +1427,7 @@ export async function pushSettingsMeta(state: AppState): Promise<void> {
 // backup row for a receipt.
 export const BACKUP_META_SOURCE_ID = '__meta_backup__';
 
-// richTextChunks caps at 80 chunks of 1800 chars and silently drops the rest. That is
-// survivable for settings; for a backup it is not — a truncated snapshot that reports
-// success is worse than no snapshot. Everything below refuses rather than truncates.
+// Preserve the existing portable backup ceiling and report excessively large snapshots before writing.
 export const NOTION_BACKUP_MAX_CHARS = 80 * 1800;
 
 /**
@@ -1501,7 +1487,7 @@ export async function pushBackupSnapshot(
     [propName(schema, 'updatedAt')]: { date: { start: new Date().toISOString() } },
   };
 
-  let pageId = await findPageBySourceId(state, schema, BACKUP_META_SOURCE_ID).catch(() => null);
+  let pageId = await findPageBySourceId(state, schema, BACKUP_META_SOURCE_ID);
   if (pageId) {
     await notionFetch(state, `/pages/${pageId}`, { method: 'PATCH', body: JSON.stringify({ properties }) });
   } else {
@@ -1571,7 +1557,7 @@ export async function pullSettingsMeta(state: AppState): Promise<Partial<AppStat
   const activeDb = getActiveNotionDb(state);
   if (!activeDb) return null;
   const schema = await ensureSchema(state);
-  const pageId = await findPageBySourceId(state, schema, '__meta_settings__').catch(() => null);
+  const pageId = await findPageBySourceId(state, schema, '__meta_settings__');
   if (!pageId) return null;
   try {
     const page = await notionFetch<{ properties?: Record<string, any> }>(state, `/pages/${pageId}`, { method: 'GET' });

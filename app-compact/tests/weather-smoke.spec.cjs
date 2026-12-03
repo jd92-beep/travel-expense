@@ -475,10 +475,19 @@ test('denied location permission explains recovery and preserves the selected de
 });
 
 for (const viewport of [{ width: 344, height: 844 }, { width: 1280, height: 900 }]) {
-  test(`redesigned surfaces fit every theme at ${viewport.width}px`, async ({ page }) => {
+  test(`redesigned surfaces fit every theme at ${viewport.width}px`, async ({ page }, info) => {
     test.setTimeout(300_000);
+    const assetErrors = new Set();
+    page.on('response', response => {
+      const type = response.request().resourceType();
+      const url = new URL(response.url());
+      if (url.origin !== new URL(APP_ORIGIN).origin || !['image', 'media', 'font'].includes(type)) return;
+      if (response.status() >= 400 || response.headers()['content-type']?.includes('text/html')) {
+        assetErrors.add(url.pathname);
+      }
+    });
     const fs = require('node:fs');
-    const output = '/tmp/travel-expense-completion-review';
+    const output = info.outputPath('screens');
     fs.mkdirSync(output, { recursive: true });
     await page.setViewportSize(viewport);
     const visualTrip = { ...trip('weather_test', 'Weather Test', [day()]), currencies: ['HKD', 'JPY'] };
@@ -486,10 +495,13 @@ for (const viewport of [{ width: 344, height: 844 }, { width: 1280, height: 900 
     await routeHko(page);
     await routeModel(page, modelFixture({ hours: Array.from({ length: 24 }, (_, hour) => hour) }));
     await openWeather(page);
-    const themes = await page.evaluate(async () => {
-      const { TRIP_THEMES } = await import('/travel-expense/compact/src/theme/tripTheme.tsx');
-      return Object.keys(TRIP_THEMES);
-    });
+    async function openThemePanel() {
+      await openTab(page, '設定');
+      const toggle = page.locator('[aria-controls="settings-theme-panel"]');
+      if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
+    }
+    await openThemePanel();
+    const themes = await page.locator('input[name="app-theme"]:not([value="auto"])').evaluateAll(inputs => inputs.map(input => input.value));
     expect(themes).toHaveLength(25);
     const nav = page.getByLabel('主要分頁');
     async function capture(theme, surface) {
@@ -501,11 +513,10 @@ for (const viewport of [{ width: 344, height: 844 }, { width: 1280, height: 900 
         expect(box.x + box.width, `${theme}/${surface} right`).toBeLessThanOrEqual(viewport.width + 1);
       }
       await page.screenshot({ path: `${output}/${viewport.width}-${theme}-${surface}.png`, animations: 'disabled' });
+      expect([...assetErrors], `${theme}/${surface} local assets`).toEqual([]);
     }
     for (const theme of themes) {
-      await openTab(page, '設定');
-      const themeToggle = page.locator('[aria-controls="settings-theme-panel"]');
-      if (await themeToggle.getAttribute('aria-expanded') !== 'true') await themeToggle.click();
+      await openThemePanel();
       await page.locator(`input[name="app-theme"][value="${theme}"]`).check();
       await expect(page.locator('html')).toHaveAttribute('data-app-theme', theme);
       await page.locator('.settings-command').scrollIntoViewIfNeeded();

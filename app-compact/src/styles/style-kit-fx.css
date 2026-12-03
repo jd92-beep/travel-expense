@@ -8,16 +8,11 @@
 :root[data-app-style][data-app-theme][data-color-scheme] {
   & .kit-ambient { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
   & .kit-amb { position: absolute; display: block; }
-
-  & .kit-mascot-slot { display: grid !important; place-items: center; width: 46px !important; height: 46px !important; background: none !important; border: 0 !important; box-shadow: none !important; padding: 0 !important; }
   & .kit-mascot { display: block; width: 44px; height: 44px; overflow: visible; }
   & .kit-mascot * { transform-box: fill-box; transform-origin: center; }
-  & .compact-rail-mark.kit-mascot-slot { width: 52px !important; height: 52px !important; }
-  & .compact-rail-mark.kit-mascot-slot .kit-mascot { width: 50px; height: 50px; }
 
   & .kit-ico { display: block; overflow: visible; }
   & .kit-ico * { transform-box: fill-box; transform-origin: center; }
-  & .compact-rail-icon .kit-ico { width: 22px; height: 22px; }
 
   /* Card entrance, staggered down the stack. */
   & .stack > :nth-child(2) { --kit-i: 1; }
@@ -536,7 +531,7 @@
   }
 
   & .kit-mascot--pixel { image-rendering: pixelated; }
-  & .app-floating-dock-mobile [aria-current='page'] .kit-ico, & .compact-rail-button.active .kit-ico { --kit-ico-hi: #FFFFFF; }
+  & .app-floating-dock-mobile [aria-current='page'] .kit-ico { --kit-ico-hi: #FFFFFF; }
   & .kit-amb-star {
     width: 3px;
     height: 3px;

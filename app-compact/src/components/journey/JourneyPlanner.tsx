@@ -1,11 +1,11 @@
 import { motion, useReducedMotion } from 'motion/react';
 import { useId, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from 'react';
-import { ArrowUpRight, Hotel, CalendarDays, CalendarRange, Check, Gamepad2, ListChecks, MapPin, Pencil, Plane, Plus, Route, X } from 'lucide-react';
+import { Hotel, CalendarDays, CalendarRange, Check, Gamepad2, ListChecks, MapPin, Pencil, Plane, Plus, Route, X } from 'lucide-react';
 import { activeTrip } from '../../domain/trip/normalize';
-import { applyItineraryEdit, getItinerary, getScheduleSpots, mapsUrl, safeExternalUrl } from '../../lib/domain';
+import { applyItineraryEdit, getItinerary, mapsUrl, safeExternalUrl } from '../../lib/domain';
 import type { AppState, ItineraryDay, ItinerarySpot } from '../../lib/types';
 import { JourneyChecklist } from './JourneyChecklist';
-import { JourneyTimetable } from './JourneyTimetable';
+import { JourneyTimetable, type ScheduleDay } from './JourneyTimetable';
 import { useTripTheme } from '../../theme/tripTheme';
 import takeoff from '../../assets/journey/postcard-takeoff.gif';
 import takeoffStill from '../../assets/journey/postcard-takeoff.webp';
@@ -25,11 +25,11 @@ export const PLANNER_VIEWS = [
 
 type BookingDraft = { kind: 'flight' | 'lodging'; date: string; name: string; time: string; timeEnd: string; address: string; bookingRef: string; note: string; originalDate?: string; originalIndex?: number; dayLodging?: boolean };
 
-export function JourneyPlanner({ pocket, days, calendarJump, state, setState, scope, view, onViewChange, selectedDay, onSelectDay, onEditDay, onEditSpot, scheduleActions, selectedPlace, onSelectPlace }: {
-  pocket: boolean; days: ItineraryDay[]; calendarJump: number;
+export function JourneyPlanner({ pocket, days, schedule, calendarJump, state, setState, scope, view, onViewChange, selectedDay, onSelectDay, onEditSpot, scheduleActions, selectedPlace, onSelectPlace }: {
+  pocket: boolean; days: ItineraryDay[]; schedule: ScheduleDay[]; calendarJump: number;
   state: AppState; setState: Dispatch<SetStateAction<AppState>>; scope: string;
   view: PlannerView; onViewChange: (view: PlannerView) => void; selectedDay?: ItineraryDay;
-  onSelectDay: (date: string) => void; onEditDay: (day: ItineraryDay) => void;
+  onSelectDay: (date: string) => void;
   onEditSpot: (date: string, index: number, spot: ItinerarySpot) => void;
   scheduleActions?: ReactNode;
   selectedPlace: string; onSelectPlace: (day: ItineraryDay, spot: ItinerarySpot, index: number) => void;
@@ -79,11 +79,11 @@ export function JourneyPlanner({ pocket, days, calendarJump, state, setState, sc
     setDraft(null); setStatus('已儲存到目前旅程的行程。');
   }
 
-  const flights = days.flatMap(day => getScheduleSpots(state, day).filter(isFlightSpot).map(spot => ({ day, spot })));
-  const stays = days.flatMap(day => [
+  const flights = view === 'flights' ? schedule.flatMap(({ day, spots }) => spots.filter(isFlightSpot).map(spot => ({ day, spot }))) : [];
+  const stays = view === 'stays' ? schedule.flatMap(({ day, spots }) => [
     ...(day.lodging?.name ? [{ day, name: day.lodging.name, address: day.lodging.address, bookingRef: day.lodging.bookingRef, time: day.lodging.checkIn, timeEnd: day.lodging.checkOut, mapUrl: day.lodging.mapUrl, spot: null as (ItinerarySpot & { _spotIdx: number; receiptId?: string }) | null }] : []),
-    ...getScheduleSpots(state, day).filter(spot => spot.type === 'lodging' && spot.name !== day.lodging?.name).map(spot => ({ day, name: spot.name, address: spot.address, bookingRef: spot.bookingRef, time: spot.time, timeEnd: spot.timeEnd, mapUrl: spot.mapUrl, spot })),
-  ]);
+    ...spots.filter(spot => spot.type === 'lodging' && spot.name !== day.lodging?.name).map(spot => ({ day, name: spot.name, address: spot.address, bookingRef: spot.bookingRef, time: spot.time, timeEnd: spot.timeEnd, mapUrl: spot.mapUrl, spot })),
+  ]) : [];
 
   const bookingVisible = canEdit && draft?.kind === (view === 'flights' ? 'flight' : 'lodging');
   return <>
@@ -91,7 +91,7 @@ export function JourneyPlanner({ pocket, days, calendarJump, state, setState, sc
     {view === 'schedule' && <div className="journey-planner-actions">{scheduleActions}</div>}
     {status && <p className="journey-feedback" role="status">{status}</p>}
 
-    {view === 'calendar' && <JourneyTimetable onSelectDay={onSelectDay} pocket={pocket} calendarJump={calendarJump} onEdit={pocket && canEdit ? onEditSpot : undefined} state={state} days={days} selectedDate={selected?.date} selectedPlace={selectedPlace} onSelect={onSelectPlace} />}
+    {view === 'calendar' && <JourneyTimetable onSelectDay={onSelectDay} pocket={pocket} calendarJump={calendarJump} onEdit={pocket && canEdit ? onEditSpot : undefined} schedule={schedule} selectedDate={selected?.date} selectedPlace={selectedPlace} onSelect={onSelectPlace} />}
     {view === 'route' && <p className="planner-grid-hint">點選站點，連接 Google Maps 查看位置或開始導航。</p>}
     {!['schedule', 'calendar', 'route'].includes(view) && <button type="button" className="journey-text-action" onClick={() => onViewChange('schedule')}>← 返回每日行程</button>}
 

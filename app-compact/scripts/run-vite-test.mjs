@@ -1,21 +1,31 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createServer } from 'vite';
 
-const testFile = process.argv[2]?.replace(/^\.\//, '');
+const testFiles = process.argv.slice(2);
 
-if (!testFile || !testFile.startsWith('scripts/') || testFile.includes('..') || !testFile.endsWith('.test.ts')) {
-  console.error('Usage: node scripts/run-vite-test.mjs scripts/<name>.test.ts');
+if (!testFiles.length || testFiles.some(file => !/^(?:\.\/)?scripts\/[\w-]+\.test\.ts$/.test(file))) {
+  console.error('Usage: node scripts/run-vite-test.mjs scripts/<name>.test.ts [...]');
   process.exit(1);
 }
 
-const server = await createServer({
-  appType: 'custom',
-  logLevel: 'error',
-  optimizeDeps: { noDiscovery: true },
-  server: { middlewareMode: true, hmr: false },
-});
-
+// Unit processes and interactive dev servers may use different fixture environments.
+const cacheDir = await mkdtemp(join(tmpdir(), 'compact-vite-test-'));
+let server;
 try {
-  await server.ssrLoadModule(`/${testFile}`);
+  server = await createServer({
+    appType: 'custom',
+    cacheDir,
+    logLevel: 'error',
+    optimizeDeps: { noDiscovery: true },
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+  });
+  for (const file of testFiles) await server.ssrLoadModule('/' + file.replace(/^\.\//, ''));
 } finally {
-  await server.close();
+  try {
+    await server?.close();
+  } finally {
+    await rm(cacheDir, { recursive: true, force: true });
+  }
 }

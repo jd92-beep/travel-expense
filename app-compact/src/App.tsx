@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { ErrorBoundary } from './app/ErrorBoundary';
 import { ReceiptEditor } from './components/ReceiptEditor';
@@ -7,7 +7,7 @@ import { LoadingState, TabSkeleton } from './components/ui';
 import { Loader2 } from 'lucide-react';
 import { activeTrip, stampReceiptForTrip, stableSpotId } from './domain/trip/normalize';
 import { applyItineraryEdit, bakeItineraryOverrides, getItinerary } from './lib/domain';
-import { hasCredentialBrokerSession } from './lib/credentialBroker';
+import { hasCredentialBrokerSession, prepareGoogleAiSession, clearAccountAiData } from './lib/credentialBroker';
 import { canUseNotionMirror } from './lib/notionAccess';
 import { useAppState } from './lib/useAppState';
 import { useSyncEngine } from './lib/useSyncEngine';
@@ -16,12 +16,7 @@ import type { AppState, Person, Receipt, SyncQueueItem, TabId, TripInviteSummary
 import { TAB_MANIFEST, tabDirection } from './lib/tabs';
 import { isBoss } from './lib/constants';
 import { AuthGate } from './security/AuthGate';
-import { HyperframeBackground } from './components/HyperframeBackground';
-import { TuringBackdrop } from './components/TuringBackdrop';
-import { KitAmbient } from './theme/kit/KitAmbient';
 import { appRatePatchFromSnapshot, fetchLiveCurrencySnapshot, loadCurrencySnapshot, usableSnapshot, type CurrencySnapshot } from './lib/currency';
-import { AnimatePresence, motion } from 'motion/react';
-import { useEffectsTier } from './lib/performance';
 import { acceptSupabaseTripInvite, createSupabaseTripInvite, hasSupabaseSession, useSupabaseAuth } from './lib/supabase';
 import { SupabaseGate } from './security/SupabaseGate';
 import { clearIndexedState } from './storage/indexedDb';
@@ -31,8 +26,6 @@ import { clearDeviceTrust } from './security/deviceTrust';
 import { clearTrustedDevice } from './security/trustedDevice';
 import { TripThemeProvider } from './theme/tripTheme';
 import type { PlannerView } from './components/journey/JourneyPlanner';
-
-// Trigger Vercel build
 
 const Dashboard = lazy(() => import('./tabs/Dashboard').then((module) => ({ default: module.Dashboard })));
 const Scan = lazy(() => import('./tabs/Scan').then((module) => ({ default: module.Scan })));
@@ -112,6 +105,11 @@ export function App() {
   const userEmail = effectiveSupabaseSession?.user?.email || null;
   const storageScope = hasSupabaseSession(effectiveSupabaseSession) ? `supabase:${effectiveSupabaseSession.user.id}` : 'local';
   const { state, setState, updateState, upsertReceipt, deleteReceipt, resetLocal, flushPersist, isStorageReady } = useAppState(isCloudSyncActive, storageScope, userEmail);
+
+  useEffect(() => {
+    const session = supabaseAuth.session;
+    if (session?.provider_token) void prepareGoogleAiSession({credentialBrokerUrl:state.credentialBrokerUrl}, session).catch(() => {});
+  }, [supabaseAuth.session,state.credentialBrokerUrl]);
 
   const [globalOcrBusy, setGlobalOcrBusy] = useState('');
   const [batch, setBatch] = useState<Array<Receipt & { selected?: boolean }>>([]);
@@ -301,12 +299,18 @@ export function App() {
   const [tab, setTab] = useState<TabId>(() => safeTabId((typeof window !== 'undefined' && window.location.hash.slice(1)) || DEFAULT_LAUNCH_TAB));
   const [settingsSection, setSettingsSection] = useState('');
   const [plannerView, setPlannerView] = useState<PlannerView>('schedule');
+  const [tripToolsOpen, setTripToolsOpen] = useState(false);
+  const [plannerDay, setPlannerDay] = useState<{ scope: string; tripId: string; date: string }>();
+  const selectedPlannerDate = plannerDay?.scope === storageScope && plannerDay.tripId === scanTripId ? plannerDay.date : undefined;
+  const selectPlannerDate = (date: string) => setPlannerDay({ scope: storageScope, tripId: scanTripId, date });
+  const [navigating, startTabTransition] = useTransition();
   const [direction, setDirection] = useState<number>(0);
   const [editing, setEditing] = useState<Receipt | null | undefined>(undefined);
   useLayoutEffect(() => {
     setEditing(undefined);
     setBatch([]);
     setGlobalOcrBusy('');
+    setTripToolsOpen(false);
   }, [scanScope]);
   // Background extraction may finish after Scan unmounts, but never after leaving its trip.
   const acceptScanDraft = useCallback((receipt: Receipt) => {
@@ -324,12 +328,26 @@ export function App() {
   const receiptCountRef = useRef(state.receipts.length);
   receiptCountRef.current = state.receipts.length;
   const safeTab = safeTabId(tab);
+  const requestedTab = useRef(safeTab);
+  const returningToItinerary = useRef(false);
+  const selectTab = useCallback((next: TabId) => {
+    const previous = requestedTab.current;
+    if (previous === next) return;
+    requestedTab.current = next;
+    if (next !== 'timeline') setTripToolsOpen(false);
+    startTabTransition(() => {
+      setDirection(tabDirection(previous, next));
+      setTab(next);
+    });
+    updateState({ lastTab: next });
+  }, [startTabTransition, updateState]);
   useLayoutEffect(() => {
     // A new task starts at its heading, not at the previous tab's deep scroll position.
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
   }, [safeTab]);
   const clearSupabaseDeviceData = async () => {
     const scope = hasSupabaseSession(effectiveSupabaseSession) ? `supabase:${effectiveSupabaseSession.user.id}` : storageScope;
+    if (effectiveSupabaseSession) clearAccountAiData(effectiveSupabaseSession);
     clearStoredState(scope);
     await clearIndexedState(scope);
     clearCredentialSession();
@@ -356,6 +374,7 @@ export function App() {
         // Mark accepted only on success — a failed attempt must stay retryable.
         setAcceptedInviteToken(token);
         window.history.replaceState(null, '', '#settings');
+        requestedTab.current = 'settings';
         setTab('settings');
         // Activate the accepted trip before pull so first visit shows the right people/itinerary.
         if (accepted?.tripId) {
@@ -401,7 +420,8 @@ export function App() {
   }, [effectiveSupabaseSession, attemptInviteAccept]);
 
   useEffect(() => {
-    const onHash = () => {
+    const onLocationChange = () => {
+      returningToItinerary.current = false;
       const rawHash = window.location.hash.slice(1);
       if (rawHash.startsWith('accept-invite')) {
         // App already running: clicking an invite link only changes the hash — run the same
@@ -415,15 +435,15 @@ export function App() {
       if (rawHash && rawHash !== next) {
         window.history.replaceState(null, '', `#${next}`);
       }
-      setTab((prev) => {
-        if (prev !== next) setDirection(tabDirection(prev, next));
-        return next;
-      });
-      updateState({ lastTab: next });
+      selectTab(next);
     };
-    window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
-  }, [updateState, attemptInviteAccept]);
+    window.addEventListener('popstate', onLocationChange);
+    window.addEventListener('hashchange', onLocationChange);
+    return () => {
+      window.removeEventListener('popstate', onLocationChange);
+      window.removeEventListener('hashchange', onLocationChange);
+    };
+  }, [selectTab, attemptInviteAccept]);
 
   // Open the app on Scan unless the URL explicitly requests another tab.
   useEffect(() => {
@@ -431,6 +451,7 @@ export function App() {
     didHydrateTab.current = true;
     const hash = window.location.hash.slice(1);
     if (!hash) {
+      requestedTab.current = DEFAULT_LAUNCH_TAB;
       setTab(DEFAULT_LAUNCH_TAB);
       if (state.lastTab !== DEFAULT_LAUNCH_TAB) updateState({ lastTab: DEFAULT_LAUNCH_TAB });
     }
@@ -539,16 +560,37 @@ export function App() {
     }
   }, [supabaseAuth.session, state.personalNotionConnected, state.notionDb, state.autoSync, userEmail, updateState]);
 
-  const changeTab = useCallback((next: TabId) => {
+  const changeTab = useCallback((next: TabId, entry?: { fromItinerary: true }) => {
     const normalized = safeTabId(next);
-    if (safeTab !== normalized) setDirection(tabDirection(safeTab, normalized));
-    setTab(normalized);
-    updateState({ lastTab: normalized });
     const hash = `#${normalized}`;
     if (typeof window !== 'undefined' && window.location.hash !== hash) {
-      window.history.pushState(null, '', hash);
+      returningToItinerary.current = false;
+      window.history.pushState(entry ?? null, '', hash);
     }
-  }, [safeTab, updateState]);
+    selectTab(normalized);
+  }, [selectTab]);
+  const openTripTools = () => {
+    changeTab('timeline');
+    setTripToolsOpen(true);
+  };
+  const openItineraryExpenses = () => {
+    // A slow tab transition can leave the itinerary visible after changing the URL.
+    // Use the visible itinerary as the history entry the overview returns to.
+    if (window.location.hash !== '#timeline') window.history.replaceState(null, '', '#timeline');
+    changeTab('stats', { fromItinerary: true });
+  };
+  const canReturnToItinerary = safeTab === 'stats' && window.location.hash === '#stats' && window.history.state?.fromItinerary === true;
+  const returnToItinerary = () => {
+    if (returningToItinerary.current) return;
+    if (canReturnToItinerary) {
+      returningToItinerary.current = true;
+      window.history.back();
+    } else changeTab('timeline');
+  };
+  const navigateFromDock = (next: TabId) => {
+    if (next === 'timeline' && canReturnToItinerary) returnToItinerary();
+    else changeTab(next);
+  };
 
   const importReceipts = (receipts: Receipt[]) => {
     if (scanScopeRef.current !== scanScope) return;
@@ -566,18 +608,6 @@ export function App() {
     setIsNewTripWizardOpen(true);
   }, []);
 
-  const fxTier = useEffectsTier();
-
-  const tabDistance = fxTier === 'lite' ? 0 : 22;
-  const tabVariants = {
-    enter: (direction: number) => ({ x: direction * tabDistance, opacity: tabDistance ? 0.4 : 1 }),
-    center: { x: 0, opacity: 1 },
-    exit: (direction: number) => ({
-      x: -direction * tabDistance / 2,
-      opacity: tabDistance ? 0.4 : 1,
-      transition: { duration: tabDistance ? 0.09 : 0 },
-    }),
-  };
   const appContent = (
     <>
       {showGuide && (
@@ -601,77 +631,46 @@ export function App() {
           </span>
         </div>
       )}
-      <Shell active={safeTab} onTab={changeTab} syncState={syncEngine.engineState} onRetryFailed={handleSyncRetry} state={state} setState={setState} updateState={updateState} onPull={syncEngine.pull} onOpenNewTripWizard={handleOpenNewTripWizard}>
-        {(() => {
-              // Single source of truth for tab content — previously duplicated verbatim in the
-              // animated and non-animated branches, which invited drift.
-              const tabContent = (
-                <>
-                  {safeTab === 'dashboard' && <Dashboard key={`${storageScope}:${scanTripId}`} state={state} setState={setState} updateState={updateState} onOpen={setEditing} onTab={changeTab} onPlanner={(view) => { setPlannerView(view); changeTab('timeline'); }} onManual={() => setEditing(null)} isWizardOpen={isNewTripWizardOpen} setIsWizardOpen={setIsNewTripWizardOpen} />}
-                  {safeTab === 'scan' && (
-                    <Scan
-                      key={scanTripId}
-                      state={state}
-                      updateState={updateState}
-                      onManual={() => setEditing(null)}
-                      onDraft={acceptScanDraft}
-                      onImport={importReceipts}
-                      onPull={syncEngine.pull}
-                      cloudSyncAvailable={isCloudSyncActive}
-                      onBusyChange={acceptScanBusy}
-                      batch={batch}
-                      setBatch={acceptScanBatch}
-                    />
-                  )}
-                  {safeTab === 'timeline' && <Timeline key={`${storageScope}:${scanTripId}`} state={state} setState={setState} onOpen={setEditing} scope={storageScope} plannerView={plannerView} onPlannerView={setPlannerView} onExpenses={() => changeTab('stats')} syncState={syncEngine.engineState} onSettings={section => { setSettingsSection(section); changeTab('settings'); }} />}
-                  {safeTab === 'history' && (
-                    <History
-                      state={state}
-                      setState={setState}
-                      onOpen={setEditing}
-                      onConfirmPending={(receipt) => {
-                        const next = stampReceiptForTrip(state, { ...receipt, store: receipt.store.replace(/^⏳\s*/, ''), syncStatus: (isCloudSyncActive || canUseNotionMirror(state, false, userEmail)) ? 'queued' : 'local' });
-                        upsertReceipt(next);
-                      }}
-                      onFlushPersist={flushPersist}
-                    />
-                  )}
-                  {safeTab === 'weather' && <Weather state={state} />}
-                  {safeTab === 'stats' && <Stats state={state} setState={setState} updateState={updateState} onTab={changeTab} />}
-                  {safeTab === 'settings' && <Settings initialSection={settingsSection} onSectionOpened={() => setSettingsSection('')} state={state} setState={setState} updateState={updateState} onReset={resetLocal} syncState={syncEngine.engineState} onPull={syncEngine.pull} onPush={syncEngine.push} cloudSyncAvailable={isCloudSyncActive} storageScope={storageScope} supabaseAccountId={effectiveSupabaseSession?.user?.id || ''} supabaseSessionExpiresAt={(effectiveSupabaseSession?.expires_at || 0) * 1000} changeTab={changeTab} updatePassword={supabaseAuth.updatePassword} userEmail={userEmail} onSignOut={supabaseAuth.signOut} onClearDeviceData={clearSupabaseDeviceData} onReopenGuide={handleReopenGuide} />}
-                </>
-              );
-              // The keyed ErrorBoundary must live INSIDE the motion.div: when it wrapped
-              // AnimatePresence, every tab switch remounted AnimatePresence itself, and with
-              // initial={false} no enter/exit animation ever ran — the "transition never
-              // shows" bug.
-              const bounded = (
-                <ErrorBoundary key={safeTab}>
-                  <Suspense fallback={<TabSkeleton label="載入分頁" />}>{tabContent}</Suspense>
-                </ErrorBoundary>
-              );
-              // Keep the same tree when motion preferences change so unsaved tab drafts survive.
-              // overflow:clip (not hidden) — hidden creates a scrollport that breaks
-              // position:sticky on Weather's hero card when the window scrolls.
-              return (
-                <div className="w-full h-full" style={{ overflow: 'clip' }}>
-                  <AnimatePresence mode="wait" initial={false} custom={direction}>
-                    <motion.div
-                      key={safeTab}
-                      custom={direction}
-                      variants={tabVariants}
-                      initial={fxTier === 'lite' ? false : 'enter'}
-                      animate="center"
-                      exit="exit"
-                      transition={{ duration: tabDistance ? .2 : 0, ease: [.16, 1, .3, 1] }}
-                      className="w-full h-full"
-                    >
-                      {bounded}
-                    </motion.div>
-                  </AnimatePresence>
-                </div>
-              );
-        })()}
+      <Shell active={safeTab} onTab={navigateFromDock} syncState={syncEngine.engineState} onRetryFailed={handleSyncRetry} state={state} setState={setState} updateState={updateState} onPull={syncEngine.pull} onOpenNewTripWizard={handleOpenNewTripWizard} onOpenTripTools={openTripTools}>
+        {navigating && <div className="compact-route-pending" role="status"><span className="sr-only">載入分頁</span></div>}
+        <Suspense fallback={<TabSkeleton label="載入分頁" />}>
+          <div className="compact-route" data-direction={direction} key={safeTab}>
+            <ErrorBoundary>
+              {safeTab === 'dashboard' && <Dashboard selectedDate={selectedPlannerDate} onSelectDate={selectPlannerDate} key={`${storageScope}:${scanTripId}`} state={state} setState={setState} updateState={updateState} onOpen={setEditing} onTab={changeTab} onPlanner={(view) => { setPlannerView(view); changeTab('timeline'); }} onManual={() => setEditing(null)} isWizardOpen={isNewTripWizardOpen} setIsWizardOpen={setIsNewTripWizardOpen} />}
+              {safeTab === 'scan' && (
+                <Scan
+                  key={scanTripId}
+                  state={state}
+                  updateState={updateState}
+                  onManual={() => setEditing(null)}
+                  onDraft={acceptScanDraft}
+                  onImport={importReceipts}
+                  onPull={syncEngine.pull}
+                  cloudSyncAvailable={isCloudSyncActive}
+                  onBusyChange={acceptScanBusy}
+                  batch={batch}
+                  setBatch={acceptScanBatch}
+                />
+              )}
+              {safeTab === 'timeline' && <Timeline selectedDate={selectedPlannerDate} onSelectDate={selectPlannerDate} key={`${storageScope}:${scanTripId}`} state={state} setState={setState} onOpen={setEditing} scope={storageScope} plannerView={plannerView} onPlannerView={setPlannerView} onExpenses={openItineraryExpenses} syncState={syncEngine.engineState} onSettings={section => { setSettingsSection(section); changeTab('settings'); }} toolsOpen={tripToolsOpen} onCloseTools={() => setTripToolsOpen(false)} />}
+              {safeTab === 'history' && (
+                <History
+                  state={state}
+                  setState={setState}
+                  onOpen={setEditing}
+                  onConfirmPending={(receipt) => {
+                    const next = stampReceiptForTrip(state, { ...receipt, store: receipt.store.replace(/^⏳\s*/, ''), syncStatus: (isCloudSyncActive || canUseNotionMirror(state, false, userEmail)) ? 'queued' : 'local' });
+                    upsertReceipt(next);
+                  }}
+                  onFlushPersist={flushPersist}
+                />
+              )}
+              {safeTab === 'weather' && <Weather state={state} />}
+              {safeTab === 'stats' && <Stats state={state} setState={setState} updateState={updateState} onTab={changeTab} onReturnToItinerary={canReturnToItinerary ? returnToItinerary : undefined} />}
+              {safeTab === 'settings' && <Settings initialSection={settingsSection} onSectionOpened={() => setSettingsSection('')} state={state} setState={setState} updateState={updateState} onReset={resetLocal} syncState={syncEngine.engineState} onPull={syncEngine.pull} onPush={syncEngine.push} cloudSyncAvailable={isCloudSyncActive} storageScope={storageScope} supabaseAccountId={effectiveSupabaseSession?.user?.id || ''} supabaseSessionExpiresAt={(effectiveSupabaseSession?.expires_at || 0) * 1000} changeTab={changeTab} updatePassword={supabaseAuth.updatePassword} userEmail={userEmail} onSignOut={supabaseAuth.signOut} onClearDeviceData={clearSupabaseDeviceData} onReopenGuide={handleReopenGuide} />}
+            </ErrorBoundary>
+          </div>
+        </Suspense>
         <ErrorBoundary>
           {editing !== undefined && (
         <ReceiptEditor
@@ -733,7 +732,7 @@ export function App() {
     if (hasSupabaseSession(supabaseAuth.session) && !isStorageReady) {
       return <TripThemeProvider state={state} ready={isStorageReady}><LoadingState label="載入帳號資料" /></TripThemeProvider>;
     }
-    return <TripThemeProvider state={state} ready={isStorageReady}><SupabaseGate auth={supabaseAuth}>{appContent}</SupabaseGate></TripThemeProvider>;
+    return <TripThemeProvider state={state} ready={isStorageReady} signedOut={!supabaseAuth.session}><SupabaseGate auth={supabaseAuth}>{appContent}</SupabaseGate></TripThemeProvider>;
   }
 
 

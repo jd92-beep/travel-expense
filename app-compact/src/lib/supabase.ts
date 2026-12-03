@@ -1,3 +1,4 @@
+import { cloudDataOrigin } from '../../../contracts/cloud-data-origin';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createClient, type Session, type SupabaseClient, type User } from '@supabase/supabase-js';
 import { activeTrip, normalizeItinerary, normalizeTripIntelligence, stampReceiptForTrip } from '../domain/trip/normalize';
@@ -226,6 +227,7 @@ const rawKey = String(import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || import.me
 const configuredPublicUrl = String(import.meta.env.VITE_COMPACT_PUBLIC_URL || '').trim();
 
 let client: SupabaseClient | null = null;
+const resolvedDataOrigin = () => cloudDataOrigin(import.meta.env.VITE_CLOUD_DATA_ORIGIN, rawUrl);
 
 function normalizedConfiguredUrl(value: string): string {
   try {
@@ -323,18 +325,10 @@ function publicOrigin(): string {
   }
   if (typeof window === 'undefined') return '';
   const { origin, pathname } = window.location;
-  if (pathname.includes('/compact')) {
-    const match = pathname.match(/(.*\/compact)/);
-    if (match) {
-      return `${origin}${match[1]}/`;
-    }
-  }
-  if (pathname.startsWith('/travel-expense')) return `${origin}/travel-expense/`;
+  const compactRoot = pathname.match(/^(.*?\/compact)(?:\/|$)/);
+  if (compactRoot) return `${origin}${compactRoot[1]}/`;
+  if (/^\/travel-expense(?:\/|$)/.test(pathname)) return `${origin}/travel-expense/`;
   return `${origin}/`;
-}
-
-function authRedirectUrl(): string {
-  return publicOrigin();
 }
 
 function sourceIdForTrip(trip: TripProfile): string {
@@ -521,6 +515,7 @@ function rowToTrip(row: SupabaseTripRow, state: AppState, sharing?: TripSharingS
   const metadata = jsonObject(row.app_metadata);
   const metadataLocalTripId = typeof metadata.localTripId === 'string' ? metadata.localTripId.trim() : '';
   const appId = metadataLocalTripId || row.legacy_source_id || `supabase_${row.id}`;
+  const rehomed = row.legacy_source_id === `${appId}__u_${row.owner_id?.slice(0, 8)}`;
   const current = (state.trips || []).find((trip) => trip.id === appId || trip.supabaseId === row.id);
   const tripCurrency = row.trip_currency || current?.currencies?.find((currency) => currency !== row.home_currency) || state.tripCurrency || 'JPY';
   const columnIntelligence = {
@@ -584,7 +579,7 @@ function rowToTrip(row: SupabaseTripRow, state: AppState, sharing?: TripSharingS
       || itineraryContract.outOfRangeDates.length > 0,
     sourceId: typeof metadata.sourceId === 'string' ? metadata.sourceId : current?.sourceId || `trip_${appId}`,
     notionDb: userScopedNotionDatabaseId(current?.notionDb) || undefined,
-    notionPageId: row.notion_page_id || current?.notionPageId,
+    notionPageId: row.notion_page_id || (rehomed ? undefined : current?.notionPageId),
     sharing: sharing || current?.sharing,
     createdAt: msFromIso(row.created_at),
     updatedAt: msFromIso(row.updated_at),
@@ -608,7 +603,7 @@ function rowToReceiptForTrip(row: SupabaseReceiptRow, state: AppState, trip: Tri
     : 'expense';
   const visibility = row.visibility === 'private' ? 'private' : 'trip';
   // A first pull resolves cloud trips before they exist in local state; never date-infer its rows.
-  const receiptState = { ...state, trips: [...(state.trips || []).filter((candidate) => candidate.id !== trip.id), trip] };
+  const receiptState = { ...state, trips: [trip] };
   return stampReceiptForTrip(receiptState, {
     id: localId || row.id,
     supabaseId: row.id,
@@ -681,7 +676,7 @@ export function getSupabaseClient(session?: Session): SupabaseClient | null {
     let scoped = sessionClients.get(session);
     if (!scoped) {
       const accessToken = session.access_token;
-      scoped = createClient(rawUrl, rawKey, { accessToken: async () => accessToken });
+      scoped = createClient(resolvedDataOrigin(), rawKey, { accessToken: async () => accessToken });
       sessionClients.set(session, scoped);
     }
     return scoped;
@@ -801,7 +796,7 @@ export function useSupabaseAuth() {
       email: cleaned,
       options: {
         shouldCreateUser: true,
-        emailRedirectTo: authRedirectUrl(),
+        emailRedirectTo: publicOrigin(),
       },
     });
     if (signInError) throw signInError;
@@ -824,7 +819,7 @@ export function useSupabaseAuth() {
       email: cleaned,
       password,
       options: {
-        emailRedirectTo: authRedirectUrl(),
+        emailRedirectTo: publicOrigin(),
       },
     });
     if (signUpError) throw signUpError;
@@ -837,7 +832,7 @@ export function useSupabaseAuth() {
       type: 'signup',
       email: cleaned,
       options: {
-        emailRedirectTo: authRedirectUrl(),
+        emailRedirectTo: publicOrigin(),
       },
     });
     if (resendError) throw resendError;
@@ -863,19 +858,20 @@ export function useSupabaseAuth() {
     const { error: signInError } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
-        redirectTo: authRedirectUrl(),
+        redirectTo: publicOrigin(),
       },
     });
     if (signInError) throw signInError;
   }, [supabase]);
 
   const deleteUserAccount = useCallback(async () => {
-    if (!supabase) throw new Error('Supabase is not configured');
-    const { error: rpcError } = await supabase.rpc('delete_own_user_account');
+    const dataClient = session ? getSupabaseClient(session) : null;
+    if (!dataClient) throw new Error('Supabase session unavailable');
+    const { error: rpcError } = await dataClient.rpc('delete_own_user_account');
     if (rpcError) throw rpcError;
     // signOut is best-effort — user may already be deleted from auth
     try { await signOut(); } catch { /* ignore — auth session already invalidated */ }
-  }, [supabase, signOut]);
+  }, [session, signOut]);
 
   return {
     configured,
@@ -1045,6 +1041,7 @@ export async function upsertSupabaseTrip(session: Session, state: AppState, trip
   let id = await findTripUuid(supabase, userId, trip);
   const rehomedId = rehomedTripIds.get(`${userId}:${id}`);
   if (rehomedId) id = rehomedId;
+  const scopedSourceId = `${sourceIdForTrip(trip)}__u_${userId.slice(0, 8)}`;
   const explicitSharedTrip = !!cleanUuid(trip.supabaseId) && !!trip.sharing && trip.sharing.role !== 'owner';
   const normalizedIntelligence = normalizeTripIntelligence(
     trip.intelligence,
@@ -1088,7 +1085,7 @@ export async function upsertSupabaseTrip(session: Session, state: AppState, trip
     budget_currency: trip.homeCurrency || 'HKD',
     // Active-trip selection is a per-user profile preference, never shared trip state.
     active: false,
-    legacy_source_id: sourceIdForTrip(trip),
+    legacy_source_id: rehomedId ? scopedSourceId : sourceIdForTrip(trip),
     itinerary: canonicalItinerary.itinerary,
     app_metadata: {
       sourceId: trip.sourceId || `trip_${trip.id}`,
@@ -1098,7 +1095,7 @@ export async function upsertSupabaseTrip(session: Session, state: AppState, trip
     ...tripIntelligenceColumns(normalizedIntelligence),
     version: Math.max(1, Number(trip.version) || 1),
     archived: !!trip.archived,
-    notion_page_id: trip.notionPageId || null,
+    notion_page_id: rehomedId ? null : trip.notionPageId || null,
     notion_database_id: userScopedNotionDatabaseId(trip.notionDb) || null,
     created_at: isoFromMs(trip.createdAt),
     updated_at: isoFromMs(trip.updatedAt),
@@ -1107,7 +1104,7 @@ export async function upsertSupabaseTrip(session: Session, state: AppState, trip
   let activeRow: Record<string, any> = row;
   const contractLookup = await withTimeout(supabase
     .from('trips')
-    .select('id,itinerary_version,version,itinerary,start_date,end_date')
+    .select('id,itinerary_version,version,itinerary,start_date,end_date,legacy_source_id,notion_page_id')
     .eq('id', id)
     .maybeSingle());
   if (contractLookup.error && !isMissingItineraryContractError(contractLookup.error)) {
@@ -1120,6 +1117,10 @@ export async function upsertSupabaseTrip(session: Session, state: AppState, trip
   let data: Record<string, any> | null = null;
   let error: { message?: string } | null = null;
   const contractRow = !contractLookup.error ? contractLookup.data as Record<string, any> | null : null;
+  if (contractRow?.legacy_source_id === scopedSourceId) {
+    row.legacy_source_id = scopedSourceId;
+    if (rehomedId) row.notion_page_id = contractRow.notion_page_id || null;
+  }
   const isNewOwnedTrip = !contractLookup.error && !contractRow && !explicitSharedTrip;
   if (isNewOwnedTrip) {
     const insertResult = await withTimeout(supabase.from('trips').insert(row));
@@ -1261,19 +1262,19 @@ export async function upsertSupabaseTrip(session: Session, state: AppState, trip
       // re-homed this trip. Without this lookup every queued receipt re-runs the trip
       // upsert, hits the same RLS denial, and would insert yet another duplicate row —
       // a 61-receipt queue would scatter across 61 trips.
-      const rehomedSourceId = `${activeRow.legacy_source_id}__u_${userId.slice(0, 8)}`;
       const existingRehome = await withTimeout(supabase
         .from('trips')
         .select('id')
         .eq('owner_id', userId)
-        .eq('legacy_source_id', rehomedSourceId)
+        .eq('legacy_source_id', scopedSourceId)
         .maybeSingle());
+      if (existingRehome.error) throw existingRehome.error;
       const newId = cleanUuid(existingRehome.data?.id) || crypto.randomUUID();
       const rehomeRow = {
         ...activeRow,
         id: newId,
         owner_id: userId,
-        legacy_source_id: rehomedSourceId,
+        legacy_source_id: scopedSourceId,
         notion_page_id: null,
         version: 1,
       };
@@ -1401,26 +1402,32 @@ export async function uploadReceiptPhoto(
   if (bin.length > 6_000_000) throw new Error('Receipt photo too large to upload');
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  const blob = new Blob([bytes], { type: mime });
+  const cloudStorage = resolvedDataOrigin() !== rawUrl;
+  const file = cloudStorage ? bytes.buffer : new Blob([bytes], { type: mime });
   // Keep the `${userId}/` folder for Storage RLS and reuse the existing path on
   // retries so edits do not orphan objects. The random suffix also prevents
   // predictable object names from leaking through logs or support exports.
+  const suffix = cloudStorage
+    ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)).subarray(0, 12), (byte) =>
+      byte.toString(16).padStart(2, '0')).join('')
+    : crypto.randomUUID().slice(0, 12);
   const storagePath = existingPath && existingPath.startsWith(`${session.user.id}/`)
     ? existingPath
-    : `${session.user.id}/${receiptId}-${crypto.randomUUID().slice(0, 12)}.jpg`;
+    : `${session.user.id}/${receiptId}-${suffix}.jpg`;
   const { error: uploadError } = await supabase.storage
     .from('receipt-photos')
-    .upload(storagePath, blob, { upsert: true, contentType: mime });
+    .upload(storagePath, file, { upsert: true, contentType: mime });
   if (uploadError) throw uploadError;
-  const { data: urlData, error: signedUrlError } = await supabase.storage
-    .from('receipt-photos')
-    .createSignedUrl(storagePath, RECEIPT_PHOTO_SIGNED_URL_TTL_SECONDS);
-  if (signedUrlError) throw signedUrlError;
   const { error: metadataError } = await supabase.from('receipt_photos').upsert(
     { receipt_id: receiptId, owner_id: session.user.id, storage_bucket: 'receipt-photos', storage_path: storagePath, mime_type: mime, file_size: bytes.length },
     { onConflict: 'receipt_id' },
   );
   if (metadataError) throw metadataError;
+  // Private storage checks the receipt metadata before signing a download.
+  const { data: urlData, error: signedUrlError } = await supabase.storage
+    .from('receipt-photos')
+    .createSignedUrl(storagePath, RECEIPT_PHOTO_SIGNED_URL_TTL_SECONDS);
+  if (signedUrlError) throw signedUrlError;
   return { storagePath, publicUrl: urlData.signedUrl };
 }
 
@@ -1651,23 +1658,28 @@ export async function pullSupabaseData(session: Session, state: AppState): Promi
   const activeReceiptRows = receiptRows.filter((row) => !row.deleted_at);
   const deletedReceiptRows = receiptRows.filter((row) => !!row.deleted_at);
   const receiptIds = activeReceiptRows.map((row) => row.id).filter(Boolean);
-  let photoMap = new Map<string, string>();
+  const photoMap = new Map<string, string>();
   const signedPhotoUrlByPath = new Map<string, string>();
   if (receiptIds.length) {
-    const photoRows = await selectAllPagedOptionalMissingTable<{ receipt_id: string; storage_path: string }>(
-      (from, to) => supabase.from('receipt_photos').select('receipt_id,storage_path')
-        .in('receipt_id', receiptIds).order('receipt_id', { ascending: true }).range(from, to),
-      'receipt_photos',
-    );
-    for (const row of photoRows) {
-      if (row.receipt_id && row.storage_path) photoMap.set(row.receipt_id, row.storage_path);
+    // Keep each PostgREST GET below common proxy URL limits, even on a multi-year ledger.
+    // Batch sequentially so a large account cannot flood Storage or the database.
+    for (let offset = 0; offset < receiptIds.length; offset += 100) {
+      const batch = receiptIds.slice(offset, offset + 100);
+      const photoRows = await selectAllPagedOptionalMissingTable<{ receipt_id: string; storage_path: string }>(
+        (from, to) => supabase.from('receipt_photos').select('receipt_id,storage_path')
+          .in('receipt_id', batch).order('receipt_id', { ascending: true }).range(from, to),
+        'receipt_photos',
+      );
+      for (const row of photoRows) {
+        if (row.receipt_id && row.storage_path) photoMap.set(row.receipt_id, row.storage_path);
+      }
     }
     const storagePaths = [...new Set(photoMap.values())];
-    if (storagePaths.length) {
+    for (let offset = 0; offset < storagePaths.length; offset += 100) {
       try {
         const { data: signedRows, error: signedUrlError } = await withTimeout(
           supabase.storage.from('receipt-photos').createSignedUrls(
-            storagePaths,
+            storagePaths.slice(offset, offset + 100),
             RECEIPT_PHOTO_SIGNED_URL_TTL_SECONDS,
           ),
         );

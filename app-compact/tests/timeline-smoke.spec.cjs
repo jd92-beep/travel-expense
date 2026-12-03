@@ -469,23 +469,19 @@ test('Timeline rail progress follows the current itinerary spot instead of the w
   await expect(page.getByRole('region', {name:'目前行程'})).toContainText('09:30');
   await expect(page.locator('.timeline-event.is-live')).toContainText('Temple Gate');
 
-  const railMetrics = await todayRail.evaluate((rail) => {
-    const style = getComputedStyle(rail);
-    const marker = rail.querySelector('.timeline-event.is-live .schedule-stop-node')?.getBoundingClientRect();
-    const events = Array.from(rail.querySelectorAll('.timeline-event')).map((node) => node.getBoundingClientRect());
-    const live = rail.querySelector('.timeline-event.is-live .timeline-time time')?.getBoundingClientRect();
-    return {
-      progress: Number(style.getPropertyValue('--timeline-progress')),
-      markerCenterY: marker ? marker.top + marker.height / 2 : null,
-      liveCenterY: live ? live.top + live.height / 2 : null,
-      eventCount: events.length,
-    };
+  const clock = todayRail.locator('.schedule-clock-dot');
+  await expect(clock).toBeVisible();
+  await expect(clock).toHaveAccessibleName(/09:30/);
+  const actualFraction = () => todayRail.evaluate(rail => {
+    const centerY = node => { const bounds = node.getBoundingClientRect(); return bounds.top + bounds.height / 2; };
+    const nodes = rail.querySelectorAll('.schedule-stop-node');
+    return (centerY(rail.querySelector('.schedule-clock-dot')) - centerY(nodes[1])) / (centerY(nodes[2]) - centerY(nodes[1]));
   });
-
-  expect(railMetrics.eventCount).toBe(4);
-  expect(railMetrics.progress, JSON.stringify(railMetrics, null, 2)).toBeGreaterThan(0.31);
-  expect(railMetrics.progress, JSON.stringify(railMetrics, null, 2)).toBeLessThan(0.36);
-  expect(Math.abs((railMetrics.markerCenterY || 0) - (railMetrics.liveCenterY || 0)), JSON.stringify(railMetrics, null, 2)).toBeLessThan(34);
+  // 30 minutes into the 14-hour interval, measured on the rendered, variable-height rail.
+  await expect.poll(actualFraction).toBeCloseTo(30 / 840, 2);
+  await page.getByRole('button', {name:'選取站點：Night Market'}).press('Enter');
+  await expect(page.locator('.planner-place h3')).toHaveText('Night Market');
+  await expect.poll(actualFraction).toBeCloseTo(30 / 840, 2);
 });
 
 test('Timeline rail marks past stops when today is outside the trip dates', async ({ page }) => {

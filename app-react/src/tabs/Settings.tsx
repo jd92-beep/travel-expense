@@ -1,3 +1,4 @@
+import { currentAiSession, savePersonalKey, type AiProvider } from '../lib/credentialBroker';
 import { AlertTriangle, CheckCircle2, Cloud, Copy, Download, KeyRound, LogOut, Mail, Plane, Plus, RotateCcw, Server, ShieldCheck, Sparkles, Trash2, Upload, UserMinus, Users } from 'lucide-react';
 import type { Dispatch, SetStateAction } from 'react';
 import { useEffect, useRef, useState, version as reactVersion } from 'react';
@@ -1845,9 +1846,7 @@ export function Settings({
             <label>Provider
               <select value={rotationProvider} onChange={(e) => setRotationProvider(e.target.value as CredentialProvider)}>
                 <option value="notion">Notion token</option>
-                <option value="kimi">Kimi key</option>
-                <option value="google">Google backup key</option>
-                <option value="weatherapi">WeatherAPI.com key</option>
+                    <option value="weatherapi">WeatherAPI.com key</option>
               </select>
             </label>
             <label>Admin maintenance passphrase
@@ -1869,6 +1868,22 @@ export function Settings({
       </AccordionCard>
 
       <AccordionCard id="settings-ai-models" eyebrow="Model routing" title="AI 模型選擇" icon={<Sparkles />}>
+        <form onSubmit={async event => {
+          event.preventDefault();
+          const form = event.currentTarget;
+          const input = form.elements.namedItem('personalKey') as HTMLInputElement;
+          const secret = input.value.trim(); input.value = '';
+          const provider = (form.elements.namedItem('provider') as HTMLSelectElement).value as AiProvider;
+          try {
+            const session = await currentAiSession();
+            if (!session || session.user.email !== userEmail) throw new Error('請先用 Google 登入。');
+            await savePersonalKey(state,session.user.id,provider,secret); setStatus('已儲存本機加密封套。');
+          } catch (error) { setStatus(redactedError(error)); }
+        }}>
+          <label>個人供應商<select name="provider"><option value="kimi">Kimi</option><option value="google">Google</option><option value="mimo">MiMo</option></select></label>
+          <label>個人 API key<input name="personalKey" required type="password" autoComplete="off" maxLength={2048}/></label>
+          <button type="submit" className="secondary">加密並儲存在呢部裝置</button>
+        </form>
         <p className="muted">Kimi / kimi-code 係 email、trip update primary；Google Gemma 4 31B 係 scan、voice primary。Provider keys 不會進入 React state。</p>
         <div className="form-grid">
           <label>Scan model

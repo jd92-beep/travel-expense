@@ -1,7 +1,7 @@
+const {installPersonalAi} = require('./helpers/personal-ai.cjs');
 const { test, expect } = require('@playwright/test');
 const { openTab, expectCurrentTab } = require('./helpers/journey-navigation.cjs');
 const fs = require('node:fs');
-const path = require('node:path');
 
 const APP_ORIGIN = process.env.COMPACT_TEST_ORIGIN || 'http://localhost:8903';
 
@@ -24,17 +24,18 @@ async function expectSettingsReady(page) {
 }
 
 test('Settings expandable cards, safe broker actions, backup, restore, and trust clear work', async ({ page }) => {
+  await installPersonalAi(page,['kimi','google','mimo','openrouter','opencode'],false);
   const modelProbeCalls = [];
   await page.route('https://travel-expense-credential-broker.ftjdfr.workers.dev/openrouter/json', async (route) => {
     const body = route.request().postDataJSON();
-    const prompt = String(body.prompt || '');
+    const input = body.input;
     const organizedItinerary = [
       'Canonical itinerary: Settings Seoul Trip',
       'Day 1 2026-07-10 | Stay: Hongdae Stay | Seoul',
       '- 18:00 Hongdae Street',
       '- 19:30 Seoul BBQ',
     ].join('\n');
-    const data = prompt.includes('stage 1 of a two-stage Trip Update workflow')
+    const data = input?.task === 'organize'
       ? {
         organizedItinerary,
         summary: 'Reorganized Seoul trip.',
@@ -167,7 +168,7 @@ test('Settings expandable cards, safe broker actions, backup, restore, and trust
     body: 'window.DEV_SECRETS = {};',
   }));
 
-  const restorePath = path.join('/tmp', 'travel-expense-m10-restore.json');
+  const restorePath = test.info().outputPath('travel-expense-m10-restore.json');
   fs.writeFileSync(restorePath, JSON.stringify({
     tripName: 'M10 Restored',
     credentialBrokerUrl: 'https://evil.example/broker',
@@ -350,6 +351,7 @@ test('Settings expandable cards, safe broker actions, backup, restore, and trust
   await tripNameInput.fill('M10 Trip Updated');
   await page.getByLabel('預算 (目的地貨幣)').fill('123456');
   await page.getByLabel('預算 (HKD)').fill('6000');
+  await page.locator('.settings-stats-panel > summary').click();
   await page.getByLabel(/反轉首頁統計/).check();
   await expect(tripNameInput).toHaveValue('M10 Trip Updated');
 
@@ -1120,7 +1122,7 @@ test('Settings trip scope audit flags active trip boundaries without provider ca
 });
 
 test('Settings backup restore preview can be cancelled before mutating local state', async ({ page }) => {
-  const restorePath = path.join('/tmp', 'travel-expense-preview-cancel-restore.json');
+  const restorePath = test.info().outputPath('travel-expense-preview-cancel-restore.json');
   fs.writeFileSync(restorePath, JSON.stringify({
     credentialSession: 'preview-session-should-not-survive',
     notionToken: 'preview-notion-token-should-not-survive',
@@ -1225,6 +1227,7 @@ test('Settings backup restore preview can be cancelled before mutating local sta
 });
 
 test('Trip update AI opens a day-by-day confirmation modal and applies a long Jeju itinerary', async ({ page }) => {
+  await installPersonalAi(page,['kimi','google','mimo','openrouter','opencode'],false);
   const jejuItinerary = Array.from({ length: 8 }, (_, index) => {
     const day = index + 1;
     const date = `2026-06-${String(12 + day).padStart(2, '0')}`;
@@ -1262,7 +1265,7 @@ test('Trip update AI opens a day-by-day confirmation modal and applies a long Je
 
   await page.route('https://travel-expense-credential-broker.ftjdfr.workers.dev/openrouter/json', async (route) => {
     const body = route.request().postDataJSON();
-    const prompt = String(body.prompt || '');
+    const input = body.input;
     const organizedItinerary = [
       'Canonical itinerary: 濟州2026',
       'Day 1 2026-06-13 | Stay: Hotel Fine Jeju | Jeju West',
@@ -1273,7 +1276,7 @@ test('Trip update AI opens a day-by-day confirmation modal and applies a long Je
       '- 17:30 城山日出峰',
       'Day 8 2026-06-20 | Airport',
     ].join('\n');
-    const data = prompt.includes('stage 1 of a two-stage Trip Update workflow')
+    const data = input?.task === 'organize'
       ? {
         organizedItinerary,
         summary: 'Reorganized eight Jeju travel days from pasted itinerary.',
@@ -1416,6 +1419,7 @@ test('Trip update AI opens a day-by-day confirmation modal and applies a long Je
 });
 
 test('Trip update AI falls back to local parser and still opens confirmation modal', async ({ page }) => {
+  await installPersonalAi(page,['kimi','google','mimo','openrouter','opencode'],false);
   await page.route('https://travel-expense-credential-broker.ftjdfr.workers.dev/trip/intelligence', async (route) => route.fulfill({
     status: 500,
     contentType: 'application/json',
@@ -1521,6 +1525,7 @@ test('Trip update AI falls back to local parser and still opens confirmation mod
 });
 
 test('Trip update AI extracts markdown table itinerary when providers fail', async ({ page }) => {
+  await installPersonalAi(page,['kimi','google','mimo','openrouter','opencode'],false);
   await page.route('https://travel-expense-credential-broker.ftjdfr.workers.dev/trip/intelligence', async (route) => route.fulfill({
     status: 500,
     contentType: 'application/json',

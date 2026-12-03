@@ -1,7 +1,7 @@
 {
   "name": "travel-expense-credential-broker",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.2.0",
   "type": "module",
   "scripts": {
     "check": "node --check src/index.js && node --check scripts/seed-vault.mjs && node --check test/self-test.mjs",

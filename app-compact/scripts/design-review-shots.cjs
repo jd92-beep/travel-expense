@@ -71,7 +71,7 @@ async function shoot(name, page) {
   await seedDeviceTrust(dpage);
   for (let i = 0; i < tabs.length; i++) {
     try {
-      await prepareTab(dpage, tabs[i], '.compact-desktop-rail');
+      await prepareTab(dpage, tabs[i], '.journey-dock');
       await shoot(`desktop-${tabIds[i]}`, dpage);
     } catch (e) { console.log(`desktop ${tabs[i]} error: ${e.message}`); }
   }

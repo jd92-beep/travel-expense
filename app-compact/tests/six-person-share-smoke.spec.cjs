@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const APP_ORIGIN = process.env.COMPACT_TEST_ORIGIN || 'http://localhost:8903';
 
 test.use({ viewport: { width: 390, height: 844 } });
 
@@ -38,7 +39,7 @@ test('6-person shared trip: missing-ratio persons are charged fairly + percentag
       }],
     }));
   });
-  await page.goto('http://localhost:8903/travel-expense/compact/#settings');
+  await page.goto(`${APP_ORIGIN}/travel-expense/compact/#settings`);
   await setAccordion(page, '旅伴');
 
   // Percentage UI: 6 inputs, each summing to 100, last read-only auto.

@@ -9,9 +9,16 @@ const cnPath = fileURLToPath(new URL('./src/lib/cn.ts', import.meta.url));
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), {
+    name: 'public-page-script-policy',
+    apply: 'build',
+    transformIndexHtml() {
+      return [{ tag: 'meta', attrs: { 'http-equiv': 'Content-Security-Policy', content: "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'self'" }, injectTo: 'head-prepend' }];
+    },
+  }],
   // Disposable smoke fixtures must never inherit this machine's live .env.
   envDir: process.env.COMPACT_SMOKE_SAFE_MODE === '1' ? false : undefined,
+  cacheDir: process.env.COMPACT_SMOKE_SAFE_MODE === '1' ? process.env.COMPACT_SMOKE_CACHE : undefined,
   base,
   build: {
     rolldownOptions: {

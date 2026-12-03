@@ -1,3 +1,4 @@
+const {installPersonalAi} = require('./helpers/personal-ai.cjs');
 const { test, expect } = require('@playwright/test');
 
 const APP_ORIGIN = process.env.COMPACT_TEST_ORIGIN || 'http://localhost:8903';
@@ -45,6 +46,7 @@ test('Scan tab manual, voice, email, currency, and cleanup flows', async ({ page
     }
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, data }) });
   };
+  await installPersonalAi(page,['openrouter','kimi','google','mimo'],false);
   await page.route('**/google/json', brokerJsonRoute);
   await page.route('**/kimi/json', brokerJsonRoute);
   await page.route('**/mimo/json', brokerJsonRoute);

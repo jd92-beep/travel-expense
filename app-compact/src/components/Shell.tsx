@@ -1,24 +1,16 @@
-import { BarChart3, CalendarDays, CloudSun, Home, List, ScanLine, Settings, ChevronDown, RefreshCw, Wifi, WifiOff, Smartphone, Archive, MoreHorizontal, Plus, X, ArrowRight } from 'lucide-react';
+import { BarChart3, CalendarDays, CloudSun, Home, List, ScanLine, Settings, ChevronDown, ClipboardList, RefreshCw, Wifi, WifiOff, Smartphone, Archive, MoreHorizontal, Plus, X } from 'lucide-react';
 import { KitTabIcon } from '../theme/kit/KitIcons';
-import { KitMascot } from '../theme/kit/KitMascot';
 import type { ReactNode } from 'react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { JourneyMark } from './journey/JourneyCover';
 import { useModalAccessibility } from '../lib/useModalAccessibility';
 import { useModalOpenClass } from '../lib/useModalOpenClass';
-import { APP_VERSION } from '../lib/constants';
-import { useReducedMotion } from 'motion/react';
-import { MOBILE_PRIMARY_TABS, TAB_MANIFEST } from '../lib/tabs';
+import { MOBILE_PRIMARY_TABS, MORE_TABS, TAB_MANIFEST } from '../lib/tabs';
 import type { SyncEngineState, TabId, AppState, TripProfile } from '../lib/types';
-import { FloatingDock } from './ui/floating-dock';
-import { NoiseTexture } from './ui/noise-texture';
-import { Particles } from './ui/particles';
-import { AuroraText } from './ui/aurora-text';
 import { SyncStatusIndicator } from './SyncStatusIndicator';
 import { getEffectsTier } from '../lib/performance';
 import { activeTrip, switchTrip } from '../domain/trip/normalize';
-import compactJapanMark from '../assets/generated/compact-japan-mark.svg';
 import { useTripTheme } from '../theme/tripTheme';
 
 function TripDropdown({
@@ -29,9 +21,6 @@ function TripDropdown({
   label = '切換旅程 (Switch Trip)',
   align = 'left',
   className = '',
-  buttonClassName = '',
-  itemClassName = '',
-  activeItemClassName = '',
   children,
 }: {
   trips: TripProfile[];
@@ -41,9 +30,6 @@ function TripDropdown({
   label?: string;
   align?: 'left' | 'right';
   className?: string;
-  buttonClassName?: string;
-  itemClassName?: string;
-  activeItemClassName?: string;
   children?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -57,13 +43,13 @@ function TripDropdown({
     document.addEventListener('keydown', escape);
     return () => { document.removeEventListener('mousedown', closeOutside); document.removeEventListener('keydown', escape); };
   }, [open]);
-  return <div className={`journey-trip-switch ${className}`} ref={ref}>
-    <button type="button" className={buttonClassName || 'journey-trip-trigger'} aria-label={label} aria-expanded={open} aria-controls={id} onClick={() => setOpen(value => !value)}>
+  return <div className={`journey-trip-switch ${className}`} ref={ref} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false); }}>
+    <button type="button" className="journey-trip-trigger" aria-label={label} aria-expanded={open} aria-controls={id} onClick={() => setOpen(value => !value)}>
       {children || <span>切換旅程</span>}<ChevronDown size={17} />
     </button>
     {open && <div id={id} className={`journey-trip-menu is-${align}`} aria-label="可選旅程">
       <p>我的旅程</p>
-      <div>{trips.filter(trip => !trip.archived).map(trip => <button type="button" key={trip.id} aria-pressed={trip.id === activeTripId} onClick={() => { setOpen(false); onSelect(trip.id); }}>
+      <div>{trips.filter(trip => !trip.archived).map(trip => <button type="button" key={trip.id} aria-pressed={trip.id === activeTripId} onClick={() => { setOpen(false); ref.current?.querySelector('button')?.focus({ preventScroll: true }); onSelect(trip.id); }}>
         <strong>{trip.name}</strong><small>{trip.startDate} · {trip.destinationSummary || '未設定目的地'}</small>
       </button>)}</div>
       {onCreateNew && <button type="button" className="journey-new-trip" onClick={() => { setOpen(false); onCreateNew(); }}><Plus size={16} /> 建立新旅程</button>}
@@ -82,17 +68,14 @@ const icons: Record<TabId, ReactNode> = {
   settings: <Settings size={20} />,
 };
 
-// Theme tokens, not fixed hues: the old navy-to-ochre ink vanished on the dark themes' header.
-const SHELL_TITLE_INK = ['var(--theme-text)', 'var(--theme-accent)', 'var(--theme-chart-3)', 'var(--theme-text)'];
-
-const shellCopy: Record<TabId, { title: string; mobileTitle: string; subtitle: string; status: string }> = {
-  dashboard: { title: 'Travel Ledger', mobileTitle: '我的旅程', subtitle: '開始記錄你的旅程', status: '進行中' },
-  scan: { title: 'Receipt Studio', mobileTitle: '收據掃描工作室', subtitle: '掃描 · 辨識 · 記帳', status: '就緒 · 可掃描' },
-  timeline: { title: 'Trip Route', mobileTitle: '行程時間線', subtitle: '行程時間線總覽', status: '地圖檢視' },
-  history: { title: '紀錄中心', mobileTitle: '紀錄中心', subtitle: '管理所有收據與支出', status: '可同步' },
-  weather: { title: 'Weather Station', mobileTitle: '旅程氣象站', subtitle: '地點 · 日期 · 來源', status: '天氣' },
-  stats: { title: 'Spend Flight Deck', mobileTitle: '預算使用分析', subtitle: 'Spend Cockpit', status: '統計中' },
-  settings: { title: 'Secure Controls', mobileTitle: '設定控制中心', subtitle: 'Secure Controls', status: '系統狀態' },
+const pageTitles: Record<TabId, string> = {
+  dashboard: '我的旅程',
+  scan: '收據掃描工作室',
+  timeline: '行程時間線',
+  history: '紀錄中心',
+  weather: '旅程氣象站',
+  stats: '費用總覽',
+  settings: '設定控制中心',
 };
 
 const COMPACT_RELEASE_NOTE_ID = 'compact-0.33.0-journey';
@@ -123,6 +106,7 @@ export function Shell({
   updateState,
   onPull,
   onOpenNewTripWizard,
+  onOpenTripTools,
 }: {
   active: TabId;
   onTab: (tab: TabId) => void;
@@ -134,29 +118,30 @@ export function Shell({
   updateState?: (patch: Partial<AppState>) => void;
   onPull?: () => Promise<void>;
   onOpenNewTripWizard?: () => void;
+  onOpenTripTools: () => void;
 }) {
   const { theme } = useTripTheme();
   const tabIcon = (id: TabId) => (theme.kit ? <KitTabIcon kit={theme.kit.style} tab={id} /> : icons[id]);
   const [moreOpen, setMoreOpen] = useState(false);
-  const moreRef = useModalAccessibility(moreOpen, () => setMoreOpen(false));
+  const moreRef = useModalAccessibility(moreOpen, () => setMoreOpen(false), () =>
+    document.querySelector<HTMLButtonElement>('.journey-mobile-nav button[aria-current="page"]:not(.journey-more-trigger)') ?? undefined);
   useModalOpenClass(moreOpen);
-  useEffect(() => { setMoreOpen(false); }, [active]);
+  useEffect(() => {
+    const closeMenu = () => setMoreOpen(false);
+    window.addEventListener('hashchange', closeMenu);
+    return () => window.removeEventListener('hashchange', closeMenu);
+  }, []);
+  const navigate = (tab: TabId) => {
+    setMoreOpen(false);
+    onTab(tab);
+  };
   const [online, setOnline] = useState(() => navigator.onLine);
   const [updateReady, setUpdateReady] = useState(false);
   const [installReady, setInstallReady] = useState(false);
   const [releaseNotesOpen, setReleaseNotesOpen] = useState(false);
-  const [fxTier, setFxTier] = useState(getEffectsTier);
-  const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && window.innerWidth <= 768);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
-  const raf = useRef<number | null>(null);
   const installPromptRef = useRef<BeforeInstallPromptEvent | null>(null);
   const deploymentCheckRef = useRef({ inFlight: false, lastCheckedAt: null as number | null });
-  const prefersReducedMotion = useReducedMotion();
-  // Desktop-class effects (rAF canvas particles, full-screen mix-blend noise): full tier only.
-  const richVisualEffects = theme.id === 'japan_washi' && !prefersReducedMotion && fxTier === 'full';
-  // Compositor-safe motion (aurora text bg-position, scroll-linked vars): full + balanced.
-  const motionOk = !prefersReducedMotion && fxTier !== 'lite';
-
   const [pulling, setPulling] = useState(false);
 
   const handlePullClick = async () => {
@@ -173,7 +158,6 @@ export function Shell({
 
   const trip = state ? activeTrip(state) : null;
   const activeTripName = trip ? trip.name : '我的旅程';
-  const activeTripDates = trip ? `${trip.startDate} - ${trip.endDate}` : '尚未設定日期';
 
   const handleSwitchTrip = (tripId: string) => {
     if (!state) return;
@@ -184,13 +168,6 @@ export function Shell({
     } else if (setState) {
       setState((prev) => ({ ...prev, ...patch }));
     }
-  };
-
-  const activeCopy = {
-    ...shellCopy[active],
-    mobileTitle: active === 'dashboard' && trip ? trip.name : shellCopy[active].mobileTitle,
-    title: active === 'dashboard' && trip ? trip.name : shellCopy[active].title,
-    subtitle: active === 'dashboard' && trip ? activeTripDates : shellCopy[active].subtitle,
   };
 
   useEffect(() => {
@@ -296,10 +273,10 @@ export function Shell({
         : 'clear';
 
   useEffect(() => {
+    const wideDock = window.matchMedia('(min-width: 768px)');
     const handlePerformanceAndEffects = () => {
       const tier = getEffectsTier();
-      setFxTier(tier);
-      setIsMobile(window.innerWidth <= 768);
+      if (wideDock.matches) setMoreOpen(false);
 
       // Stamp the tier on <html> so styles.css can scale densities/durations without JS.
       // `stable-effects` (the shadow/animation strip) now applies on lite ONLY — phones on
@@ -311,7 +288,7 @@ export function Shell({
     };
 
     const queries = [
-      window.matchMedia('(max-width: 768px)'),
+      wideDock,
       window.matchMedia('(pointer: coarse)'),
       window.matchMedia('(prefers-reduced-motion: reduce)'),
     ];
@@ -349,60 +326,27 @@ export function Shell({
     };
   }, []);
 
-  useEffect(() => {
-    const root = document.documentElement;
-    if (!motionOk) {
-      root.style.setProperty('--scroll-y', '0px');
-      root.style.setProperty('--scroll-progress', '0');
-      root.style.setProperty('--header-shrink', '0');
-      return undefined;
-    }
-    const update = () => {
-      raf.current = null;
-      const max = Math.max(1, document.body.scrollHeight - window.innerHeight);
-      const y = Math.max(0, window.scrollY);
-      root.style.setProperty('--scroll-y', `${y.toFixed(0)}px`);
-      root.style.setProperty('--scroll-progress', `${Math.min(1, y / max).toFixed(4)}`);
-      // Header condensation driver: 0→1 over the first 96px of scroll (unitless, so CSS
-      // can scale/fade the sticky mobile header with transform/opacity only).
-      root.style.setProperty('--header-shrink', `${Math.min(1, y / 96).toFixed(3)}`);
-    };
-    const onScroll = () => {
-      if (raf.current != null) return;
-      raf.current = window.requestAnimationFrame(update);
-    };
-    update();
-    window.addEventListener('scroll', onScroll, { passive: true });
-    window.addEventListener('resize', onScroll);
-    return () => {
-      window.removeEventListener('scroll', onScroll);
-      window.removeEventListener('resize', onScroll);
-      if (raf.current != null) window.cancelAnimationFrame(raf.current);
-    };
-  }, [motionOk]);
-
   const primaryTabs = MOBILE_PRIMARY_TABS.map(id => TAB_MANIFEST.find(tab => tab.id === id)!);
-  const secondaryTabs = TAB_MANIFEST.filter(tab => ['weather', 'stats', 'settings'].includes(tab.id));
+  const secondaryTabs = MORE_TABS.map(id => TAB_MANIFEST.find(tab => tab.id === id)!);
   const moreActive = secondaryTabs.some(tab => tab.id === active);
   return (
     <div className={`app-shell journey-shell app-shell--${active}`} data-active-tab={active}>
       <a className="journey-skip-link" href="#journey-main" onClick={event => { event.preventDefault(); document.getElementById('journey-main')?.focus(); }}>跳至內容</a>
-      <nav className="compact-desktop-rail journey-desktop-rail" aria-label="主要分頁">
-        <div className="journey-brand"><JourneyMark /><div><strong>Travel Ledger</strong><span>每一程，都記得</span></div></div>
-        {state && <TripDropdown trips={state.trips || []} activeTripId={trip?.id || ''} onSelect={handleSwitchTrip} onCreateNew={onOpenNewTripWizard} buttonClassName="journey-rail-trip"><span><small>目前旅程</small><strong>{activeTripName}</strong><em>{activeTripDates}</em></span></TripDropdown>}
-        <div className="journey-rail-items">{TAB_MANIFEST.map(tab => <button key={tab.id} type="button" className={active === tab.id ? 'active' : ''} aria-label={tab.label} aria-current={active === tab.id ? 'page' : undefined} onClick={() => onTab(tab.id)}>{tabIcon(tab.id)}<span>{tab.label}</span>{active === tab.id && <ArrowRight size={15} />}</button>)}</div>
-        <div className="journey-rail-bottom">{onOpenNewTripWizard && <button type="button" className="secondary" onClick={onOpenNewTripWizard}><Plus size={17} /> 建立新旅程</button>}<p>Travel Ledger <span>v{APP_VERSION}</span></p>{syncState && !isMobile && <SyncStatusIndicator state={syncState} onRetry={onRetryFailed} />}<span className="journey-online">{online ? <Wifi size={14} /> : <WifiOff size={14} />}{online ? '已連線' : '離線儲存中'}</span></div>
-      </nav>
       {!online && <div className="top-notice offline">離線模式：資料會繼續保存在本機</div>}
       {updateReady && <div className="top-notice update">發現新版本<button type="button" onClick={() => location.reload()}>立即更新</button></div>}
+      {!!syncState?.purgedTripCount && <div className="top-notice" role="status">你已被移出或旅程已刪除（{syncState.purgedTripCount} 個），相關共享紀錄已從本機移除。</div>}
       {hasSyncProblem && !updateReady && <div className="top-notice sync-problem-notice"><span>{/存取權|permission denied|row-level security|\bRLS\b|42501/i.test(syncState?.error || '') ? `有記帳因為權限問題未能同步。${failedSyncCount ? `${failedSyncCount} 筆受影響。` : ''}${syncState?.error ? `(${syncState.error})` : ''}` : `有資料同步失敗，請檢查連線或設定。${failedSyncCount ? `${failedSyncCount} 筆待重試。` : ''}`}</span>{onRetryFailed && <button type="button" onClick={onRetryFailed}>手動重試</button>}</div>}
       <header className="journey-topbar" aria-labelledby="journey-page-heading">
         <div className="journey-topbar-brand"><JourneyMark /><span>Travel Ledger</span></div>
-        <div className="journey-page-title"><h1 id="journey-page-heading">{active === 'dashboard' ? '我的旅程' : shellCopy[active].mobileTitle}</h1></div>
+        <div className="journey-page-title"><h1 id="journey-page-heading">{pageTitles[active]}</h1></div>
         <div className="journey-topbar-actions">
+          {active === 'timeline' && <button className="journey-tools-command" type="button" aria-haspopup="dialog" onClick={event => {
+            event.currentTarget.focus({ preventScroll: true });
+            onOpenTripTools();
+          }}><ClipboardList size={17} />旅程工具</button>}
           {state && <TripDropdown trips={state.trips || []} activeTripId={trip?.id || ''} onSelect={handleSwitchTrip} onCreateNew={onOpenNewTripWizard} align="right"><span>{activeTripName}</span></TripDropdown>}
           {active === 'history' && onPull && <button className="journey-icon-button" type="button" disabled={pulling} onClick={handlePullClick} aria-label="重新同步"><RefreshCw size={18} className={pulling ? 'spin' : undefined} /></button>}
-          {syncState && isMobile && <div className="journey-sync-slot"><SyncStatusIndicator state={syncState} onRetry={onRetryFailed} /></div>}
+          {syncState && <div className="journey-sync-slot"><SyncStatusIndicator state={syncState} onRetry={onRetryFailed} /></div>}
         </div>
       </header>
       {active === 'settings' && <section className="compact-pwa-readiness" aria-label="Compact travel readiness"><span className={`pwa-chip ${online ? 'ok' : 'warning'}`}>{online ? <Wifi size={13} /> : <WifiOff size={13} />}{online ? '已連線' : '離線'}</span><span className="pwa-chip"><Archive size={13} />同步佇列 · {queueLabel}</span>{installReady && <button className="pwa-chip install" type="button" onClick={handleInstallClick}><Smartphone size={13} /> 安裝到主畫面</button>}</section>}
@@ -410,11 +354,38 @@ export function Shell({
       <main id="journey-main" className="content" tabIndex={-1}>{children}</main>
       <div className={`fixed-tab-bar journey-dock${keyboardOpen ? ' is-keyboard-open' : ''}`}>
         <nav className="app-floating-dock-mobile journey-mobile-nav" aria-label="主要分頁">
-          {primaryTabs.map(tab => <button key={tab.id} type="button" aria-label={tab.label} aria-current={active === tab.id ? 'page' : undefined} className={active === tab.id ? 'active' : ''} onClick={() => onTab(tab.id)}>{tabIcon(tab.id)}<span>{tab.label}</span></button>)}
-          <button type="button" aria-label="更多" aria-expanded={moreOpen} aria-current={moreActive ? 'page' : undefined} className={moreActive ? 'active' : ''} onClick={() => setMoreOpen(true)}><MoreHorizontal size={22} /><span>{moreActive ? TAB_MANIFEST.find(tab => tab.id === active)?.label : '更多'}</span></button>
+          {[...primaryTabs, ...secondaryTabs].map(tab => <button key={tab.id} type="button" aria-label={tab.label}
+            aria-current={active === tab.id ? 'page' : undefined}
+            className={`${secondaryTabs.includes(tab) ? 'journey-overflow-tab' : ''}${active === tab.id ? ' active' : ''}`}
+            onClick={() => navigate(tab.id)}>{tabIcon(tab.id)}<span>{tab.label}</span></button>)}
+          <button type="button" aria-label="更多" aria-haspopup="dialog" aria-expanded={moreOpen} aria-current={moreActive ? 'page' : undefined} className={`journey-more-trigger${moreActive ? ' active' : ''}`} onClick={event => {
+            // Safari leaves pointer-activated buttons unfocused. Remember this opener for the dialog.
+            event.currentTarget.focus({ preventScroll: true });
+            setMoreOpen(true);
+          }}><MoreHorizontal size={22} /><span>更多</span></button>
         </nav>
       </div>
-      {moreOpen && createPortal(<div className="modal-backdrop journey-more-backdrop" onClick={() => setMoreOpen(false)}><section ref={moreRef} className="journey-more-sheet" role="dialog" aria-modal="true" aria-label="更多旅程工具" onClick={event => event.stopPropagation()}><div className="journey-sheet-handle" /><header><h2>旅程工具</h2><button className="journey-icon-button" type="button" aria-label="關閉更多工具" onClick={() => setMoreOpen(false)}><X size={20} /></button></header><nav aria-label="其他分頁">{secondaryTabs.map(tab => <button key={tab.id} type="button" onClick={() => { setMoreOpen(false); onTab(tab.id); }}>{tabIcon(tab.id)}<span>{tab.label}<small>{tab.id === 'weather' ? '看看沿途天氣' : tab.id === 'stats' ? '預算、分帳與花費分析' : '旅程、主題與帳號管理'}</small></span><ChevronDown size={18} className="journey-chevron-right" /></button>)}</nav>{onOpenNewTripWizard && <button className="secondary" type="button" onClick={() => { setMoreOpen(false); onOpenNewTripWizard(); }}><Plus size={17} /> 建立新旅程</button>}</section></div>, document.body)}
+      {moreOpen && createPortal(
+        <div className="modal-backdrop journey-more-backdrop" onClick={() => setMoreOpen(false)}>
+          <section ref={moreRef} className="journey-more-sheet" role="dialog" aria-modal="true" aria-label="更多旅程工具" onClick={event => event.stopPropagation()}>
+            <div className="journey-sheet-handle" />
+            <header>
+              <h2>更多</h2>
+              <button className="journey-icon-button" type="button" aria-label="關閉更多工具" onClick={() => setMoreOpen(false)}><X size={20} /></button>
+            </header>
+            <nav aria-label="其他分頁及工具">
+              <button type="button" aria-haspopup="dialog" aria-label="旅程工具" aria-describedby="journey-tools-summary" onClick={() => { setMoreOpen(false); onOpenTripTools(); }}>
+                <ClipboardList size={20} /><span>旅程工具<small id="journey-tools-summary">航班、住宿、清單及匯出</small></span><ChevronDown size={18} className="journey-chevron-right" />
+              </button>
+              {secondaryTabs.map(tab => <button key={tab.id} type="button" aria-current={active === tab.id ? 'page' : undefined} onClick={() => navigate(tab.id)}>
+                {tabIcon(tab.id)}<span>{tab.label}<small>{tab.id === 'weather' ? '看看沿途天氣' : tab.id === 'stats' ? '預算、分帳與花費分析' : '旅程、主題與帳號管理'}</small></span><ChevronDown size={18} className="journey-chevron-right" />
+              </button>)}
+            </nav>
+            {onOpenNewTripWizard && <button className="secondary" type="button" onClick={() => { setMoreOpen(false); onOpenNewTripWizard(); }}><Plus size={17} /> 建立新旅程</button>}
+          </section>
+        </div>,
+        document.body,
+      )}
     </div>
   );
 }

@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const APP_ORIGIN = process.env.COMPACT_TEST_ORIGIN || 'http://localhost:8903';
 
 test.use({ viewport: { width: 390, height: 844 } });
 
@@ -209,7 +210,7 @@ test('React Notion pull prefers plain fields, skips itinerary/settings rows, and
     }));
   });
 
-  await page.goto('http://localhost:8903/travel-expense/compact/');
+  await page.goto(`${APP_ORIGIN}/travel-expense/compact/`);
   await page.getByRole('button', { name: '紀錄', exact: true }).click();
   await expect(page.locator('header h1').first()).toContainText('紀錄中心');
   await expect(page.locator('.receipt-row').filter({ hasText: 'Conflict Rail' })).toContainText('¥2,860');
@@ -271,7 +272,7 @@ test('Notion mapping diagnostics preserve mixed-schema issue contracts without a
     }));
   });
 
-  await page.goto('http://localhost:8903/travel-expense/compact/');
+  await page.goto(`${APP_ORIGIN}/travel-expense/compact/`);
   const diagnostics = await page.evaluate(async () => {
     const [{ diagnoseReactReceiptMapping }, { loadState }] = await Promise.all([
       import('/travel-expense/compact/src/lib/notion.ts'),
@@ -391,7 +392,7 @@ test('Notion receipt push uses the receipt trip database even when another trip 
     }));
   });
 
-  await page.goto('http://localhost:8903/travel-expense/compact/');
+  await page.goto(`${APP_ORIGIN}/travel-expense/compact/`);
   await page.getByRole('button', { name: '紀錄', exact: true }).click();
   await expect(page.locator('header h1').first()).toContainText('紀錄中心');
 
@@ -493,7 +494,7 @@ test('Personal Notion app database overrides stale active trip database', async 
     }));
   });
 
-  await page.goto('http://localhost:8903/travel-expense/compact/');
+  await page.goto(`${APP_ORIGIN}/travel-expense/compact/`);
   await page.getByRole('button', { name: '紀錄', exact: true }).click();
   await expect(page.locator('header h1').first()).toContainText('紀錄中心');
 
@@ -586,7 +587,7 @@ test('Notion pull does not let a legacy SourceID tombstone hide another trip rec
     }));
   });
 
-  await page.goto('http://localhost:8903/travel-expense/compact/');
+  await page.goto(`${APP_ORIGIN}/travel-expense/compact/`);
   await page.getByRole('button', { name: '紀錄', exact: true }).click();
   await expect(page.locator('header h1').first()).toContainText('紀錄中心');
   await expect(page.locator('.receipt-row').filter({ hasText: 'Trip B Shared Source Cafe' })).toContainText('¥880');
@@ -673,7 +674,7 @@ test('Notion pull assigns legacy rows without TripID by receipt date instead of 
     }));
   });
 
-  await page.goto('http://localhost:8903/travel-expense/compact/');
+  await page.goto(`${APP_ORIGIN}/travel-expense/compact/`);
   await page.getByRole('button', { name: '紀錄', exact: true }).click();
   await expect(page.locator('header h1').first()).toContainText('紀錄中心');
   await expect.poll(async () => page.evaluate(() => {
@@ -766,7 +767,7 @@ test('Personal Notion pull skips rows without a known TripID', async ({ page }) 
     }));
   });
 
-  await page.goto('http://localhost:8903/travel-expense/compact/');
+  await page.goto(`${APP_ORIGIN}/travel-expense/compact/`);
   await page.getByRole('button', { name: '紀錄', exact: true }).click();
   await expect(page.locator('header h1').first()).toContainText('紀錄中心');
   await expect.poll(async () => page.evaluate(() => {
@@ -871,7 +872,7 @@ test('Notion receipt archive uses the deleted receipt trip database even after a
     }));
   });
 
-  await page.goto('http://localhost:8903/travel-expense/compact/');
+  await page.goto(`${APP_ORIGIN}/travel-expense/compact/`);
   await page.getByRole('button', { name: '紀錄', exact: true }).click();
   await expect(page.locator('header h1').first()).toContainText('紀錄中心');
 

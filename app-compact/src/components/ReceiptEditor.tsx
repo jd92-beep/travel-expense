@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { CATEGORIES, PAYMENTS } from '../lib/constants';
+import { parseItemsText, serializeLineItems } from '../lib/receiptItems';
 import { currencyPrefix, perHkdForCurrency, SUPPORTED_CURRENCIES } from '../lib/currency';
 import { canBePrivateReceipt, getItinerary, getPersons, safePhotoUrl, todayForReceipts, compressPhoto } from '../lib/domain';
 import { activeTrip } from '../domain/trip/normalize';
@@ -22,39 +23,6 @@ function validAmount(value: string): number | null {
   const amount = Number(raw.replace(/,/g, ''));
   if (!Number.isFinite(amount) || amount < 0 || amount > MAX_RECEIPT_AMOUNT) return null;
   return amount;
-}
-
-// 品項 rows ⇄ itemsText round-trip. Serialized format is `- desc x N: ¥1,234` (same shape the
-// OCR pipeline emits), so itemsText stays the synced source of truth and structured rows can be
-// rebuilt from it on any device.
-function serializeLineItems(items: ReceiptLineItem[], prefix: string): string {
-  return items.map((item) => {
-    const qty = item.qty && item.qty > 1 ? ` x ${item.qty}` : '';
-    return `- ${item.desc}${qty}: ${prefix}${item.amount.toLocaleString()}`;
-  }).join('\n');
-}
-
-function parseItemsText(text: string): ReceiptLineItem[] {
-  const lines = String(text || '').split('\n').map((line) => line.trim()).filter(Boolean);
-  const out: ReceiptLineItem[] = [];
-  for (const [idx, line] of lines.entries()) {
-    // Lenient by design: EVERY non-empty line becomes one item so existing receipts (whose
-    // itemsText was free-form OCR text, not our `- desc: ¥n` shape) still render as rows.
-    // Try to peel a trailing amount (optional currency symbol); if none, the whole line is the name.
-    const m = line.match(/^-?\s*(.+?)(?:\s+[x×]\s*(\d+))?\s*[:：]?\s*(?:HK\$|NT\$|US\$|[¥₩€£$])\s*([\d,]+(?:\.\d+)?)\s*$/);
-    if (m) {
-      out.push({ id: `li_parsed_${idx}`, desc: m[1].trim(), qty: m[2] ? Number(m[2]) : undefined, amount: Number(m[3].replace(/,/g, '')) });
-      continue;
-    }
-    // No currency symbol — try `name: 1234` / `name 1234` with a trailing bare number.
-    const bare = line.match(/^-?\s*(.+?)(?:\s+[x×]\s*(\d+))?\s*[:：]\s*([\d,]+(?:\.\d+)?)\s*$/);
-    if (bare) {
-      out.push({ id: `li_parsed_${idx}`, desc: bare[1].trim(), qty: bare[2] ? Number(bare[2]) : undefined, amount: Number(bare[3].replace(/,/g, '')) });
-      continue;
-    }
-    out.push({ id: `li_parsed_${idx}`, desc: line.replace(/^-\s*/, ''), amount: 0 });
-  }
-  return out;
 }
 
 function hydratedLineItems(receipt: Receipt | null | undefined): ReceiptLineItem[] | undefined {
@@ -490,7 +458,7 @@ export function ReceiptEditor({
             <div className="receipt-rate-pin">
               <div className="receipt-rate-head">
                 <span>匯率（1 HKD = {editCurrencyCode}）</span>
-                <SegmentedControl ariaLabel="收據匯率" value={draft.exchangeRatePinned ? 'pinned' : 'auto'}
+                <SegmentedControl disabled={readOnly} ariaLabel="收據匯率" value={draft.exchangeRatePinned ? 'pinned' : 'auto'}
                   options={[{ value: 'auto', label: autoRateLabel }, { value: 'pinned', label: '鎖定匯率' }]}
                   onChange={(mode) => {
                     if (readOnly) return;

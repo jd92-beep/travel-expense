@@ -283,8 +283,6 @@ export function CredentialsSection({ ctx, brokerReady, personalNotionStatus, set
           <label>Provider
             <select value={rotationProvider} onChange={(e) => setRotationProvider(e.target.value as CredentialProvider)}>
               <option value="notion">Notion token</option>
-              <option value="kimi">Kimi key</option>
-              <option value="google">Google backup key</option>
               <option value="weatherapi">WeatherAPI.com key</option>
             </select>
           </label>

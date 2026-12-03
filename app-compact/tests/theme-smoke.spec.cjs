@@ -482,7 +482,8 @@ test('mobile dock grows at 200% text without clipping navigation labels', async 
   ` });
 
   const layout = await nav.evaluate((element) => {
-    const labels = [...element.querySelectorAll('button > span')].map((label) => {
+    const visibleButtons = [...element.querySelectorAll('button')].filter(button => button.getClientRects().length > 0);
+    const labels = visibleButtons.map(button => button.querySelector('span')).map((label) => {
       const rect = label.getBoundingClientRect();
       return { text: label.textContent, left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
     });
@@ -496,9 +497,9 @@ test('mobile dock grows at 200% text without clipping navigation labels', async 
         }
       }
     }
-    const buttons = [...element.querySelectorAll('button')].map((button) => Math.round(button.getBoundingClientRect().top));
+    const rows = visibleButtons.map(button => Math.round(button.getBoundingClientRect().top));
     const rect = element.getBoundingClientRect();
-    return { overlaps, labels, clipped: labels.filter(label=>label.bottom>rect.bottom||label.top<rect.top||label.right>rect.right||label.left<rect.left), rowCount: new Set(buttons).size, left: rect.left, right: rect.right, viewport: innerWidth };
+    return { overlaps, labels, clipped: labels.filter(label=>label.bottom>rect.bottom||label.top<rect.top||label.right>rect.right||label.left<rect.left), rowCount: new Set(rows).size, left: rect.left, right: rect.right, viewport: innerWidth };
   });
 
   expect(layout.overlaps).toEqual([]);
@@ -620,7 +621,7 @@ test('regional and style theme catalogs expose their choices, semantic roles, an
   await expect.poll(() => page.evaluate(() => document.documentElement.dataset.appTheme)).toBe('korea_editorial');
 });
 
-test('AuthGate announces unlock errors, restores password focus, and localizes the route marker', async ({ page }) => {
+test('AuthGate announces unlock errors, restores password focus, and uses the selected theme on entry', async ({ page }) => {
   await page.route('**/session/unlock', route => route.fulfill({ status: 401, json: { ok: false, error: 'invalid password' } }));
   await page.addInitScript((state) => {
     window.__disable_supabase_configured = true;
@@ -636,14 +637,17 @@ test('AuthGate announces unlock errors, restores password focus, and localizes t
 
   const password = page.getByLabel('密碼');
   await expect(password).toBeVisible();
-  await expect(page.locator('.lock-ledger-map')).toContainText('TPE');
+  await expect(page.locator('.entry-cover figcaption')).toHaveText('台灣夜市');
   await expect(page.locator('.lock-screen')).not.toContainText(/TYO|🏯|🌸/);
-  await expect(page.locator('.lock-proof-strip')).toHaveAttribute('aria-hidden', 'true');
+  await page.getByRole('button', {name:'顯示輸入內容'}).click();
+  await expect(password).toHaveAttribute('type','text');
+  await page.getByRole('button', {name:'隱藏輸入內容'}).click();
+  await expect(password).toHaveAttribute('type','password');
   await password.fill('not-the-password');
   await page.getByRole('button', { name: '解鎖' }).click();
   const alert = page.getByRole('alert');
   await expect(alert).toContainText('密碼唔正確');
   await expect(password).toHaveAttribute('aria-describedby', await alert.getAttribute('id'));
   await expect(password).toBeFocused();
-  await expect(page.locator('.lock-screen')).toHaveCSS('background-image', /gradient/);
+  await expect(page.locator('html')).toHaveAttribute('data-color-scheme','dark');
 });

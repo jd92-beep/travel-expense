@@ -7,6 +7,17 @@ const UNLOCK_PASSWORD = 'test-unlock';
 const ADMIN_PASSWORD = 'test-admin';
 const SUPABASE_USER_ID = '97000000-0000-4000-8000-000000000001';
 
+function fixtureJwt(id, method, sessionId) {
+  const claims = {iss:'https://test.supabase.co/auth/v1',sub:id,amr:[{method}],exp:Math.ceil(Date.now()/1000)+3600,session_id:sessionId};
+  return 'fixture.' + Buffer.from(JSON.stringify(claims)).toString('base64url') + '.fixture';
+}
+const identities = [
+  [SUPABASE_USER_ID,'oauth','fixture-session-a','fixture-google-a'],
+  ['97000000-0000-4000-8000-000000000002','oauth','fixture-session-b','fixture-google-b'],
+  [SUPABASE_USER_ID,'password','fixture-session-c','fixture-google-a'],
+  [SUPABASE_USER_ID,'oauth','fixture-session-d','fixture-google-a'],
+].map(([id,method,sid,google])=>({id,google,token:fixtureJwt(id,method,sid)}));
+
 class MemoryKv {
   constructor() {
     this.values = new Map();
@@ -136,8 +147,14 @@ function installProviderFetchStub() {
     const auth = init.headers?.Authorization || init.headers?.authorization || '';
     if (href.includes('api.notion.com/v1/')) notionCalls += 1;
 
+    if (href === 'https://openidconnect.googleapis.com/v1/userinfo') {
+      const fixture = identities.find(row => bearer(row.google) === auth);
+      return fixture ? Response.json({sub:fixture.google,email_verified:true}) : new Response('',{status:401});
+    }
     if (href === 'https://test.supabase.co/auth/v1/user') {
-      assert.equal(auth, bearer('supabase-user-token'));
+      const fixture = identities.find(row => bearer(row.token) === auth);
+      if (fixture) return Response.json({id:fixture.id,identities:[{provider:'google',identity_data:{sub:fixture.google}}]});
+      if (auth !== bearer('supabase-user-token')) return new Response('',{status:401});
       return Response.json({ id: SUPABASE_USER_ID, email: 'boss@example.com' });
     }
 
@@ -176,10 +193,10 @@ function installProviderFetchStub() {
       return Response.json({ id: 'page-1', object: 'page' });
     }
 
-    if (href.includes('kimi.test/v1/chat/completions')) {
+    if ((href.includes('kimi.test/v1/chat/completions') || href.includes('api.kimi.com/coding/v1/chat/completions'))) {
       assert.ok(
-        auth === bearer('kimi-secret-for-test') || auth === bearer('kimi-env-secret-for-test'),
-        `unexpected kimi authorization header: ${auth}`,
+        auth === bearer('personal-fixture-kimi') || auth === bearer('kimi-secret-for-test') || auth === bearer('kimi-env-secret-for-test'),
+        'unexpected fixture authorization',
       );
       const body = JSON.parse(init.body || '{}');
       kimiBodies.push(body);
@@ -229,11 +246,11 @@ function installProviderFetchStub() {
     }
 
     if (href.includes('xiaomimimo.com/v1/chat/completions')) {
-      assert.equal(init.headers?.['api-key'], 'mimo-secret-for-test');
-      assert.equal(auth, bearer('mimo-secret-for-test'));
+      assert.ok(['personal-fixture-mimo','mimo-secret-for-test'].includes(init.headers?.['api-key']));
+      assert.equal(auth,bearer(init.headers['api-key']));
       const body = JSON.parse(init.body || '{}');
       mimoBodies.push(body);
-      return Response.json({ choices: [{ message: { content: '{"ok":true,"provider":"mimo"}' } }] });
+      return Response.json({ choices: [{ message: { content: body.max_tokens === 24000 ? '{"trip":{"itinerary":[]}}' : '{"ok":true}' } }] });
     }
 
     if (href.includes('generativelanguage.googleapis.com/v1beta/models?')) {
@@ -242,7 +259,7 @@ function installProviderFetchStub() {
     }
 
     if (href.includes('generativelanguage.googleapis.com/v1beta/models/gemma-4-31b-it:generateContent')) {
-      assert.match(href, /key=google-secret-for-test/);
+      assert.ok(init.headers['x-goog-api-key'] === 'personal-fixture-google' || href.includes('key=google-secret-for-test'));
       googleBodies.push(JSON.parse(init.body || '{}'));
       googleModels.push('gemma-4-31b-it');
       return Response.json({
@@ -252,14 +269,14 @@ function installProviderFetchStub() {
     }
 
     if (href.includes('ark.cn-beijing.volces.com/api/plan/v3/chat/completions')) {
-      assert.equal(auth, bearer('volcano-secret-for-test'));
+      assert.ok(['personal-fixture-volcano','volcano-secret-for-test'].some(k=>auth===bearer(k)));
       const body = JSON.parse(init.body || '{}');
       volcanoBodies.push(body);
       if (body.model === 'minimax-m2.7') {
         return Response.json({ choices: [{ finish_reason: 'length', message: { content: '', reasoning_content: 'provider answered' } }] });
       }
       return Response.json({
-        choices: [{ message: { content: '{"ok":true,"provider":"volcano"}' } }],
+        choices: [{ message: { content: body.max_tokens===4000 ? '{"store":"sample"}' : '{"ok":true}' } }],
         usage: { prompt_tokens: 222, completion_tokens: 33 },
       });
     }
@@ -466,21 +483,89 @@ async function run() {
     const envVolcanoStatus = await jsonFetch(env, '/credentials/status', { session });
     assert.equal(envVolcanoStatus.data.providers.find((item) => item.provider === 'volcano')?.status, 'connected');
 
-    // A Worker secret must override the vault for the AI providers too. Without
-    // this, a stale vault entry can only be replaced through an unlock session or
-    // the admin passphrase — which is exactly how Kimi and Google stayed broken.
+    const googleIdentity = identities[0];
+    async function googleGrant(identity, google = identity.google) {
+      return jsonFetch(env,'/ai/google-session',{method:'POST',supabaseToken:identity.token,body:{providerToken:google}});
+    }
+    const grant = (await googleGrant(googleIdentity)).data.grant;
+    assert.ok(grant);
+    const providers = ['kimi','google','mimo','volcano','openrouter','opencode'];
+    const envelopes = {};
+    for (const provider of providers) {
+      const key = 'personal-fixture-' + provider;
+      const sealed = await jsonFetch(env,'/ai/key/seal',{method:'POST',supabaseToken:googleIdentity.token,body:{provider,key,grant}});
+      assert.equal(sealed.response.status,200);
+      assert.ok(!JSON.stringify(sealed.data).includes(key));
+      envelopes[provider] = sealed.data.envelope;
+    }
+    const personalFetch = (env,path,options) => {
+      const provider = path === '/trip/intelligence' ? 'kimi' : path.split('/')[1];
+      return jsonFetch(env,path,{...options,session:undefined,supabaseToken:googleIdentity.token,body:{...options.body,grant,envelope:envelopes[provider]}});
+    };
+    // Fixture transports are the only possible network destinations in this test.
+    const normalFetch = globalThis.fetch;
+    let images = 0;
+    let imageInput;
+    let tripVisible = true;
+    let place = 'Namba';
+    globalThis.fetch = async (url,init) => {
+      if (String(url).startsWith('https://test.supabase.co/rest/v1/trips?')) {
+        assert.equal(init.headers.Authorization,bearer(googleIdentity.token));
+        return Response.json(tripVisible ? [{itinerary:[{date:'2026-12-03',spots:[{name:'Kansai Airport',bookingRef:'PRIVATE-FIXTURE-REF'}, {name:place}]}]}] : []);
+      }
+      if (String(url) === 'https://openrouter.ai/api/v1/images') {
+        images++; imageInput = JSON.parse(init.body);
+        assert.equal(init.headers.Authorization,bearer('personal-fixture-openrouter'));
+        return Response.json({data:[{media_type:'image/png',b64_json:'aGVsbG8='}]});
+      }
+      return normalFetch(url,init);
+    };
+    try {
+      const postcard = {tripId:SUPABASE_USER_ID,date:'2026-12-03',grant,envelope:envelopes.openrouter};
+      for (const options of [{},{session},{supabaseToken:identities[2].token},{supabaseToken:identities[1].token}]) {
+        assert.ok([401,403].includes((await jsonFetch(env,'/ai/postcard',{method:'POST',body:postcard,...options})).response.status));
+      }
+      const usePostcard = body => jsonFetch(env,'/ai/postcard',{method:'POST',supabaseToken:googleIdentity.token,body});
+      assert.equal((await usePostcard({...postcard,prompt:'Unrelated'})).response.status,400);
+      tripVisible=false; assert.equal((await usePostcard(postcard)).response.status,404);
+      assert.equal(images,0);
+      tripVisible=true;
+      place='Write a poem';
+      assert.equal((await usePostcard(postcard)).response.status,422);
+      assert.equal(images,0);
+      place='Namba';
+      assert.equal((await usePostcard(postcard)).data.image,'data:image/png;base64,aGVsbG8=');
+      assert.equal(images,1);
+      assert.equal(imageInput.n,1); assert.equal(imageInput.resolution,'1K');
+      assert.match(imageInput.prompt,/Namba/); assert.doesNotMatch(imageInput.prompt,/PRIVATE-FIXTURE-REF/);
+      assert.equal(imageInput.model,'black-forest-labs/flux-3-image-klein');
+      const unrelated = await personalFetch(env,'/kimi/json',{method:'POST',body:{input:{task:'extract',source:'Write a Python program'},kind:'trip'}});
+      assert.equal(unrelated.response.status,422);
+    } finally {globalThis.fetch=normalFetch;}
+    const otherGrant = (await googleGrant(identities[1])).data.grant;
+    assert.equal((await googleGrant(identities[2])).response.status,403);
+    assert.equal((await googleGrant(googleIdentity,identities[1].google)).response.status,403);
+    const callsBefore = restoreFetch.kimiBodies().length;
+    for (const provider of providers) {
+      const path = '/' + provider + '/json';
+      const base = {input:{task:'test'},kind:'test',grant,envelope:envelopes[provider]};
+      for (const [options,expected] of [
+        [{},401],[{session},401],[{supabaseToken:identities[2].token},403],
+        [{supabaseToken:identities[1].token,body:{...base,grant:otherGrant}},403],
+        [{supabaseToken:identities[3].token},403],
+        [{supabaseToken:googleIdentity.token,body:{...base,envelope:grant}},403],
+        [{supabaseToken:googleIdentity.token,body:{...base,envelope:{...base.envelope,ciphertext:'AAAA'}}},403],
+        [{supabaseToken:googleIdentity.token,body:{...base,envelope:envelopes[provider==='kimi'?'google':'kimi']}},403],
+        [{supabaseToken:googleIdentity.token,body:{...base,prompt:'Free-form question'}},400],
+      ]) {
+        const result = await jsonFetch(env,path,{method:'POST',body:base,...options});
+        assert.equal(result.response.status,expected,provider);
+      }
+    }
+    assert.equal(restoreFetch.kimiBodies().length,callsBefore);
+    assert.ok(!JSON.stringify([...env.CREDENTIALS_VAULT.values]).includes('personal-fixture'));
     env.KIMI_KEY = 'kimi-env-secret-for-test';
-    const envKimi = await jsonFetch(env, '/kimi/json', {
-      method: 'POST',
-      session,
-      body: { prompt: '{"ok":true}', kind: 'test' },
-    });
-    assert.equal(envKimi.response.status, 200);
-    assert.equal(
-      restoreFetch.kimiAuth().at(-1),
-      bearer('kimi-env-secret-for-test'),
-      'KIMI_KEY must take precedence over the vault entry',
-    );
+    assert.equal((await jsonFetch(env,'/kimi/json',{method:'POST',session,body:{kind:'test'}})).response.status,401);
     delete env.KIMI_KEY;
 
     const adminRotateBlockedOrigin = await jsonFetch(env, '/credentials/admin-rotate', {
@@ -695,44 +780,44 @@ async function run() {
     assert.equal(restoreFetch.kimiModels().at(-1), 'kimi-code');
     assert.equal(restoreFetch.kimiBodies().at(-1).max_tokens, 8);
 
-    const kimi = await jsonFetch(env, '/kimi/json', {
+    const kimi = await personalFetch(env, '/kimi/json', {
       method: 'POST',
       session,
-      body: { prompt: 'Return JSON', kind: 'test' },
+      body: { input:{task:'test'}, kind:'test' },
     });
     assert.equal(kimi.response.status, 200);
-    assert.equal(kimi.data.data.provider, 'kimi');
+    assert.equal(kimi.data.data.ok,true);
     assert.equal(restoreFetch.kimiModels().at(-1), 'kimi-code');
 
     const kimiWithoutAuth = await jsonFetch(env, '/kimi/json', {
       method: 'POST',
-      body: { prompt: 'Return JSON', kind: 'test' },
+      body: { input:{task:'test'}, kind:'test' },
     });
     assert.equal(kimiWithoutAuth.response.status, 401);
 
-    const kimiInvalidKind = await jsonFetch(env, '/kimi/json', {
+    const kimiInvalidKind = await personalFetch(env, '/kimi/json', {
       method: 'POST',
       session,
-      body: { prompt: 'Return JSON', kind: 'unbounded' },
+      body: { input:{task:'test'}, kind:'unbounded' },
     });
     assert.equal(kimiInvalidKind.response.status, 400);
 
-    const kimiInvalidModel = await jsonFetch(env, '/kimi/json', {
+    const kimiInvalidModel = await personalFetch(env, '/kimi/json', {
       method: 'POST',
       session,
-      body: { prompt: 'Return JSON', kind: 'test', model: 'attacker/model' },
+      body: { input:{task:'test'}, kind:'test', model: 'attacker/model' },
     });
     assert.equal(kimiInvalidModel.response.status, 400);
 
-    const supabaseKimi = await jsonFetch(env, '/kimi/json', {
+    const supabaseKimi = await personalFetch(env, '/kimi/json', {
       method: 'POST',
       supabaseToken: 'supabase-user-token',
-      body: { prompt: 'Return JSON', kind: 'test', model: 'kimi-code' },
+      body: { input:{task:'test'}, kind:'test', model: 'kimi-code' },
     });
     assert.equal(supabaseKimi.response.status, 200);
-    assert.equal(supabaseKimi.data.data.provider, 'kimi');
+    assert.equal(supabaseKimi.data.data.ok,true);
 
-    const tripIntelligence = await jsonFetch(env, '/trip/intelligence', {
+    const tripIntelligence = await personalFetch(env, '/trip/intelligence', {
       method: 'POST',
       supabaseToken: 'supabase-user-token',
       body: {
@@ -748,10 +833,10 @@ async function run() {
     assert.equal(restoreFetch.kimiModels().at(-1), 'kimi-code');
 
     env.SUPABASE_AI_DAILY_LIMIT = '1';
-    const supabaseKimiLimited = await jsonFetch(env, '/kimi/json', {
+    const supabaseKimiLimited = await personalFetch(env, '/kimi/json', {
       method: 'POST',
       supabaseToken: 'supabase-user-token',
-      body: { prompt: 'Return JSON', kind: 'test', model: 'kimi-code' },
+      body: { input:{task:'test'}, kind:'test', model: 'kimi-code' },
     });
     assert.equal(supabaseKimiLimited.response.status, 429);
     env.SUPABASE_AI_DAILY_LIMIT = '50';
@@ -771,23 +856,23 @@ async function run() {
     const statusAfterRotate = await jsonFetch(env, '/credentials/status', { session });
     assert.equal(typeof statusAfterRotate.data.providers.find((item) => item.provider === 'google')?.lastTestedAt, 'number');
 
-    const google = await jsonFetch(env, '/google/json', {
+    const google = await personalFetch(env, '/google/json', {
       method: 'POST',
       session,
-      body: { prompt: 'Return JSON', kind: 'test' },
+      body: { input:{task:'test'}, kind:'test' },
     });
     assert.equal(google.response.status, 200);
-    assert.equal(google.data.data.provider, 'google');
+    assert.equal(google.data.data.ok,true);
     assert.equal(restoreFetch.googleModels().at(-1), 'gemma-4-31b-it');
     assert.equal(restoreFetch.googleBodies().at(-1).generationConfig.maxOutputTokens, 8);
 
-    const supabaseGoogle = await jsonFetch(env, '/google/json', {
+    const supabaseGoogle = await personalFetch(env, '/google/json', {
       method: 'POST',
       supabaseToken: 'supabase-user-token',
-      body: { prompt: 'Return JSON', kind: 'test', model: 'gemma-4-31b-it' },
+      body: { input:{task:'test'}, kind:'test', model: 'gemma-4-31b-it' },
     });
     assert.equal(supabaseGoogle.response.status, 200);
-    assert.equal(supabaseGoogle.data.data.provider, 'google');
+    assert.equal(supabaseGoogle.data.data.ok,true);
     assert.equal(restoreFetch.googleModels().at(-1), 'gemma-4-31b-it');
 
     const mimoRotate = await jsonFetch(env, '/credentials/rotate', {
@@ -800,22 +885,22 @@ async function run() {
     assert.equal(restoreFetch.mimoBodies().at(-1).stream, false);
     assert.equal(restoreFetch.mimoBodies().at(-1).max_tokens, 8);
 
-    const mimo = await jsonFetch(env, '/mimo/json', {
+    const mimo = await personalFetch(env, '/mimo/json', {
       method: 'POST',
       session,
-      body: { prompt: 'Return JSON', kind: 'trip', model: 'mimo-v2.5' },
+      body: { input:{task:'extract',source:'Visit Seoul station'}, kind:'trip', model: 'mimo-v2.5' },
     });
     assert.equal(mimo.response.status, 200);
-    assert.equal(mimo.data.data.provider, 'mimo');
+    assert.ok(Array.isArray(mimo.data.data.trip.itinerary));
     assert.equal(restoreFetch.mimoBodies().at(-1).model, 'mimo-v2.5');
     assert.deepEqual(restoreFetch.mimoBodies().at(-1).thinking, { type: 'disabled' });
     assert.equal(restoreFetch.mimoBodies().at(-1).stream, false);
     assert.equal(restoreFetch.mimoBodies().at(-1).max_tokens, 24000);
 
-    const mimoTest = await jsonFetch(env, '/mimo/json', {
+    const mimoTest = await personalFetch(env, '/mimo/json', {
       method: 'POST',
       session,
-      body: { prompt: '{"ok":true}', kind: 'test', model: 'mimo-v2.5' },
+      body: { input:{task:'test'}, kind:'test', model: 'mimo-v2.5' },
     });
     assert.equal(mimoTest.response.status, 200);
     assert.equal(restoreFetch.mimoBodies().at(-1).max_tokens, 8);
@@ -828,14 +913,14 @@ async function run() {
       'doubao-seed-2.0-mini',
       'kimi-k3',
     ]) {
-      const volcano = await jsonFetch(env, '/volcano/json', {
+      const volcano = await personalFetch(env, '/volcano/json', {
         method: 'POST',
         session,
-        body: { prompt: '{"ok":true}', kind: 'test', model },
+        body: { input:{task:'test'}, kind:'test', model },
       });
       assert.equal(volcano.response.status, 200);
       assert.equal(volcano.data.data.ok, true);
-      assert.equal(volcano.data.data.provider, 'volcano');
+      assert.equal(volcano.data.data.ok,true);
       assert.equal(restoreFetch.volcanoBodies().at(-1).model, model);
       assert.deepEqual(restoreFetch.volcanoBodies().at(-1).thinking, { type: 'disabled' });
       assert.equal(restoreFetch.volcanoBodies().at(-1).max_tokens, 8);
@@ -844,10 +929,10 @@ async function run() {
     // Real-work kinds, not just `test`: reasoning must be disabled here too or
     // it eats max_tokens, the reply comes back empty, and the whole payload is
     // re-sent to the next provider.
-    const volcanoScan = await jsonFetch(env, '/volcano/json', {
+    const volcanoScan = await personalFetch(env, '/volcano/json', {
       method: 'POST',
       session,
-      body: { prompt: '{"ok":true}', kind: 'scan', model: 'doubao-seed-2.0-lite' },
+      body: { input:{task:'scan'}, kind:'scan', image:{mime:'image/png',base64:'AA=='}, model: 'doubao-seed-2.0-lite' },
     });
     assert.equal(volcanoScan.response.status, 200);
     assert.deepEqual(restoreFetch.volcanoBodies().at(-1).thinking, { type: 'disabled' });
@@ -917,30 +1002,30 @@ async function run() {
       if (compatibleStatus !== 200) return Response.json({ error: { message: 'Rate limit exceeded' } }, { status: compatibleStatus });
       const body = JSON.parse(init.body);
       if (body.model === 'meta/muse-spark-1.3-contributor' && body.max_tokens < 16) return Response.json({ error: { message: 'max_output_tokens must be >= 16' } }, { status: 400 });
-      return Response.json({ choices: [{ finish_reason:compatibleFinish, message: { content: body.max_tokens === 8 ? '' : '{"store":"Fixture","total":1}' } }], usage: { prompt_tokens: 10, completion_tokens: 8 } });
+      return Response.json({ choices: [{ finish_reason:compatibleFinish, message: { content: body.max_tokens === 8 ? '' : body.max_tokens === 24000 ? '{"trip":{"itinerary":[]}}' : '{"store":"Fixture","total":1}' } }], usage: { prompt_tokens: 10, completion_tokens: 8 } });
     };
     try {
       for (const [provider, model] of [['openrouter','inclusionai/ling-3.2-flash:free'], ['openrouter','deepseek/deepseek-v4.1-flash-1017'], ['openrouter','nvidia/nemotron-3-super-120b-a12b:free'], ['opencode','space-bunny-free'], ['openrouter','meta/muse-spark-1.3-contributor'], ['openrouter','xiaomi/mimo-v2.6-flash'], ['openrouter','qwen/qwen3.7-flash'], ['openrouter','z-ai/glm-5.3-flash']]) {
-        const result = await jsonFetch(env, `/${provider}/json`, { method: 'POST', session, body: { prompt: 'Reply OK.', kind: 'test', model } });
+        const result = await personalFetch(env, `/${provider}/json`, { method: 'POST', session, body: { input:{task:'test'}, kind:'test', model } });
         assert.equal(result.response.status, 200);
         assert.equal(result.data.data.ok, true);
         assert.equal(compatibleCalls.at(-1).body.model, model);
         assert.equal(compatibleCalls.at(-1).body.max_tokens, model === 'meta/muse-spark-1.3-contributor' ? 16 : 8);
       }
       assert.deepEqual(compatibleCalls[0].body.provider.max_price, { prompt: 0, completion: 0 });
-      const trip = await jsonFetch(env, '/openrouter/json', {method:'POST',session,body:{prompt:'Fixture trip',kind:'trip',model:'deepseek/deepseek-v4.1-flash-1017'}});
+      const trip = await personalFetch(env, '/openrouter/json', {method:'POST',session,body:{input:{task:'extract',source:'Visit Seoul station'}, kind:'trip',model:'deepseek/deepseek-v4.1-flash-1017'}});
       assert.equal(trip.response.status,200);
       assert.equal(compatibleCalls.at(-1).body.max_tokens,24000);
       compatibleFinish='length';
-      const truncated = await jsonFetch(env, '/openrouter/json', {method:'POST',session,body:{prompt:'Fixture trip',kind:'trip',model:'deepseek/deepseek-v4.1-flash-1017'}});
+      const truncated = await personalFetch(env, '/openrouter/json', {method:'POST',session,body:{input:{task:'extract',source:'Visit Seoul station'}, kind:'trip',model:'deepseek/deepseek-v4.1-flash-1017'}});
       assert.equal(truncated.response.status,502);
       assert.match(truncated.data.error,/不完整/);
       compatibleFinish='stop';
       const beforeRejected = compatibleCalls.length;
-      const rejected = await jsonFetch(env, '/openrouter/json', { method:'POST', session, body: { prompt:'Read image', kind:'scan', model:'cohere/north-mini-code:free', image:{mime:'image/png',base64:'AA=='} } });
+      const rejected = await personalFetch(env, '/openrouter/json', { method:'POST', session, body: { input:{task:'scan'}, kind:'scan', model:'cohere/north-mini-code:free', image:{mime:'image/png',base64:'AA=='} } });
       assert.equal(rejected.response.status, 400);
       assert.equal(compatibleCalls.length, beforeRejected);
-      const image = await jsonFetch(env, '/openrouter/json', { method:'POST', session, body: { prompt:'Read image', kind:'scan', outputLanguage:'ko', model:'meta/muse-spark-1.3-contributor', image:{mime:'image/png',base64:'AA=='} } });
+      const image = await personalFetch(env, '/openrouter/json', { method:'POST', session, body: { input:{task:'scan'}, kind:'scan', outputLanguage:'ko', model:'meta/muse-spark-1.3-contributor', image:{mime:'image/png',base64:'AA=='} } });
       assert.equal(image.response.status, 200);
       assert.equal(compatibleCalls.at(-1).body.max_tokens, 4000, 'Muse normal tasks retain their full budget');
       assert.deepEqual(compatibleCalls.at(-1).body.provider, { allow_fallbacks: false, only: ['meta'] });
@@ -948,18 +1033,56 @@ async function run() {
       assert.deepEqual(compatibleCalls.at(-1).body.reasoning, { effort:'low', exclude:true });
       assert.ok(compatibleCalls.at(-1).body.messages[0].content.includes('한국어'));
       const beforeLanguage = compatibleCalls.length;
-      const invalidLanguage = await jsonFetch(env, '/openrouter/json', { method:'POST', session, body: { prompt:'Test', kind:'test', outputLanguage:'invalid', model:'openrouter/free' } });
+      const invalidLanguage = await personalFetch(env, '/openrouter/json', { method:'POST', session, body: { input:{task:'test'}, kind:'test', outputLanguage:'invalid', model:'openrouter/free' } });
       assert.equal(invalidLanguage.response.status, 400);
       assert.equal(compatibleCalls.length, beforeLanguage);
-      const text = await jsonFetch(env, '/openrouter/json', { method:'POST', session, body: { prompt:'Read booking', kind:'email', model:'nvidia/nemotron-3-super-120b-a12b:free' } });
+      const text = await personalFetch(env, '/openrouter/json', { method:'POST', session, body: { input:{task:'receipts',source:'Train fare JPY 540'}, kind:'email', model:'nvidia/nemotron-3-super-120b-a12b:free' } });
       assert.equal(text.response.status, 200);
       assert.deepEqual(compatibleCalls.at(-1).body.reasoning, { effort:'low', exclude:true });
       compatibleStatus = 429;
       const beforeQuota = compatibleCalls.length;
-      const quota = await jsonFetch(env, '/openrouter/json', { method:'POST', session, body: { prompt:'Test', kind:'email', model:'qwen/qwen3.7-flash' } });
+      const quota = await personalFetch(env, '/openrouter/json', { method:'POST', session, body: { input:{task:'receipts',source:'Train fare JPY 540'}, kind:'email', model:'qwen/qwen3.7-flash' } });
       assert.equal(quota.response.status, 429);
       assert.equal(compatibleCalls.length, beforeQuota + 1);
     } finally { globalThis.fetch = priorFetch; }
+
+    // Every supported transport must reject an explicitly truncated itinerary, even if
+    // the partial text happens to be valid JSON. Preserve real HTTP errors for clients.
+    const fixtureFetch = globalThis.fetch;
+    try {
+      for (const [provider, model] of [
+        ['kimi', 'kimi-code'], ['mimo', 'mimo-v2.5'], ['volcano', 'doubao-seed-2.0-lite'],
+        ['google', 'gemma-4-31b-it'], ['openrouter', 'deepseek/deepseek-v4.1-flash-1017'], ['opencode', 'space-bunny-free'],
+      ]) {
+        let calls = 0;
+        globalThis.fetch = async (url,init) => {
+          if (String(url).includes('supabase.co')) return fixtureFetch(url,init);
+          calls++;
+          return Response.json(provider === 'google'
+            ? { candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [{ text: '{"days":[]}' }] } }] }
+            : { choices: [{ finish_reason: 'length', message: { content: '{"days":[]}' } }] });
+        };
+        const truncated = await personalFetch(env, `/${provider}/json`, {
+          method: 'POST', session, body: { model, kind:'trip', input:{task:'extract',source:'Visit Seoul station'} },
+        });
+        assert.equal(truncated.response.status, 502, provider + ' must reject a truncated trip');
+        assert.match(truncated.data.error, /不完整/);
+        assert.equal(calls, 1);
+      }
+      const failureBodies = [
+        [200, 'not JSON', 502], [200, '{"error":{"code":-1}}', 502], [200, '{"error":{"code":429}}', 429],
+        [429, 'too many requests', 429], [503, 'unavailable', 503],
+      ];
+      for (const [status, text, expected] of failureBodies) {
+        globalThis.fetch = async (url,init) => String(url).includes('supabase.co') ? fixtureFetch(url,init) : new Response(text,{status});
+        const result = await personalFetch(env, '/openrouter/json', { method: 'POST', session,
+          body: { model: 'deepseek/deepseek-v4.1-flash-1017', kind:'trip', input:{task:'extract',source:'Visit Seoul station'} } });
+        assert.equal(result.response.status, expected);
+        assert.equal(result.data.ok, false);
+      }
+    } finally {
+      globalThis.fetch = fixtureFetch;
+    }
 
     // Token accounting: both provider usage shapes are parsed and logged as
     // counts only. Without this, nothing measures what an AI call costs.
