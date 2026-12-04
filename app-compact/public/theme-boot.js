@@ -5,7 +5,7 @@
   const themes = [
     'japan_washi', 'korea_editorial', 'taiwan_nightmarket', 'europe_rail', 'global_journal',
     'tokyo_neon', 'tropical_candy', 'uk_london', 'nordic_aurora', 'mexico_fiesta',
-    'india_holi', 'brazil_carnival',
+    'india_holi', 'brazil_carnival', 'egypt_nile', 'china_shanshui',
   ];
   // Style themes also switch component shapes via data-app-style (styles/style-themes.css).
   const styleThemes = [
@@ -26,6 +26,8 @@
     mexico_fiesta: '#ffe8d6',
     india_holi: '#fff3e6',
     brazil_carnival: '#06281e',
+    egypt_nile: '#f6ebd6',
+    china_shanshui: '#f4f1ea',
     sketch_notebook: '#faf7ee',
     marshmallow_cloud: '#fff4f8',
     kids_blocks: '#fff6db',

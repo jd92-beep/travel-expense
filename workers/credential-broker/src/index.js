@@ -2,7 +2,7 @@ import { buildReceiptPrompt, buildTextReceiptPrompt, buildTripExtractionPrompt, 
 import { PROVIDER_MODELS, aiModelRecord } from './provider-catalog.js';
 
 const SERVICE = 'travel-expense-credential-broker';
-const VERSION = '2026.12.03.1';
+const VERSION = '2026.12.05.1';
 const SESSION_HEADER = 'X-Travel-Session';
 const SUPABASE_AUTH_HEADER = 'X-Supabase-Auth';
 const SESSION_TTL_MS = 1000 * 60 * 60 * 8;
@@ -35,6 +35,8 @@ const TRIP_THEME_KEYS = [
   'mexico_fiesta',
   'india_holi',
   'brazil_carnival',
+  'egypt_nile',
+  'china_shanshui',
 ];
 const AI_KINDS = new Set(['scan', 'voice', 'email', 'trip', 'test']);
 const AI_PROVIDERS = ['kimi', 'google', 'mimo', 'volcano', 'openrouter', 'opencode'];
@@ -46,11 +48,12 @@ const TRIP_CONTEXTS = [
   { countryCode: 'GB', countryName: 'United Kingdom', primaryCurrency: 'GBP', themeKey: 'uk_london', locale: 'en-GB', timezone: 'Europe/London', weatherRegion: 'United Kingdom', pattern: /英國|英国|倫敦|伦敦|\buk\b|london|gbp|england|scotland|wales/i },
   { countryCode: 'EU', countryName: 'Europe', primaryCurrency: 'EUR', themeKey: 'europe_rail', locale: 'en-GB', timezone: 'Europe/Paris', weatherRegion: 'Europe', pattern: /歐洲|欧洲|歐元|法国|法國|巴黎|德國|德国|意大利|italy|france|paris|germany|europe|eur/i },
   { countryCode: 'HK', countryName: 'Hong Kong', primaryCurrency: 'HKD', themeKey: 'global_journal', locale: 'zh-HK', timezone: 'Asia/Hong_Kong', weatherRegion: 'Hong Kong', pattern: /香港|hong\s*kong|\bhk\b|hkd/i },
-  { countryCode: 'CN', countryName: 'China', primaryCurrency: 'CNY', themeKey: 'global_journal', locale: 'zh-CN', timezone: 'Asia/Shanghai', weatherRegion: 'China', pattern: /中國|中国|上海|北京|深圳|廣州|广州|china|shanghai|beijing|shenzhen|guangzhou|cny/i },
+  { countryCode: 'CN', countryName: 'China', primaryCurrency: 'CNY', themeKey: 'china_shanshui', locale: 'zh-CN', timezone: 'Asia/Shanghai', weatherRegion: 'China', pattern: /中國|中国|上海|北京|深圳|廣州|广州|china|shanghai|beijing|shenzhen|guangzhou|cny/i },
   { countryCode: 'SG', countryName: 'Singapore', primaryCurrency: 'SGD', themeKey: 'global_journal', locale: 'en-SG', timezone: 'Asia/Singapore', weatherRegion: 'Singapore', pattern: /新加坡|singapore|sgd/i },
   { countryCode: 'TH', countryName: 'Thailand', primaryCurrency: 'THB', themeKey: 'tropical_candy', locale: 'th-TH', timezone: 'Asia/Bangkok', weatherRegion: 'Thailand', pattern: /泰國|泰国|曼谷|清邁|清迈|thailand|bangkok|chiang\s*mai|phuket|thb/i },
   { countryCode: 'IN', countryName: 'India', primaryCurrency: 'INR', themeKey: 'india_holi', locale: 'en-IN', timezone: 'Asia/Kolkata', weatherRegion: 'India', pattern: /印度|新德里|孟買|孟买|india|delhi|mumbai|inr/i },
   { countryCode: 'MX', countryName: 'Mexico', primaryCurrency: 'MXN', themeKey: 'mexico_fiesta', locale: 'es-MX', timezone: 'America/Mexico_City', weatherRegion: 'Mexico', pattern: /墨西哥|mexico|cancun|oaxaca|mxn/i },
+  { countryCode: 'EG', countryName: 'Egypt', primaryCurrency: 'EGP', themeKey: 'egypt_nile', locale: 'en-EG', timezone: 'Africa/Cairo', weatherRegion: 'Egypt', pattern: /埃及|開羅|开罗|路克索|盧克索|吉薩|吉萨|egypt|cairo|giza|luxor|aswan|egp/i },
   { countryCode: 'BR', countryName: 'Brazil', primaryCurrency: 'BRL', themeKey: 'brazil_carnival', locale: 'pt-BR', timezone: 'America/Sao_Paulo', weatherRegion: 'Brazil', pattern: /巴西|brazil|rio|sao\s*paulo|brl/i },
   { countryCode: 'NO', countryName: 'Nordics', primaryCurrency: 'NOK', themeKey: 'nordic_aurora', locale: 'en-GB', timezone: 'Europe/Oslo', weatherRegion: 'Scandinavia', pattern: /挪威|瑞典|芬蘭|芬兰|丹麥|丹麦|iceland|norway|sweden|finland|denmark|reykjavik|oslo|stockholm|nok|sek|dkk/i },
   { countryCode: 'MY', countryName: 'Malaysia', primaryCurrency: 'MYR', themeKey: 'global_journal', locale: 'ms-MY', timezone: 'Asia/Kuala_Lumpur', weatherRegion: 'Malaysia', pattern: /馬來西亞|马来西亚|吉隆坡|malaysia|kuala\s*lumpur|myr/i },

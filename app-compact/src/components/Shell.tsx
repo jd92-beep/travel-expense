@@ -265,12 +265,12 @@ export function Shell({
   const pendingSyncCount = syncState?.pendingCount || 0;
   const hasSyncProblem = syncState?.status === 'error' || failedSyncCount > 0;
   const queueLabel = failedSyncCount
-    ? `${failedSyncCount} failed${pendingSyncCount ? ` · ${pendingSyncCount} pending` : ''}`
+    ? `${failedSyncCount} 筆失敗${pendingSyncCount ? ` · ${pendingSyncCount} 筆待上傳` : ''}`
     : pendingSyncCount
-      ? `${pendingSyncCount} pending`
+      ? `${pendingSyncCount} 筆待上傳`
       : syncState?.status === 'offline'
-        ? 'paused'
-        : 'clear';
+        ? '已暫停'
+        : '已全部上傳';
 
   useEffect(() => {
     const wideDock = window.matchMedia('(min-width: 768px)');

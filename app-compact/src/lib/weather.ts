@@ -1,7 +1,8 @@
 import { brokerWeatherForecast, hasCredentialBrokerSession } from './credentialBroker';
 import type { AppState } from './types';
-import { fetchModelWeather, fetchOfficialWeather, OFFICIAL_WEATHER_SERVICES, parseHourlyForecast, type HourlyPayload } from './weather/providers';
+import { fetchModelWeather, fetchOfficialWeather, NATIVE_HOURLY, OFFICIAL_WEATHER_SERVICES, parseHourlyForecast, type HourlyPayload } from './weather/providers';
 import { validWeatherCoord, weatherLocationKey } from './weather/locations';
+import { forecastOpensOn } from './weather/outlook';
 import { weatherLocalTime, weatherTimezone, type WeatherBulletin, type WeatherCoord, type WeatherReport, type WeatherSource } from './weather/types';
 
 export * from './weather/types';
@@ -82,7 +83,7 @@ export async function fetchWeatherReport(coord: WeatherCoord, date: string, opti
   const today = weatherLocalTime(Date.now(), zone).slice(0, 10);
   const daysAway = (Date.parse(`${date}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000;
   if (daysAway < 0) throw new Error('此日期已過；切換「今日」查看目的地目前天氣。');
-  if (daysAway > 15) throw new Error('尚未進入預報範圍；目前最多可查未來 16 日，個別官方來源較短。');
+  if (daysAway > 15) throw new Error(`尚未進入預報範圍：約 ${forecastOpensOn(date).slice(5).replace('-', '/')} 起可查看（最多預報未來 16 日，個別官方來源較短）。`);
   const key = weatherReportKey(coord, date);
   const cached = cachedWeatherReport(coord, date);
   if (!options.force && cached && !cached.stale) return cached;
@@ -95,7 +96,7 @@ export async function fetchWeatherReport(coord: WeatherCoord, date: string, opti
     try {
       // NWS/MSC supply native hourly periods. Other sources supply observations or
       // daily bulletins, so request the separately-labelled hourly model in parallel.
-      const nativeHourly = coord.countryCode === 'US' || coord.countryCode === 'CA';
+      const nativeHourly = NATIVE_HOURLY.has(coord.countryCode || '');
       const officialPromise = fetchOfficialWeather(coord, date, !!options.force).catch(() => {
         const name = OFFICIAL_WEATHER_SERVICES[coord.countryCode || '']?.name || '當地氣象服務';
         notices.push(`${name} 暫無可用的地點／日期資料；逐時資料會標示實際來源。`);

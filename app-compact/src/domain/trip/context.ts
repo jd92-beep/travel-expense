@@ -15,6 +15,8 @@ export const TRIP_THEME_KEYS: TripThemeKey[] = [
   'mexico_fiesta',
   'india_holi',
   'brazil_carnival',
+  'egypt_nile',
+  'china_shanshui',
 ];
 
 export const STYLE_THEME_KEYS: StyleThemeKey[] = [
@@ -104,7 +106,7 @@ const DESTINATION_CONTEXTS: DestinationContext[] = [
     countryCode: 'CN',
     countryName: 'China',
     primaryCurrency: 'CNY',
-    themeKey: 'global_journal',
+    themeKey: 'china_shanshui',
     locale: 'zh-CN',
     timezone: 'Asia/Shanghai',
     weatherRegion: 'China',
@@ -149,6 +151,16 @@ const DESTINATION_CONTEXTS: DestinationContext[] = [
     timezone: 'America/Mexico_City',
     weatherRegion: 'Mexico',
     pattern: /墨西哥|mexico|cancun|oaxaca|mxn/i,
+  },
+  {
+    countryCode: 'EG',
+    countryName: 'Egypt',
+    primaryCurrency: 'EGP',
+    themeKey: 'egypt_nile',
+    locale: 'en-EG',
+    timezone: 'Africa/Cairo',
+    weatherRegion: 'Egypt',
+    pattern: /埃及|開羅|开罗|路克索|盧克索|吉薩|吉萨|egypt|cairo|giza|luxor|aswan|egp/i,
   },
   {
     countryCode: 'BR',
@@ -315,7 +327,9 @@ export function normalizeTripIntelligence(
   const inferred = resolveTripContext(destinationSummary, rawCurrency, rawCountryCode);
   const primaryCurrency = String(raw.primaryCurrency || aliases.primary_currency || inferred.primaryCurrency || currency || 'JPY').toUpperCase();
   const refined = resolveTripContext(destinationSummary, primaryCurrency, rawCountryCode || inferred.countryCode);
-  const themeKey = validThemeKey(raw.themeKey || aliases.theme_key) || refined.themeKey;
+  const suppliedTheme = validThemeKey(raw.themeKey || aliases.theme_key);
+  // A generic theme from the broker must not mask a specific local match (e.g. a region the broker has not learnt yet).
+  const themeKey = suppliedTheme && suppliedTheme !== 'global_journal' ? suppliedTheme : refined.themeKey;
   return {
     countryCode: String(raw.countryCode || aliases.country_code || refined.countryCode).toUpperCase(),
     countryName: String(raw.countryName || aliases.country_name || refined.countryName || ''),

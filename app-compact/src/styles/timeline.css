@@ -271,10 +271,6 @@
   animation: timeline-shine-y 4.8s ease-in-out infinite;
 }
 
-.timeline-rail-border-beam {
-  opacity: .9;
-}
-
 .timeline-rail.is-outside-trip .timeline-rail-beam {
   background:
     linear-gradient(180deg, rgba(255,255,255,.86), rgba(255,255,255,.36)),
@@ -299,10 +295,6 @@
 .timeline-rail.is-outside-trip .timeline-rail-sweep {
   animation: none;
   opacity: 0;
-}
-
-.timeline-rail.is-outside-trip .timeline-rail-border-beam {
-  opacity: .24;
 }
 
 .timeline-rail.is-outside-trip .timeline-event::before {
@@ -819,16 +811,6 @@
 }
 
 @supports selector(body:has(.timeline-screen)) {
-  @media (max-width: 700px), (pointer: coarse) {
-    body:has(.timeline-screen) .hyperframe-background,
-    body:has(.timeline-screen) .hyperframe-layer,
-    body:has(.timeline-screen) .hyperframe-light-field {
-      opacity: 0 !important;
-      visibility: hidden !important;
-      animation: none !important;
-      transform: none !important;
-    }
-  }
 }
 
 @media (max-width: 767px) {

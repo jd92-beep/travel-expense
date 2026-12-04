@@ -812,7 +812,7 @@ export function Scan({
                 <input type="text" inputMode="decimal" value={amount} aria-invalid={fxAmountInvalid || undefined} aria-describedby={fxAmountInvalid ? fxAmountErrorId : undefined} onChange={(e) => setAmount(e.target.value)} />
               </label>
               <label>
-                <span>From</span>
+                <span>由</span>
                 <select value={from} onChange={(e) => setFrom(e.target.value)}>
                   {SUPPORTED_CURRENCIES.map((code) => <option key={code} value={code}>{code}</option>)}
                 </select>
@@ -821,7 +821,7 @@ export function Scan({
                 <Repeat2 size={20} />
               </button>
               <label>
-                <span>To</span>
+                <span>兌換為</span>
                 <select value={to} onChange={(e) => setTo(e.target.value)}>
                   {SUPPORTED_CURRENCIES.map((code) => <option key={code} value={code}>{code}</option>)}
                 </select>

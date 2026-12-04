@@ -278,13 +278,13 @@ test('History search, filter, pending, edit, delete, and safe pull', async ({ pa
   const refreshButton = mobileHistoryHeader.getByRole('button', { name: '重新同步' });
   await expect(refreshButton).toBeVisible();
   await expect(refreshButton).not.toContainText(/Pull Cloud/i);
-  await expect(page.getByLabel('Receipt health markers for M7 Coffee')).toContainText('local-only');
-  await expect(page.getByLabel('Receipt health markers for M7 Photo Missing')).toContainText('photo missing');
-  await expect(page.getByLabel('Receipt health markers for M7 Duplicate A')).toContainText('duplicate');
-  await expect(page.getByLabel('Receipt health markers for M7 Duplicate B')).toContainText('duplicate');
-  await expect(page.getByLabel('Receipt health markers for M7 Sync Failed')).toContainText('sync failed');
-  await expect(page.getByLabel('Receipt health markers for M7 Cloud Only')).toContainText('cloud-only');
-  await expect(page.getByLabel('Receipt health markers for M7 Pending')).toContainText('pending');
+  await expect(page.getByLabel('Receipt health markers for M7 Coffee')).toContainText('只在本機');
+  await expect(page.getByLabel('Receipt health markers for M7 Photo Missing')).toContainText('缺相片');
+  await expect(page.getByLabel('Receipt health markers for M7 Duplicate A')).toContainText('可能重複');
+  await expect(page.getByLabel('Receipt health markers for M7 Duplicate B')).toContainText('可能重複');
+  await expect(page.getByLabel('Receipt health markers for M7 Sync Failed')).toContainText('同步失敗');
+  await expect(page.getByLabel('Receipt health markers for M7 Cloud Only')).toContainText('只在雲端');
+  await expect(page.getByLabel('Receipt health markers for M7 Pending')).toContainText('待確認');
   const commandMetrics = await page.evaluate(() => {
     const card = document.querySelector('.journey-topbar')?.getBoundingClientRect();
     const actions = document.querySelector('.journey-topbar-actions')?.getBoundingClientRect();
@@ -427,8 +427,8 @@ test('History keeps record review shortcut strip removed while row markers remai
   await expect(page.getByLabel('Record review shortcuts')).toHaveCount(0);
   await expect(page.getByText('Review only when needed')).toHaveCount(0);
   await expect(page.locator('.receipt-row').filter({ hasText: 'M7 Missing Payer' })).toBeVisible();
-  await expect(page.getByLabel('Receipt health markers for M7 Duplicate A')).toContainText('duplicate');
-  await expect(page.getByLabel('Receipt health markers for M7 Photo Missing')).toContainText('photo missing');
+  await expect(page.getByLabel('Receipt health markers for M7 Duplicate A')).toContainText('可能重複');
+  await expect(page.getByLabel('Receipt health markers for M7 Photo Missing')).toContainText('缺相片');
 });
 
 test('History keeps itinerary review shortcuts removed without hiding records', async ({ page }) => {
@@ -539,12 +539,12 @@ test('History offline conflict resolver reviews and resolves local/cloud receipt
   await expect(page.locator('body')).not.toContainText('FAKE_NOTION_SECRET_SHOULD_NOT_RENDER');
 
   const localConflict = resolver.locator('.history-conflict-item').filter({ hasText: 'Offline Noodles' });
-  await localConflict.getByRole('button', { name: 'Review conflict' }).click();
+  await localConflict.getByRole('button', { name: '查看衝突' }).click();
   await expect(page.getByRole('dialog', { name: '編輯紀錄' })).toBeVisible();
   await expect(page.getByLabel('店名 / 項目')).toHaveValue('Offline Noodles');
   await page.getByRole('dialog', { name: '編輯紀錄' }).getByRole('button', { name: '取消' }).click();
 
-  await localConflict.getByRole('button', { name: 'Keep local' }).click();
+  await localConflict.getByRole('button', { name: '保留本機版本' }).click();
   await expect(resolver).toContainText('1 筆');
   await expect(resolver).not.toContainText('Offline Noodles');
   const keepLocalState = await page.evaluate(() => JSON.parse(localStorage.getItem('boss-japan-tracker')));
@@ -557,7 +557,7 @@ test('History offline conflict resolver reviews and resolves local/cloud receipt
   expect(keptLocalQueue.payload.providerToken).toBeUndefined();
 
   const cloudConflict = resolver.locator('.history-conflict-item').filter({ hasText: 'Cloud Taxi' });
-  await cloudConflict.getByRole('button', { name: 'Keep cloud' }).click();
+  await cloudConflict.getByRole('button', { name: '保留雲端版本' }).click();
   await expect(page.getByLabel('Offline conflict resolver')).toHaveCount(0);
   const keepCloudState = await page.evaluate(() => JSON.parse(localStorage.getItem('boss-japan-tracker')));
   const keptCloudReceipt = keepCloudState.receipts.find((receipt) => receipt.id === 'conflict_cloud');
@@ -584,10 +584,10 @@ test('History attachment health surfaces large, missing, and unsynced receipt ph
   await expectCurrentTab(page, 'history');
 
   await expect(page.getByLabel('Receipt attachment health')).toHaveCount(0);
-  await expect(page.getByLabel('Receipt health markers for Large Photo Bento')).toContainText('photo large');
-  await expect(page.getByLabel('Receipt health markers for Large Photo Bento')).toContainText('photo unsynced');
-  await expect(page.getByLabel('Receipt health markers for Missing Attachment Ticket')).toContainText('photo missing');
-  await expect(page.getByLabel('Receipt health markers for Unsynced Photo Taxi')).toContainText('photo unsynced');
+  await expect(page.getByLabel('Receipt health markers for Large Photo Bento')).toContainText('相片過大');
+  await expect(page.getByLabel('Receipt health markers for Large Photo Bento')).toContainText('相片未同步');
+  await expect(page.getByLabel('Receipt health markers for Missing Attachment Ticket')).toContainText('缺相片');
+  await expect(page.getByLabel('Receipt health markers for Unsynced Photo Taxi')).toContainText('相片未同步');
 
   const metrics = await page.evaluate(() => {
     return {

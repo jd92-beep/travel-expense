@@ -32,7 +32,9 @@ export type TripThemeKey =
   | 'nordic_aurora'
   | 'mexico_fiesta'
   | 'india_holi'
-  | 'brazil_carnival';
+  | 'brazil_carnival'
+  | 'egypt_nile'
+  | 'china_shanshui';
 /** Style themes restyle layout and components, not just colour. Manual pick only; auto stays regional. */
 export type StyleThemeKey =
   | 'sketch_notebook'

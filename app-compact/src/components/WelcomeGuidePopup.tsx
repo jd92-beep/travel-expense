@@ -62,11 +62,11 @@ const fieldInputStyle: CSSProperties = {
   boxSizing: 'border-box',
   minWidth: 0,
   padding: '10px 12px',
-  border: '1px solid rgba(139, 115, 85, 0.25)',
+  border: '1px solid var(--theme-border, rgba(139, 115, 85, 0.25))',
   borderRadius: '10px',
   fontSize: '13px',
   outline: 'none',
-  background: 'white',
+  background: 'var(--theme-card, white)',
 };
 
 const stepperBtnStyle = (disabled: boolean): CSSProperties => ({
@@ -74,10 +74,10 @@ const stepperBtnStyle = (disabled: boolean): CSSProperties => ({
   height: '34px',
   display: 'grid',
   placeItems: 'center',
-  border: '1px solid rgba(30, 77, 107, 0.2)',
+  border: '1px solid color-mix(in srgb, var(--theme-status-info, #1E4D6B) 20%, transparent)',
   borderRadius: '10px',
-  background: disabled ? 'rgba(0, 0, 0, 0.04)' : 'white',
-  color: disabled ? '#C5CBD2' : '#1E4D6B',
+  background: disabled ? 'rgba(0, 0, 0, 0.04)' : 'var(--theme-card, white)',
+  color: disabled ? '#C5CBD2' : 'var(--theme-status-info, #1E4D6B)',
   cursor: disabled ? 'default' : 'pointer',
   flexShrink: 0,
 });
@@ -201,7 +201,7 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
       console.error('[WelcomeGuide] AI parse failed:', err);
       const errorMsg = err instanceof Error ? err.message : String(err);
       // Keep the user's pasted text intact — only surface the error in the banner.
-      setError(`${errorMsg}｜可以檢查網絡連線後再試，或者改用「✍️ 手動輸入旅行細節」分頁建立旅程。`);
+      setError(`${errorMsg}｜可以檢查網絡連線後再試，或者改用「手動輸入旅行細節」分頁建立旅程。`);
     } finally {
       setBusy(false);
     }
@@ -361,30 +361,30 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
         aria-label={hasExistingTrips ? '建立另一個旅程' : '歡迎指南'}
         tabIndex={-1}
         className="modal welcome-guide-modal"
-        style={{ width: 'min(680px, 95vw)', maxHeight: '92vh', overflowY: 'auto', background: 'rgba(255, 255, 255, 0.85)', border: '1px solid rgba(255, 255, 255, 0.6)', borderRadius: '24px', padding: '28px', boxShadow: '0 30px 70px rgba(42, 30, 18, 0.22)', backdropFilter: 'blur(20px)', WebkitBackdropFilter: 'blur(20px)', animation: 'page-rise 0.4s cubic-bezier(0.16, 1, 0.3, 1)', outline: 'none' }}
+        style={{ width: 'min(680px, calc(100vw - 20px))', maxHeight: '92dvh', overflowY: 'auto', background: 'var(--theme-card, rgba(255, 255, 255, 0.85))', color: 'var(--theme-text, #2A1E12)', border: '1px solid var(--theme-border, rgba(255, 255, 255, 0.6))', borderRadius: '24px', padding: 'clamp(16px, 5vw, 28px)', boxShadow: '0 30px 70px rgba(42, 30, 18, 0.22)', backdropFilter: 'blur(20px)', WebkitBackdropFilter: 'blur(20px)', animation: 'page-rise 0.4s cubic-bezier(0.16, 1, 0.3, 1)', outline: 'none' }}
         onClick={(e) => e.stopPropagation()}
       >
 
         {/* Header */}
         <div style={{ textAlign: 'center', marginBottom: '24px' }}>
-          <div style={{ display: 'inline-grid', placeItems: 'center', width: '56px', height: '56px', borderRadius: '18px', background: 'linear-gradient(135deg, #CC2929, #E07B39)', color: 'white', marginBottom: '14px', boxShadow: '0 8px 20px rgba(204, 41, 41, 0.25)' }}>
+          <div style={{ display: 'inline-grid', placeItems: 'center', width: '56px', height: '56px', borderRadius: '18px', background: 'var(--theme-accent, var(--theme-accent, #CC2929))', color: 'var(--theme-on-accent, white)', marginBottom: '14px', boxShadow: '0 8px 20px color-mix(in srgb, var(--theme-accent, #CC2929) 25%, transparent)' }}>
             <Compass size={28} className="spin-once" />
           </div>
-          <h1 style={{ margin: '0 0 6px 0', fontSize: '24px', fontWeight: 900, background: 'linear-gradient(135deg, #2A1E12 30%, #623815 100%)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>
-            {hasExistingTrips ? '建立另一個旅程 📓' : '歡迎嚟到 Travel Expense Cloud！'}
+          <h1 style={{ margin: '0 0 6px 0', fontSize: '24px', fontWeight: 900, color: 'var(--theme-text, var(--theme-text, #2A1E12))' }}>
+            {hasExistingTrips ? '建立另一個旅程 📓' : '歡迎嚟到 Travel Ledger！'}
           </h1>
-          <p style={{ margin: 0, fontSize: '13px', color: '#6B7280', fontWeight: 600 }}>
+          <p style={{ margin: 0, fontSize: '13px', color: 'var(--theme-muted, #6B7280)', fontWeight: 600 }}>
             {hasExistingTrips
               ? '儲存後會新增一個旅程，唔會影響你現有嘅旅程。'
               : '第一步：建立你嘅旅程記帳簿 — 貼上行程畀 AI 分析，或者手動輸入資料。'}
           </p>
-          <p style={{ margin: '8px 0 0 0', fontSize: '11px', color: '#9CA3AF', fontWeight: 600 }}>
+          <p style={{ margin: '8px 0 0 0', fontSize: '11px', color: 'var(--theme-muted, #9CA3AF)', fontWeight: 600 }}>
             所有資料只屬於你嘅帳號，唔會公開；想邀請旅伴，之後随时可以喺 設定 → 旅程共享 補發。
           </p>
         </div>
 
         {/* Mode Selector Tabs */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', background: 'rgba(30, 77, 107, 0.05)', padding: '4px', borderRadius: '14px', marginBottom: '20px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', background: 'color-mix(in srgb, var(--theme-status-info, #1E4D6B) 5%, transparent)', padding: '4px', borderRadius: '14px', marginBottom: '20px' }}>
           <button
             onClick={() => { setActiveTab('ai'); setError(''); }}
             type="button"
@@ -399,14 +399,14 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
               alignItems: 'center',
               justifyContent: 'center',
               gap: '6px',
-              background: activeTab === 'ai' ? 'white' : 'transparent',
-              color: activeTab === 'ai' ? '#CC2929' : '#6B7280',
+              background: activeTab === 'ai' ? 'var(--theme-card, white)' : 'transparent',
+              color: activeTab === 'ai' ? 'var(--theme-accent, #CC2929)' : 'var(--theme-muted, #6B7280)',
               boxShadow: activeTab === 'ai' ? '0 2px 8px rgba(0,0,0,0.06)' : 'none',
               transition: 'all 0.2s'
             }}
           >
             <Sparkles size={15} />
-            <span>🤖 貼上行程 · AI 分析</span>
+            <span>貼上行程 · AI 分析</span>
           </button>
           <button
             onClick={() => { setActiveTab('manual'); setError(''); }}
@@ -422,33 +422,33 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
               alignItems: 'center',
               justifyContent: 'center',
               gap: '6px',
-              background: activeTab === 'manual' ? 'white' : 'transparent',
-              color: activeTab === 'manual' ? '#CC2929' : '#6B7280',
+              background: activeTab === 'manual' ? 'var(--theme-card, white)' : 'transparent',
+              color: activeTab === 'manual' ? 'var(--theme-accent, #CC2929)' : 'var(--theme-muted, #6B7280)',
               boxShadow: activeTab === 'manual' ? '0 2px 8px rgba(0,0,0,0.06)' : 'none',
               transition: 'all 0.2s'
             }}
           >
             <Calendar size={15} />
-            <span>✍️ 手動輸入旅行細節</span>
+            <span>手動輸入旅行細節</span>
           </button>
         </div>
 
         {/* Error alert */}
         {error && (
-          <div style={{ display: 'flex', gap: '8px', padding: '12px 16px', background: '#FDF0F0', border: '1px solid #E8B8B8', borderRadius: '12px', color: '#A83030', fontSize: '12px', fontWeight: 700, marginBottom: '16px' }}>
+          <div style={{ display: 'flex', gap: '8px', padding: '12px 16px', background: '#FDF0F0', border: '1px solid #E8B8B8', borderRadius: '12px', color: 'var(--theme-status-danger, #A83030)', fontSize: '12px', fontWeight: 700, marginBottom: '16px' }}>
             <Info size={16} style={{ flexShrink: 0 }} />
             <span>{error}</span>
           </div>
         )}
 
-        <div style={{ display: 'grid', gap: '14px', padding: '16px', background: 'rgba(30, 77, 107, 0.04)', border: '1px solid rgba(30, 77, 107, 0.10)', borderRadius: '16px', marginBottom: '16px' }}>
+        <div style={{ display: 'grid', gap: '14px', padding: '16px', background: 'color-mix(in srgb, var(--theme-status-info, #1E4D6B) 4%, transparent)', border: '1px solid color-mix(in srgb, var(--theme-status-info, #1E4D6B) 10%, transparent)', borderRadius: '16px', marginBottom: '16px' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
             <div style={{ minWidth: 0 }}>
-              <strong style={{ display: 'block', fontSize: '13px', color: '#1E4D6B', fontWeight: 900 }}>旅伴與分帳比例</strong>
-              <span style={{ fontSize: '11px', color: '#6B7280', fontWeight: 700 }}>共同支出會按百分比自動計算，最後一位自動填。預設均分。</span>
+              <strong style={{ display: 'block', fontSize: '13px', color: 'var(--theme-status-info, #1E4D6B)', fontWeight: 900 }}>旅伴與分帳比例</strong>
+              <span style={{ fontSize: '11px', color: 'var(--theme-muted, #6B7280)', fontWeight: 700 }}>共同支出會按百分比自動計算，最後一位自動填。預設均分。</span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span style={{ fontSize: '11px', color: '#6B7280', fontWeight: 800 }}>人數</span>
+              <span style={{ fontSize: '11px', color: 'var(--theme-muted, #6B7280)', fontWeight: 800 }}>人數</span>
               <button
                 type="button"
                 aria-label="減少人數"
@@ -458,7 +458,7 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
               >
                 <Minus size={16} />
               </button>
-              <span style={{ minWidth: '24px', textAlign: 'center', fontSize: '16px', fontWeight: 900, color: '#1E4D6B' }}>{partyCount}</span>
+              <span style={{ minWidth: '24px', textAlign: 'center', fontSize: '16px', fontWeight: 900, color: 'var(--theme-status-info, #1E4D6B)' }}>{partyCount}</span>
               <button
                 type="button"
                 aria-label="增加人數"
@@ -475,7 +475,7 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
               const isLast = idx === guidePersons.length - 1 && guidePersons.length > 1;
               return (
               <div key={idx} style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 88px', gap: '8px', alignItems: 'end' }}>
-                <label style={{ display: 'grid', gap: '4px', fontSize: '11px', color: '#6B7280', fontWeight: 800, minWidth: 0 }}>
+                <label style={{ display: 'grid', gap: '4px', fontSize: '11px', color: 'var(--theme-muted, #6B7280)', fontWeight: 800, minWidth: 0 }}>
                   {idx === 0 ? '你嘅顯示名稱' : `旅伴 ${idx + 1} 名稱`}
                   <input
                     value={person.name}
@@ -485,7 +485,7 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
                     style={fieldInputStyle}
                   />
                 </label>
-                <label style={{ display: 'grid', gap: '4px', fontSize: '11px', color: '#6B7280', fontWeight: 800 }}>
+                <label style={{ display: 'grid', gap: '4px', fontSize: '11px', color: 'var(--theme-muted, #6B7280)', fontWeight: 800 }}>
                   {isLast ? '分帳 %（自動）' : '分帳 %'}
                   <input
                     value={guidePercents[idx] ?? 0}
@@ -494,7 +494,7 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
                     min={0}
                     max={100}
                     readOnly={isLast}
-                    style={{ ...fieldInputStyle, textAlign: 'right', ...(isLast ? { background: 'rgba(0,0,0,0.04)', color: '#8a7f72' } : {}) }}
+                    style={{ ...fieldInputStyle, textAlign: 'right', ...(isLast ? { background: 'color-mix(in srgb, var(--theme-text, #000) 5%, transparent)', color: 'var(--theme-muted, #8a7f72)' } : {}) }}
                   />
                 </label>
               </div>
@@ -503,18 +503,18 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
           </div>
         </div>
 
-        <div style={{ display: 'grid', gap: '12px', padding: '14px', background: 'rgba(45, 110, 72, 0.055)', border: '1px solid rgba(45, 110, 72, 0.14)', borderRadius: '16px', marginBottom: '18px' }}>
+        <div style={{ display: 'grid', gap: '12px', padding: '14px', background: 'color-mix(in srgb, var(--theme-status-success, #2D6E48) 5.5%, transparent)', border: '1px solid color-mix(in srgb, var(--theme-status-success, #2D6E48) 14%, transparent)', borderRadius: '16px', marginBottom: '18px' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
             <div>
-              <strong style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '13px', color: '#2D6E48', fontWeight: 900 }}>
+              <strong style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '13px', color: 'var(--theme-status-success, #2D6E48)', fontWeight: 900 }}>
                 <Users size={15} />
                 分享呢個旅程
               </strong>
-              <span style={{ fontSize: '11px', color: '#6B7280', fontWeight: 700 }}>邀請同行者登入後加入同一本共享記帳簿；而家唔填都可以，之後喺 設定 → 旅程共享 補發。</span>
+              <span style={{ fontSize: '11px', color: 'var(--theme-muted, #6B7280)', fontWeight: 700 }}>邀請同行者登入後加入同一本共享記帳簿；而家唔填都可以，之後喺 設定 → 旅程共享 補發。</span>
             </div>
-            <span style={{ padding: '5px 9px', borderRadius: '999px', background: 'white', border: '1px solid rgba(45, 110, 72, 0.14)', color: '#2D6E48', fontSize: '11px', fontWeight: 900 }}>{sharingInvites.length} 個邀請</span>
+            <span style={{ padding: '5px 9px', borderRadius: '999px', background: 'var(--theme-card, white)', border: '1px solid color-mix(in srgb, var(--theme-status-success, #2D6E48) 14%, transparent)', color: 'var(--theme-status-success, #2D6E48)', fontSize: '11px', fontWeight: 900 }}>{sharingInvites.length} 個邀請</span>
           </div>
-          <label style={{ display: 'grid', gap: '4px', fontSize: '11px', color: '#6B7280', fontWeight: 800 }}>
+          <label style={{ display: 'grid', gap: '4px', fontSize: '11px', color: 'var(--theme-muted, #6B7280)', fontWeight: 800 }}>
             Email
             <input
               value={inviteEmail}
@@ -529,7 +529,7 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
             />
           </label>
           <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: '8px' }}>
-            <label style={{ display: 'grid', gap: '4px', fontSize: '11px', color: '#6B7280', fontWeight: 800, minWidth: 0 }}>
+            <label style={{ display: 'grid', gap: '4px', fontSize: '11px', color: 'var(--theme-muted, #6B7280)', fontWeight: 800, minWidth: 0 }}>
               顯示名稱
               <input
                 value={inviteName}
@@ -540,7 +540,7 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
                 style={fieldInputStyle}
               />
             </label>
-            <label style={{ display: 'grid', gap: '4px', fontSize: '11px', color: '#6B7280', fontWeight: 800, minWidth: 0 }}>
+            <label style={{ display: 'grid', gap: '4px', fontSize: '11px', color: 'var(--theme-muted, #6B7280)', fontWeight: 800, minWidth: 0 }}>
               權限角色
               <select
                 aria-label="邀請角色"
@@ -553,7 +553,7 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
               </select>
             </label>
           </div>
-          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: '#4B5563', fontWeight: 800 }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: 'var(--theme-muted, #4B5563)', fontWeight: 800 }}>
             <input
               type="checkbox"
               checked={inviteCreatePerson}
@@ -565,7 +565,7 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
           <button
             type="button"
             onClick={addSharingInvite}
-            style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', width: '100%', minHeight: '42px', border: 0, borderRadius: '10px', background: '#2D6E48', color: 'white', fontSize: '13px', fontWeight: 900, cursor: 'pointer' }}
+            style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', width: '100%', minHeight: '42px', border: 0, borderRadius: '10px', background: 'var(--theme-accent, var(--theme-status-success, #2D6E48))', color: 'var(--theme-on-accent, white)', fontSize: '13px', fontWeight: 900, cursor: 'pointer' }}
           >
             <Plus size={15} />
             加入邀請
@@ -573,15 +573,15 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
           {sharingInvites.length > 0 && (
             <div style={{ display: 'grid', gap: '8px' }}>
               {sharingInvites.map((invite) => (
-                <div key={invite.email} style={{ display: 'grid', gridTemplateColumns: '18px minmax(0, 1fr) auto 30px', alignItems: 'center', gap: '8px', padding: '9px 10px', borderRadius: '12px', background: 'white', border: '1px solid rgba(45, 110, 72, 0.12)' }}>
-                  <Mail size={15} style={{ color: '#2D6E48' }} />
-                  <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: '12px', color: '#1F2937', fontWeight: 800 }}>{invite.displayName || invite.email}</span>
-                  <span style={{ padding: '4px 8px', borderRadius: '999px', background: 'rgba(45, 110, 72, 0.08)', color: '#2D6E48', fontSize: '10px', fontWeight: 900 }}>{invite.role}</span>
+                <div key={invite.email} style={{ display: 'grid', gridTemplateColumns: '18px minmax(0, 1fr) auto 30px', alignItems: 'center', gap: '8px', padding: '9px 10px', borderRadius: '12px', background: 'var(--theme-card, white)', border: '1px solid color-mix(in srgb, var(--theme-status-success, #2D6E48) 12%, transparent)' }}>
+                  <Mail size={15} style={{ color: 'var(--theme-status-success, #2D6E48)' }} />
+                  <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: '12px', color: 'var(--theme-text, #1F2937)', fontWeight: 800 }}>{invite.displayName || invite.email}</span>
+                  <span style={{ padding: '4px 8px', borderRadius: '999px', background: 'color-mix(in srgb, var(--theme-status-success, #2D6E48) 8%, transparent)', color: 'var(--theme-status-success, #2D6E48)', fontSize: '10px', fontWeight: 900 }}>{invite.role}</span>
                   <button
                     type="button"
                     aria-label={`移除 ${invite.email}`}
                     onClick={() => removeSharingInvite(invite.email)}
-                    style={{ width: '30px', height: '30px', border: 0, borderRadius: '9px', background: 'rgba(204, 41, 41, 0.08)', color: '#CC2929', display: 'grid', placeItems: 'center', cursor: 'pointer' }}
+                    style={{ width: '30px', height: '30px', border: 0, borderRadius: '9px', background: 'color-mix(in srgb, var(--theme-accent, #CC2929) 8%, transparent)', color: 'var(--theme-accent, #CC2929)', display: 'grid', placeItems: 'center', cursor: 'pointer' }}
                   >
                     <Trash2 size={14} />
                   </button>
@@ -591,24 +591,24 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
           )}
         </div>
 
-        <div aria-label="First-run personalization" style={{ display: 'grid', gap: '12px', padding: '14px', background: 'rgba(204, 41, 41, 0.045)', border: '1px solid rgba(204, 41, 41, 0.12)', borderRadius: '16px', marginBottom: '18px' }}>
+        <div aria-label="First-run personalization" style={{ display: 'grid', gap: '12px', padding: '14px', background: 'color-mix(in srgb, var(--theme-accent, #CC2929) 4.5%, transparent)', border: '1px solid color-mix(in srgb, var(--theme-accent, #CC2929) 12%, transparent)', borderRadius: '16px', marginBottom: '18px' }}>
           <div>
-            <strong style={{ display: 'block', fontSize: '13px', color: '#A83030', fontWeight: 900 }}>個人化旅行偏好</strong>
-            <span style={{ fontSize: '11px', color: '#6B7280', fontWeight: 700 }}>用嚟設定旅程風格、預設天氣提醒同出發城市；不會保存任何 API key。</span>
+            <strong style={{ display: 'block', fontSize: '13px', color: 'var(--theme-status-danger, #A83030)', fontWeight: 900 }}>個人化旅行偏好</strong>
+            <span style={{ fontSize: '11px', color: 'var(--theme-muted, #6B7280)', fontWeight: 700 }}>用嚟設定旅程風格、預設天氣提醒同出發城市；不會保存任何 API key。</span>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '10px' }}>
-            <label style={{ display: 'grid', gap: '4px', fontSize: '11px', color: '#6B7280', fontWeight: 800 }}>
+            <label style={{ display: 'grid', gap: '4px', fontSize: '11px', color: 'var(--theme-muted, #6B7280)', fontWeight: 800 }}>
               旅行風格
               <select
                 aria-label="旅行風格"
                 value={tripStyle}
                 onChange={(e) => setTripStyle(e.target.value as typeof tripStyle)}
-                style={{ padding: '9px 10px', border: '1px solid rgba(139, 115, 85, 0.25)', borderRadius: '10px', fontSize: '13px', outline: 'none', background: 'white' }}
+                style={{ padding: '9px 10px', border: '1px solid var(--theme-border, rgba(139, 115, 85, 0.25))', borderRadius: '10px', fontSize: '13px', outline: 'none', background: 'var(--theme-card, white)' }}
               >
                 {TRIP_STYLE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
               </select>
             </label>
-            <label style={{ display: 'grid', gap: '4px', fontSize: '11px', color: '#6B7280', fontWeight: 800 }}>
+            <label style={{ display: 'grid', gap: '4px', fontSize: '11px', color: 'var(--theme-muted, #6B7280)', fontWeight: 800 }}>
               出發城市
               <input
                 aria-label="Home city"
@@ -616,29 +616,29 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
                 onChange={(e) => setHomeCity(e.target.value)}
                 type="text"
                 placeholder="你的城市"
-                style={{ padding: '9px 10px', border: '1px solid rgba(139, 115, 85, 0.25)', borderRadius: '10px', fontSize: '13px', outline: 'none', background: 'white' }}
+                style={{ padding: '9px 10px', border: '1px solid var(--theme-border, rgba(139, 115, 85, 0.25))', borderRadius: '10px', fontSize: '13px', outline: 'none', background: 'var(--theme-card, white)' }}
               />
             </label>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '10px' }}>
-            <label style={{ display: 'grid', gap: '4px', fontSize: '11px', color: '#6B7280', fontWeight: 800 }}>
+            <label style={{ display: 'grid', gap: '4px', fontSize: '11px', color: 'var(--theme-muted, #6B7280)', fontWeight: 800 }}>
               天氣偏好
               <select
                 aria-label="天氣偏好"
                 value={weatherPreference}
                 onChange={(e) => setWeatherPreference(e.target.value as typeof weatherPreference)}
-                style={{ padding: '9px 10px', border: '1px solid rgba(139, 115, 85, 0.25)', borderRadius: '10px', fontSize: '13px', outline: 'none', background: 'white' }}
+                style={{ padding: '9px 10px', border: '1px solid var(--theme-border, rgba(139, 115, 85, 0.25))', borderRadius: '10px', fontSize: '13px', outline: 'none', background: 'var(--theme-card, white)' }}
               >
                 {WEATHER_PREFERENCE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
               </select>
             </label>
-            <label style={{ display: 'grid', gap: '4px', fontSize: '11px', color: '#6B7280', fontWeight: 800 }}>
+            <label style={{ display: 'grid', gap: '4px', fontSize: '11px', color: 'var(--theme-muted, #6B7280)', fontWeight: 800 }}>
               當地貨幣
               <select
                 aria-label="偏好貨幣"
                 value={currency}
                 onChange={(e) => setCurrency(e.target.value)}
-                style={{ padding: '9px 10px', border: '1px solid rgba(139, 115, 85, 0.25)', borderRadius: '10px', fontSize: '13px', outline: 'none', background: 'white' }}
+                style={{ padding: '9px 10px', border: '1px solid var(--theme-border, rgba(139, 115, 85, 0.25))', borderRadius: '10px', fontSize: '13px', outline: 'none', background: 'var(--theme-card, white)' }}
               >
                 {TRIP_CURRENCY_OPTIONS.map((code) => (
                   <option key={code} value={code}>{code} {CURRENCY_LABELS[code] || ''}</option>
@@ -653,7 +653,7 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
           <div>
             {!aiDraft ? (
               <div style={{ display: 'grid', gap: '12px' }}>
-                <p style={{ margin: 0, fontSize: '12px', color: '#6B7280', lineHeight: 1.5 }}>
+                <p style={{ margin: 0, fontSize: '12px', color: 'var(--theme-muted, #6B7280)', lineHeight: 1.5 }}>
                   複製並貼上你嘅機票、酒店訂單確認郵件，或者整份行程。AI 會整理每日時間、地點、住宿、清單同旅程小測驗；有列明嘅預算亦會帶入。
                 </p>
                 <textarea
@@ -665,12 +665,12 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
                     width: '100%',
                     minHeight: '220px',
                     padding: '12px',
-                    border: '1px solid rgba(139, 115, 85, 0.25)',
+                    border: '1px solid var(--theme-border, rgba(139, 115, 85, 0.25))',
                     borderRadius: '12px',
                     fontSize: '13px',
                     lineHeight: 1.6,
                     resize: 'vertical',
-                    background: 'white',
+                    background: 'var(--theme-card, white)',
                     outline: 'none',
                     fontFamily: 'inherit'
                   }}
@@ -689,12 +689,12 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
                     padding: '12px',
                     borderRadius: '12px',
                     border: 0,
-                    background: busy || !tripText.trim() ? '#9CA3AF' : 'linear-gradient(135deg, #CC2929, #E07B39)',
-                    color: 'white',
+                    background: busy || !tripText.trim() ? 'var(--theme-muted, #9CA3AF)' : 'var(--theme-accent, var(--theme-accent, #CC2929))',
+                    color: 'var(--theme-on-accent, white)',
                     fontSize: '13px',
                     fontWeight: 900,
                     cursor: busy || !tripText.trim() ? 'default' : 'pointer',
-                    boxShadow: '0 4px 12px rgba(204, 41, 41, 0.15)'
+                    boxShadow: '0 4px 12px color-mix(in srgb, var(--theme-accent, #CC2929) 15%, transparent)'
                   }}
                 >
                   {busy ? (
@@ -713,42 +713,42 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
             ) : (
               /* AI Draft Preview */
               <div style={{ display: 'grid', gap: '14px', animation: 'page-rise 0.3s ease-out' }}>
-                <div style={{ padding: '14px', background: 'rgba(52, 211, 153, 0.08)', border: '1px solid rgba(52, 211, 153, 0.25)', borderRadius: '12px', display: 'flex', gap: '8px', alignItems: 'start' }}>
-                  <Check size={18} style={{ color: '#059669', flexShrink: 0, marginTop: '2px' }} />
+                <div style={{ padding: '14px', background: 'color-mix(in srgb, var(--theme-status-success, #059669) 8%, transparent)', border: '1px solid color-mix(in srgb, var(--theme-status-success, #059669) 25%, transparent)', borderRadius: '12px', display: 'flex', gap: '8px', alignItems: 'start' }}>
+                  <Check size={18} style={{ color: 'var(--theme-status-success, #059669)', flexShrink: 0, marginTop: '2px' }} />
                   <div>
-                    <strong style={{ display: 'block', fontSize: '13px', color: '#065F46', marginBottom: '2px' }}>AI 智能分析完成！</strong>
-                    <span style={{ fontSize: '12px', color: '#047857' }}>{aiSummary}</span>
+                    <strong style={{ display: 'block', fontSize: '13px', color: 'var(--theme-status-success, #065F46)', marginBottom: '2px' }}>AI 智能分析完成！</strong>
+                    <span style={{ fontSize: '12px', color: 'var(--theme-text, #047857)' }}>{aiSummary}</span>
                   </div>
                 </div>
 
                 {/* Analyzed details card */}
-                <div style={{ display: 'grid', gap: '10px', padding: '16px', background: 'white', border: '1px solid rgba(139, 115, 85, 0.15)', borderRadius: '16px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid rgba(139, 115, 85, 0.08)', paddingBottom: '8px' }}>
-                    <span style={{ fontSize: '11px', color: '#9CA3AF', fontWeight: 800 }}>旅程名稱</span>
-                    <strong style={{ fontSize: '13px', color: '#2A1E12' }}>{aiDraft.name}</strong>
+                <div style={{ display: 'grid', gap: '10px', padding: '16px', background: 'var(--theme-card, white)', border: '1px solid var(--theme-border, rgba(139, 115, 85, 0.15))', borderRadius: '16px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid color-mix(in srgb, var(--theme-text, #8B7355) 6%, transparent)', paddingBottom: '8px' }}>
+                    <span style={{ fontSize: '11px', color: 'var(--theme-muted, #9CA3AF)', fontWeight: 800 }}>旅程名稱</span>
+                    <strong style={{ fontSize: '13px', color: 'var(--theme-text, #2A1E12)' }}>{aiDraft.name}</strong>
                   </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid rgba(139, 115, 85, 0.08)', paddingBottom: '8px' }}>
-                    <span style={{ fontSize: '11px', color: '#9CA3AF', fontWeight: 800 }}>目的地</span>
-                    <span style={{ fontSize: '13px', color: '#2A1E12', fontWeight: 700 }}>{aiDraft.destinationSummary}</span>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid color-mix(in srgb, var(--theme-text, #8B7355) 6%, transparent)', paddingBottom: '8px' }}>
+                    <span style={{ fontSize: '11px', color: 'var(--theme-muted, #9CA3AF)', fontWeight: 800 }}>目的地</span>
+                    <span style={{ fontSize: '13px', color: 'var(--theme-text, #2A1E12)', fontWeight: 700 }}>{aiDraft.destinationSummary}</span>
                   </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid rgba(139, 115, 85, 0.08)', paddingBottom: '8px' }}>
-                    <span style={{ fontSize: '11px', color: '#9CA3AF', fontWeight: 800 }}>日期區間</span>
-                    <span style={{ fontSize: '12px', color: '#2A1E12', fontWeight: 700 }}>📅 {aiDraft.startDate} 至 {aiDraft.endDate} ({aiDraft.itinerary?.length || 1} 天)</span>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid color-mix(in srgb, var(--theme-text, #8B7355) 6%, transparent)', paddingBottom: '8px' }}>
+                    <span style={{ fontSize: '11px', color: 'var(--theme-muted, #9CA3AF)', fontWeight: 800 }}>日期區間</span>
+                    <span style={{ fontSize: '12px', color: 'var(--theme-text, #2A1E12)', fontWeight: 700 }}>📅 {aiDraft.startDate} 至 {aiDraft.endDate} ({aiDraft.itinerary?.length || 1} 天)</span>
                   </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid rgba(139, 115, 85, 0.08)', paddingBottom: '8px' }}>
-                    <span style={{ fontSize: '11px', color: '#9CA3AF', fontWeight: 800 }}>預算與幣別</span>
-                    <span style={{ fontSize: '13px', color: '#CC2929', fontWeight: 900 }}>💰 {aiDraft.budget?.toLocaleString()} {aiDraft.intelligence?.primaryCurrency || aiDraft.currencies?.find((c) => c !== 'HKD') || 'JPY'}</span>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid color-mix(in srgb, var(--theme-text, #8B7355) 6%, transparent)', paddingBottom: '8px' }}>
+                    <span style={{ fontSize: '11px', color: 'var(--theme-muted, #9CA3AF)', fontWeight: 800 }}>預算與幣別</span>
+                    <span style={{ fontSize: '13px', color: 'var(--theme-accent, #CC2929)', fontWeight: 900 }}>💰 {aiDraft.budget?.toLocaleString()} {aiDraft.intelligence?.primaryCurrency || aiDraft.currencies?.find((c) => c !== 'HKD') || 'JPY'}</span>
                   </div>
                   {(aiDraft.itinerary?.length ?? 0) > 0 && (
                     <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span style={{ fontSize: '11px', color: '#9CA3AF', fontWeight: 800 }}>行程景點</span>
-                      <span style={{ fontSize: '12px', color: '#2A1E12', fontWeight: 700 }}>📍 {aiDraft.itinerary!.reduce((sum, day) => sum + (day.spots?.length || 0), 0)} 個景點 / {aiDraft.itinerary!.filter(day => day.lodging?.name).length} 酒店 · AI 額外用品建議 {aiChecklistItems(tripPacking(aiDraft.itinerary)).length} 項 · {itineraryQuestions(aiDraft.itinerary).length} 道題目</span>
+                      <span style={{ fontSize: '11px', color: 'var(--theme-muted, #9CA3AF)', fontWeight: 800 }}>行程景點</span>
+                      <span style={{ fontSize: '12px', color: 'var(--theme-text, #2A1E12)', fontWeight: 700 }}>📍 {aiDraft.itinerary!.reduce((sum, day) => sum + (day.spots?.length || 0), 0)} 個景點 / {aiDraft.itinerary!.filter(day => day.lodging?.name).length} 酒店 · AI 額外用品建議 {aiChecklistItems(tripPacking(aiDraft.itinerary)).length} 項 · {itineraryQuestions(aiDraft.itinerary).length} 道題目</span>
                     </div>
                   )}
                 </div>
 
                 {aiChanges.length > 0 && (
-                  <div style={{ fontSize: '11px', color: '#6B7280', paddingInline: '4px' }}>
+                  <div style={{ fontSize: '11px', color: 'var(--theme-muted, #6B7280)', paddingInline: '4px' }}>
                     <strong>🔍 智能行程安排：</strong>
                     <ul style={{ margin: '4px 0 0 0', paddingLeft: '16px' }}>
                       {aiChanges.map((change, idx) => <li key={idx}>{change}</li>)}
@@ -764,9 +764,9 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
                       flex: 1,
                       padding: '11px',
                       borderRadius: '12px',
-                      border: '1px solid #D9CFC2',
-                      background: 'white',
-                      color: '#6B7280',
+                      border: '1px solid var(--theme-border, #D9CFC2)',
+                      background: 'var(--theme-card, white)',
+                      color: 'var(--theme-muted, #6B7280)',
                       fontSize: '13px',
                       fontWeight: 800,
                       cursor: 'pointer'
@@ -782,8 +782,8 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
                       padding: '11px',
                       borderRadius: '12px',
                       border: 0,
-                      background: 'linear-gradient(135deg, #CC2929, #E07B39)',
-                      color: 'white',
+                      background: 'var(--theme-accent, var(--theme-accent, #CC2929))',
+                      color: 'var(--theme-on-accent, white)',
                       fontSize: '13px',
                       fontWeight: 900,
                       cursor: 'pointer',
@@ -791,7 +791,7 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
                       alignItems: 'center',
                       justifyContent: 'center',
                       gap: '4px',
-                      boxShadow: '0 4px 12px rgba(204, 41, 41, 0.15)'
+                      boxShadow: '0 4px 12px color-mix(in srgb, var(--theme-accent, #CC2929) 15%, transparent)'
                     }}
                   >
                     <span>{hasExistingTrips ? '確認建立新旅程' : '確認建立，開啟旅程'}</span>
@@ -807,69 +807,69 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
         {activeTab === 'manual' && (
           <div style={{ display: 'grid', gap: '14px', animation: 'page-rise 0.2s ease-out' }}>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '12px' }}>
-              <label style={{ display: 'grid', gap: '6px', fontSize: '12px', fontWeight: 800, color: '#374151' }}>
+              <label style={{ display: 'grid', gap: '6px', fontSize: '12px', fontWeight: 800, color: 'var(--theme-text, #374151)' }}>
                 旅行名稱
                 <input
                   value={tripName}
                   onChange={(e) => setTripName(e.target.value)}
                   type="text"
                   placeholder="名古屋之旅 2026"
-                  style={{ padding: '10px 12px', border: '1px solid rgba(139, 115, 85, 0.25)', borderRadius: '10px', fontSize: '13px', outline: 'none', background: 'white' }}
+                  style={{ padding: '10px 12px', border: '1px solid var(--theme-border, rgba(139, 115, 85, 0.25))', borderRadius: '10px', fontSize: '13px', outline: 'none', background: 'var(--theme-card, white)' }}
                 />
               </label>
-              <label style={{ display: 'grid', gap: '6px', fontSize: '12px', fontWeight: 800, color: '#374151' }}>
+              <label style={{ display: 'grid', gap: '6px', fontSize: '12px', fontWeight: 800, color: 'var(--theme-text, #374151)' }}>
                 目的地國家/城市
                 <input
                   value={location}
                   onChange={(e) => setLocation(e.target.value)}
                   type="text"
                   placeholder="日本名古屋"
-                  style={{ padding: '10px 12px', border: '1px solid rgba(139, 115, 85, 0.25)', borderRadius: '10px', fontSize: '13px', outline: 'none', background: 'white' }}
+                  style={{ padding: '10px 12px', border: '1px solid var(--theme-border, rgba(139, 115, 85, 0.25))', borderRadius: '10px', fontSize: '13px', outline: 'none', background: 'var(--theme-card, white)' }}
                 />
               </label>
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '12px' }}>
-              <label style={{ display: 'grid', gap: '6px', fontSize: '12px', fontWeight: 800, color: '#374151' }}>
+              <label style={{ display: 'grid', gap: '6px', fontSize: '12px', fontWeight: 800, color: 'var(--theme-text, #374151)' }}>
                 開始日期
                 <input
                   value={startDate}
                   onChange={(e) => setStartDate(e.target.value)}
                   type="date"
-                  style={{ padding: '9px 12px', border: '1px solid rgba(139, 115, 85, 0.25)', borderRadius: '10px', fontSize: '13px', outline: 'none', background: 'white', fontFamily: 'inherit' }}
+                  style={{ padding: '9px 12px', border: '1px solid var(--theme-border, rgba(139, 115, 85, 0.25))', borderRadius: '10px', fontSize: '13px', outline: 'none', background: 'var(--theme-card, white)', fontFamily: 'inherit' }}
                 />
               </label>
-              <label style={{ display: 'grid', gap: '6px', fontSize: '12px', fontWeight: 800, color: '#374151' }}>
+              <label style={{ display: 'grid', gap: '6px', fontSize: '12px', fontWeight: 800, color: 'var(--theme-text, #374151)' }}>
                 結束日期
                 <input
                   value={endDate}
                   onChange={(e) => setEndDate(e.target.value)}
                   type="date"
-                  style={{ padding: '9px 12px', border: '1px solid rgba(139, 115, 85, 0.25)', borderRadius: '10px', fontSize: '13px', outline: 'none', background: 'white', fontFamily: 'inherit' }}
+                  style={{ padding: '9px 12px', border: '1px solid var(--theme-border, rgba(139, 115, 85, 0.25))', borderRadius: '10px', fontSize: '13px', outline: 'none', background: 'var(--theme-card, white)', fontFamily: 'inherit' }}
                 />
               </label>
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '12px' }}>
-              <label style={{ display: 'grid', gap: '6px', fontSize: '12px', fontWeight: 800, color: '#374151' }}>
+              <label style={{ display: 'grid', gap: '6px', fontSize: '12px', fontWeight: 800, color: 'var(--theme-text, #374151)' }}>
                 預算金額
                 <div style={{ position: 'relative' }}>
-                  <span style={{ position: 'absolute', left: '12px', top: '10px', color: '#9CA3AF', fontSize: '13px', fontWeight: 700 }}>$</span>
+                  <span style={{ position: 'absolute', left: '12px', top: '10px', color: 'var(--theme-muted, #9CA3AF)', fontSize: '13px', fontWeight: 700 }}>$</span>
                   <input
                     value={budget}
                     onChange={(e) => setBudget(e.target.value)}
                     type="number"
                     placeholder="50000"
-                    style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px 10px 24px', border: '1px solid rgba(139, 115, 85, 0.25)', borderRadius: '10px', fontSize: '13px', outline: 'none', background: 'white' }}
+                    style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px 10px 24px', border: '1px solid var(--theme-border, rgba(139, 115, 85, 0.25))', borderRadius: '10px', fontSize: '13px', outline: 'none', background: 'var(--theme-card, white)' }}
                   />
                 </div>
               </label>
-              <label style={{ display: 'grid', gap: '6px', fontSize: '12px', fontWeight: 800, color: '#374151' }}>
+              <label style={{ display: 'grid', gap: '6px', fontSize: '12px', fontWeight: 800, color: 'var(--theme-text, #374151)' }}>
                 當地貨幣 (Trip Currency)
                 <select
                   value={currency}
                   onChange={(e) => setCurrency(e.target.value)}
-                  style={{ padding: '10px 12px', border: '1px solid rgba(139, 115, 85, 0.25)', borderRadius: '10px', fontSize: '13px', outline: 'none', background: 'white', fontFamily: 'inherit', height: '39px' }}
+                  style={{ padding: '10px 12px', border: '1px solid var(--theme-border, rgba(139, 115, 85, 0.25))', borderRadius: '10px', fontSize: '13px', outline: 'none', background: 'var(--theme-card, white)', fontFamily: 'inherit', height: '39px' }}
                 >
                   {TRIP_CURRENCY_OPTIONS.map((code) => (
                     <option key={code} value={code}>{code} ({CURRENCY_LABELS[code] || code})</option>
@@ -890,14 +890,14 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
         )}
 
         {/* Actions / Dismiss Button */}
-        <div style={{ display: 'flex', justifyContent: 'center', marginTop: '20px', paddingTop: '16px', borderTop: '1px solid rgba(139, 115, 85, 0.08)' }}>
+        <div style={{ display: 'flex', justifyContent: 'center', marginTop: '20px', paddingTop: '16px', borderTop: '1px solid color-mix(in srgb, var(--theme-text, #8B7355) 6%, transparent)' }}>
           <button
             onClick={guardedDismiss}
             type="button"
             style={{
               border: 0,
               background: 'transparent',
-              color: '#9CA3AF',
+              color: 'var(--theme-muted, #9CA3AF)',
               fontSize: '12px',
               fontWeight: 800,
               cursor: 'pointer',
@@ -905,8 +905,8 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
               borderRadius: '8px',
               transition: 'color 0.2s, background-color 0.2s'
             }}
-            onMouseEnter={(e) => { e.currentTarget.style.color = '#6B7280'; e.currentTarget.style.backgroundColor = 'rgba(0,0,0,0.03)'; }}
-            onMouseLeave={(e) => { e.currentTarget.style.color = '#9CA3AF'; e.currentTarget.style.backgroundColor = 'transparent'; }}
+            onMouseEnter={(e) => { e.currentTarget.style.color = 'var(--theme-muted, #6B7280)'; e.currentTarget.style.backgroundColor = 'rgba(0,0,0,0.03)'; }}
+            onMouseLeave={(e) => { e.currentTarget.style.color = 'var(--theme-muted, #9CA3AF)'; e.currentTarget.style.backgroundColor = 'transparent'; }}
           >
             {hasExistingTrips ? '取消' : '跳過，直接入 App ↩'}
           </button>

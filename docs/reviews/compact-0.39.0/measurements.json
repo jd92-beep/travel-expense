@@ -1,0 +1,326 @@
+{
+  "version": "0.39.0",
+  "environment": "Local Chromium. Synthetic trips and identity fixtures. No paid model requests.",
+  "browserMatrix": {
+    "local": {
+      "passed": 255,
+      "skipped": 7
+    },
+    "configuredSupabaseFixtures": {
+      "passed": 67,
+      "skipped": 1
+    }
+  },
+  "themesTested": {
+    "login": 25,
+    "timeline": 25
+  },
+  "screens": [
+    {
+      "width": 320,
+      "cardWidth": 172,
+      "dx": 0,
+      "dy": 0,
+      "mapRight": false,
+      "overflow": 0,
+      "gradient": "linear-gradient(rgb(57, 114, 138), rgb(129, 89, 7) 34%, rgb(52, 98, 74) 67%, rgb(174, 71, 70))",
+      "css": "--rail-left: 68px; --axis-start: 5px; --axis-height: 1028px; --rail-start: 5px; --rail-distance: 512.285397px;"
+    },
+    {
+      "width": 390,
+      "cardWidth": 234,
+      "dx": 0,
+      "dy": 0,
+      "mapRight": false,
+      "overflow": 0,
+      "gradient": "linear-gradient(rgb(57, 114, 138), rgb(129, 89, 7) 34%, rgb(52, 98, 74) 67%, rgb(174, 71, 70))",
+      "css": "--rail-left: 68px; --axis-start: 5px; --axis-height: 949px; --rail-start: 5px; --rail-distance: 459.24892366666666px;"
+    },
+    {
+      "width": 740,
+      "cardWidth": 277.171875,
+      "dx": 0,
+      "dy": 0,
+      "mapRight": true,
+      "overflow": 0,
+      "gradient": "linear-gradient(rgb(57, 114, 138), rgb(129, 89, 7) 34%, rgb(52, 98, 74) 67%, rgb(174, 71, 70))",
+      "css": "--rail-left: 82px; --axis-start: 5px; --axis-height: 957px; --rail-start: 5px; --rail-distance: 462.65257099999997px;"
+    },
+    {
+      "width": 840,
+      "cardWidth": 296.109375,
+      "dx": 0,
+      "dy": 0,
+      "mapRight": true,
+      "overflow": 0,
+      "gradient": "linear-gradient(rgb(57, 114, 138), rgb(129, 89, 7) 34%, rgb(52, 98, 74) 67%, rgb(174, 71, 70))",
+      "css": "--rail-left: 82px; --axis-start: 5px; --axis-height: 1017px; --rail-start: 5px; --rail-distance: 488.179926px;"
+    },
+    {
+      "width": 1024,
+      "cardWidth": 296,
+      "dx": 0,
+      "dy": 0,
+      "mapRight": true,
+      "overflow": 0,
+      "gradient": "linear-gradient(rgb(57, 114, 138), rgb(129, 89, 7) 34%, rgb(52, 98, 74) 67%, rgb(174, 71, 70))",
+      "css": "--rail-left: 82px; --axis-start: 5px; --axis-height: 1017px; --rail-start: 5px; --rail-distance: 488.179926px;"
+    },
+    {
+      "width": 1440,
+      "cardWidth": 533.75,
+      "dx": 0,
+      "dy": 0,
+      "mapRight": true,
+      "overflow": 0,
+      "gradient": "linear-gradient(rgb(57, 114, 138), rgb(129, 89, 7) 34%, rgb(52, 98, 74) 67%, rgb(174, 71, 70))",
+      "css": "--rail-left: 82px; --axis-start: 5px; --axis-height: 978px; --rail-start: 5px; --rail-distance: 454.1434526666667px;"
+    },
+    {
+      "width": 390,
+      "cardWidth": 234,
+      "dx": 0,
+      "dy": 0,
+      "mapRight": false,
+      "overflow": 0,
+      "gradient": "linear-gradient(rgb(57, 114, 138), rgb(129, 89, 7) 34%, rgb(52, 98, 74) 67%, rgb(174, 71, 70))",
+      "css": "--rail-left: 68px; --axis-start: 5px; --axis-height: 949px; --rail-start: 5px; --rail-distance: 459.24892366666666px;"
+    }
+  ],
+  "historicalProperties": {
+    "properties": 42,
+    "generatedCases": 4200,
+    "seed": "compact-2026-12-01"
+  },
+  "performance": {
+    "dataOperations": [
+      {
+        "label": "format 2,000 amounts (history fields)",
+        "medianMs": 0.4945830000000342,
+        "minMs": 0.46908299999995506,
+        "maxMs": 0.7327910000000202,
+        "sha256": "ccd9824b14d526188d403e2fb34672afeb02f9c8ac31f23eac4e7661917417d8"
+      },
+      {
+        "label": "select 7-day / 42-stop itinerary",
+        "medianMs": 0.29062499999997726,
+        "minMs": 0.20425000000000182,
+        "maxMs": 0.7964170000000195,
+        "sha256": "313df4161beea381fbe7e0d0db36c235232536ad383e984006153b7681d15e3c"
+      },
+      {
+        "label": "CSV: 1,000 receipts with region snapshots",
+        "medianMs": 4.690959000000021,
+        "minMs": 4.257207999999991,
+        "maxMs": 5.4896249999999895,
+        "sha256": "1b36feef84d4d5de8a09931ba92e6aa0eaefc2de86c5d8b1867df55ca4193e2d"
+      },
+      {
+        "label": "CSV: 1,000 receipts without region snapshots",
+        "medianMs": 4.645916,
+        "minMs": 4.206457999999998,
+        "maxMs": 5.59537499999999,
+        "sha256": "1b36feef84d4d5de8a09931ba92e6aa0eaefc2de86c5d8b1867df55ca4193e2d"
+      },
+      {
+        "label": "CSV: 28-day trip, 1,000 receipts without region snapshots",
+        "medianMs": 5.173125000000027,
+        "minMs": 4.211416999999983,
+        "maxMs": 5.782958000000008,
+        "sha256": "44a5234e51f9a6dadc09ad9314744a2bf94be1b87732fd50700296e67a65f841"
+      }
+    ],
+    "sevenTabTimingsMs": [
+      {
+        "folder": "dist",
+        "width": 390,
+        "reducedMotion": "no-preference",
+        "routes": [
+          "dashboard",
+          "timeline",
+          "history",
+          "weather",
+          "stats",
+          "settings",
+          "scan"
+        ],
+        "milliseconds": [
+          [
+            53,
+            60,
+            23,
+            46,
+            39,
+            30,
+            13
+          ],
+          [
+            16,
+            31,
+            19,
+            20,
+            17,
+            30,
+            22
+          ],
+          [
+            21,
+            21,
+            34,
+            20,
+            38,
+            14,
+            15
+          ]
+        ]
+      },
+      {
+        "folder": "dist",
+        "width": 390,
+        "reducedMotion": "reduce",
+        "routes": [
+          "dashboard",
+          "timeline",
+          "history",
+          "weather",
+          "stats",
+          "settings",
+          "scan"
+        ],
+        "milliseconds": [
+          [
+            54,
+            57,
+            37,
+            48,
+            32,
+            34,
+            18
+          ],
+          [
+            36,
+            28,
+            21,
+            27,
+            28,
+            22,
+            13
+          ],
+          [
+            15,
+            30,
+            24,
+            16,
+            15,
+            27,
+            22
+          ]
+        ]
+      },
+      {
+        "folder": "dist",
+        "width": 1280,
+        "reducedMotion": "no-preference",
+        "routes": [
+          "dashboard",
+          "timeline",
+          "history",
+          "weather",
+          "stats",
+          "settings",
+          "scan"
+        ],
+        "milliseconds": [
+          [
+            57,
+            47,
+            17,
+            41,
+            48,
+            27,
+            26
+          ],
+          [
+            16,
+            29,
+            25,
+            20,
+            18,
+            20,
+            15
+          ],
+          [
+            12,
+            14,
+            34,
+            24,
+            19,
+            22,
+            17
+          ]
+        ]
+      },
+      {
+        "folder": "dist",
+        "width": 1280,
+        "reducedMotion": "reduce",
+        "routes": [
+          "dashboard",
+          "timeline",
+          "history",
+          "weather",
+          "stats",
+          "settings",
+          "scan"
+        ],
+        "milliseconds": [
+          [
+            35,
+            38,
+            29,
+            33,
+            38,
+            31,
+            36
+          ],
+          [
+            22,
+            21,
+            15,
+            12,
+            41,
+            22,
+            13
+          ],
+          [
+            17,
+            16,
+            28,
+            24,
+            30,
+            31,
+            8
+          ]
+        ]
+      }
+    ],
+    "baselineSource": "../compact-0.37.0/measurements.json",
+    "baselineCsv28Days": 989.6853539999988,
+    "equalCsvHash": true,
+    "benchCommands": [
+      "npm run bench:data",
+      "npm run bench:routes"
+    ]
+  },
+  "sourceSize": {
+    "scope": "All .ts, .tsx and .css files under app-compact/src, physical lines",
+    "files": 142,
+    "lines": 49183,
+    "baselineLines": 59935
+  },
+  "limits": [
+    "Browser viewport measurements do not exercise physical fold sensors or GPU frame pacing.",
+    "The browser matrix and broker tests use simulated cloud identity and provider responses.",
+    "No whole-product 100x result or exhaustive mapping of every past fix."
+  ]
+}

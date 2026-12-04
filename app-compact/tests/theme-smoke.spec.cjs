@@ -43,6 +43,12 @@ const exactThemeTokens = {
   india_holi: {
     scheme: 'light', canvas: '#FFF3E6', canvasMid: '#FFE0F0', canvasEnd: '#E8DFFF', surface: '#FFFCF5', card: '#FFFFFF', text: '#2D1B4E', muted: '#6B5A8A', focus: '#5B21B6', accent: '#BF360C', onAccent: '#FFFFFF', info: '#5B21B6', success: '#00695C', warning: '#92400E', danger: '#AD1457', chart1: '#E91E63', chart2: '#7C4DFF', chart3: '#FF6F00', chart4: '#00BFA5',
   },
+  egypt_nile: {
+    scheme: 'light', canvas: '#F6EBD6', canvasMid: '#F1E1C4', canvasEnd: '#E9D4AF', surface: '#FBF4E6', card: '#FFFBF2', text: '#2B1E12', muted: '#6B5640', focus: '#1D4F91', accent: '#1D4F91', onAccent: '#FFFFFF', info: '#1D4F91', success: '#2F6B4F', warning: '#835700', danger: '#A33A20', chart1: '#1D4F91', chart2: '#C8962E', chart3: '#B5532A', chart4: '#2A7F78',
+  },
+  china_shanshui: {
+    scheme: 'light', canvas: '#F4F1EA', canvasMid: '#EEEAE0', canvasEnd: '#E6E1D5', surface: '#FAF8F3', card: '#FFFEFA', text: '#1E1E1C', muted: '#5C5952', focus: '#9E2B25', accent: '#9E2B25', onAccent: '#FFFFFF', info: '#3B5266', success: '#3E6B4F', warning: '#7F5A12', danger: '#9E2B25', chart1: '#2F2F2D', chart2: '#9E2B25', chart3: '#6F8270', chart4: '#A88A4E',
+  },
   brazil_carnival: {
     scheme: 'dark', canvas: '#06281E', canvasMid: '#0A3D2A', canvasEnd: '#041C16', surface: '#0E3328', card: '#145C42', text: '#F0FFF4', muted: '#ABD6C0', focus: '#FFD100', accent: '#FFD100', onAccent: '#06281E', info: '#BAE6FD', success: '#86EFAC', warning: '#FDE68A', danger: '#FFD0D8', chart1: '#00A859', chart2: '#FFD100', chart3: '#0057B8', chart4: '#FD0E56',
   },
@@ -514,7 +520,7 @@ test('regional and style theme catalogs expose their choices, semantic roles, an
   await page.goto(`${APP_ORIGIN}/travel-expense/compact/#settings`);
   await openThemeAccordion(page);
   const group = page.getByRole('radiogroup', { name: '旅程地區' });
-  await expect(group.getByRole('radio')).toHaveCount(13, { timeout: 15_000 });
+  await expect(group.getByRole('radio')).toHaveCount(15, { timeout: 15_000 });
   await expect(page.getByRole('radiogroup', { name: '風格主題' }).getByRole('radio')).toHaveCount(13);
   await page.getByRole('button', { name: /旅伴 \/ 分帳比例/ }).click();
   const primaryAction = page.getByRole('button', { name: '新增', exact: true });
@@ -532,6 +538,8 @@ test('regional and style theme catalogs expose their choices, semantic roles, an
     ['墨西哥嘉年華', 'mexico_fiesta', false],
     ['印度灑紅', 'india_holi', false],
     ['巴西嘉年華', 'brazil_carnival', true],
+    ['埃及尼羅河', 'egypt_nile', false],
+    ['山水水墨', 'china_shanshui', false],
   ];
   for (const [label, key, dark] of themes) {
     await group.getByRole('radio', { name: label }).check();

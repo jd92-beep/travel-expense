@@ -47,6 +47,14 @@
 .wx-date strong { color: var(--wx-ink); font-size: 18px; font-weight: 800; line-height: 1.15; }
 .wx-date small { max-width: 100%; font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wx-date:active { transform: scale(.97); }
+/* Trip outlook: each day chip carries its own forecast once the 16-day window reaches it. */
+.wx-date-outlook { display: flex; align-items: center; gap: 3px; font-size: 11px; line-height: 1; color: var(--wx-ink); font-variant-numeric: tabular-nums; }
+.wx-date-outlook img, .wx-date-outlook svg { flex: 0 0 auto; }
+.wx-date-outlook b { font-weight: 800; }
+.wx-date-outlook i { font-style: normal; color: var(--wx-muted); }
+.wx-date-outlook i::before { content: '/'; margin-right: 1px; opacity: .55; }
+.wx-date small em { display: inline-flex; align-items: center; gap: 1px; margin-left: 3px; font-style: normal; font-weight: 700; color: var(--wx-sky); }
+.wx-date[aria-pressed='true'] :is(.wx-date-outlook, .wx-date-outlook i, small em) { color: var(--wx-on-accent); }
 .wx-date[aria-pressed='true'] { background: var(--wx-accent); border-color: var(--wx-accent); color: color-mix(in srgb, var(--wx-on-accent) 82%, transparent); box-shadow: 0 8px 18px color-mix(in srgb, var(--wx-accent) 26%, transparent); }
 .wx-date[aria-pressed='true'] strong { color: var(--wx-on-accent); }
 .wx-places { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -134,6 +142,18 @@
 .wx-bulletin-wind svg { flex-shrink: 0; margin-top: 4px; }
 .wx-bulletin small { display: block; margin-top: 8px; color: var(--wx-muted); font-size: 10px; }
 .wx-provenance { padding: 8px 4px; color: var(--wx-muted); }
+.wx-provenance > summary { list-style: none; cursor: pointer; min-height: 44px; }
+.wx-provenance > summary::-webkit-details-marker { display: none; }
+.wx-provenance > summary::after { content: ''; width: 8px; height: 8px; margin: -4px 6px 0 auto; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg); transition: transform 160ms ease; }
+.wx-provenance[open] > summary::after { margin-top: 4px; transform: rotate(-135deg); }
+.wx-provenance > summary svg { order: -1; color: var(--wx-sky); }
+.wx-provenance > summary h2 { margin-right: auto; }
+/* Forecast-derived packing hints: short, scannable, one icon per line. */
+.wx-tips { padding: 16px 18px; border: 1px solid var(--wx-line); border-radius: var(--wx-radius); background: var(--wx-tint); }
+.wx-tips h2 { font-size: 15px; font-weight: 800; margin-bottom: 10px; }
+.wx-tips ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.wx-tips li { display: grid; grid-template-columns: 30px minmax(0, 1fr); align-items: center; gap: 10px; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.wx-tips li svg { box-sizing: border-box; width: 30px; height: 30px; padding: 6px; border-radius: 50%; background: var(--wx-paper); color: var(--wx-sky); }
 .wx-provenance h2 { font-size: 14px; color: var(--wx-ink); }
 .wx-provenance p { font-size: 11px; line-height: 1.85; margin-top: 10px; }
 .wx-provenance a { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: var(--wx-sky); margin-top: 14px; text-decoration: underline; text-underline-offset: 4px; }
@@ -154,8 +174,10 @@
   .wx-station { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); align-items: start; gap: 20px; }
   .wx-masthead, .wx-planner, .wx-provenance, .wx-state { grid-column: 1 / -1; }
   .wx-overview { grid-column: 1; grid-row: 3; padding: 26px; }
-  .wx-forecast { grid-column: 2; grid-row: 3 / 5; }
-  .wx-bulletin { grid-column: 1; grid-row: 4; }
+  .wx-forecast { grid-column: 2; grid-row: 3 / 6; }
+  .wx-tips { grid-column: 1; grid-row: 4; }
+  .wx-bulletin { grid-column: 1; grid-row: 5; }
+  .wx-station:not(:has(.wx-tips)) .wx-bulletin { grid-row: 4; }
   .wx-temperature { font-size: 96px; }
   .wx-date { flex-basis: 84px; }
   .wx-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }

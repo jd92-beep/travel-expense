@@ -179,7 +179,7 @@ test('boot retries a persisted retryable error with auto auth recovery', async (
     const state = JSON.parse(localStorage.getItem('boss-japan-tracker') || '{}');
     return { queueLength: state.syncQueue?.length || 0, status: state.globalSyncStatus };
   }), { timeout: 5_000 }).toEqual({ queueLength: 0, status: 'synced' });
-  await expect(page.getByRole('button', { name: /Sync error/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /同步失敗/ })).toHaveCount(0);
 });
 
 test('boot preserves a permission error until an explicit retry after access is restored', async ({ page }) => {

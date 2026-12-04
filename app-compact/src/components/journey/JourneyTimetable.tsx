@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type RefObject } from 'react';
 import { CalendarRange, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useReducedMotion } from 'motion/react';
 import { DayButton } from './DayRail';
@@ -21,16 +21,12 @@ export function JourneyTimetable({ pocket, calendarJump, schedule, selectedDate,
   const markerId = useId();
   const reduced = useReducedMotion();
   const [viewportWidth, setViewportWidth] = useState(0);
-  const [scrollLeft, setScrollLeft] = useState(0);
   const hourWidth = 42;
   const availableWidth = Math.max(1, viewportWidth - hourWidth);
   const capacity = availableWidth < 255 ? 2 : Math.max(3, Math.floor(availableWidth / 118));
   const days = useMemo(() => schedule.map(({ day, spots }) => ({ day, ...timetableLayout(spots, day) })), [schedule]);
   const columns = Math.min(Math.max(days.length, 1), capacity);
   const dayWidth = availableWidth / columns;
-  const firstVisible = Math.min(days.length - 1, Math.floor((scrollLeft + 1) / dayWidth));
-  const lastVisible = Math.min(days.length - 1, Math.ceil((scrollLeft + availableWidth - 1) / dayWidth) - 1);
-
   const blocks = days.flatMap(x => x.blocks);
   const start = Math.floor(Math.min(8 * 60, ...blocks.map(x => x.start)) / 60) * 60;
   const end = Math.ceil(Math.max(20 * 60, ...blocks.map(x => x.displayEnd)) / 60) * 60;
@@ -61,7 +57,6 @@ export function JourneyTimetable({ pocket, calendarJump, schedule, selectedDate,
     const frame = requestAnimationFrame(() => {
       lastJump.current = jump;
       grid.scrollTo({ left: day.offsetLeft - hourWidth, top: activity?.offsetTop ?? 0, behavior: 'instant' });
-      setScrollLeft(grid.scrollLeft);
     });
     return () => cancelAnimationFrame(frame);
   }, [selectedDate, calendarJump, viewportWidth, dayWidth, pocket]);
@@ -93,27 +88,14 @@ export function JourneyTimetable({ pocket, calendarJump, schedule, selectedDate,
     drag.current = null;
   }
 
-  function pageDays(direction: number) {
-    const grid = scroller.current;
-    if (!grid) return;
-    const target = Math.round(grid.scrollLeft / dayWidth) + direction * columns;
-    grid.scrollTo({ left: Math.max(0, target) * dayWidth, behavior: 'instant' });
-  }
-
   return <section className="journey-calendar" aria-label="多日行事曆">
-    {days.length > 0 && <div className="planner-calendar-pager">
-      <CalendarRange size={16} aria-hidden="true" />
-      <span>{days[firstVisible]?.day.date.slice(5).replace('-', '/')} – {days[lastVisible]?.day.date.slice(5).replace('-', '/')} · 共 {days.length} 日</span>
-      <button type="button" aria-label="上一組日子" disabled={scrollLeft < 1} onClick={() => pageDays(-1)}><ChevronLeft size={18} /></button>
-      <button type="button" aria-label="下一組日子" disabled={scrollLeft >= dayWidth * (days.length - columns) - 1} onClick={() => pageDays(1)}><ChevronRight size={18} /></button>
-    </div>}
+    {days.length > 0 && <CalendarPager scroller={scroller} schedule={schedule} dayWidth={dayWidth} columns={columns} />}
     <div ref={scroller} className="planner-grid-scroll" tabIndex={0} aria-label="可左右及上下捲動的行程時間表"
       onPointerDown={startPan} onPointerMove={pan} onPointerUp={endPan} onPointerCancel={endPan} onLostPointerCapture={endPan}
       onClickCapture={event => {
         if (event.detail > 0 && suppressClick.current) { event.preventDefault(); event.stopPropagation(); }
       }}
-      onDoubleClickCapture={event => { if (suppressClick.current) event.stopPropagation(); }}
-      onScroll={event => setScrollLeft(event.currentTarget.scrollLeft)}>
+      onDoubleClickCapture={event => { if (suppressClick.current) event.stopPropagation(); }}>
       <div className="planner-time-grid" role="group" aria-label={pocket ? '選擇行程日子' : '各日時間表'} style={{ gridTemplateColumns: `${hourWidth}px repeat(${Math.max(days.length, 1)}, ${dayWidth}px)` }}>
         <div className="planner-hour-column"><div className="planner-grid-heading">時間</div><div style={{ height: (end - start) * scale }}>{Array.from({ length: (end - start) / 60 + 1 }, (_, i) => <time key={i} style={{ top: i * 60 * scale }}>{String(((start / 60) + i + 24) % 24).padStart(2, '0')}:00{start / 60 + i >= 24 ? <small>翌日</small> : start / 60 + i < 0 && <small>前一日</small>}</time>)}</div></div>
         {days.map(({ day, blocks }) => <article key={day.date} className={`journey-calendar-day${selectedDate === day.date ? ' is-selected' : ''}`}>
@@ -133,4 +115,34 @@ export function JourneyTimetable({ pocket, calendarJump, schedule, selectedDate,
     </div>
     {!days.length && <p className="journey-empty-inline">未有每日行程。可在旅程工具匯入行程。</p>}
   </section>;
+}
+
+function CalendarPager({ scroller, schedule, dayWidth, columns }: {
+  scroller: RefObject<HTMLDivElement | null>; schedule: ScheduleDay[]; dayWidth: number; columns: number;
+}) {
+  const [scrollLeft, setScrollLeft] = useState(0);
+  useEffect(() => {
+    const grid = scroller.current;
+    if (!grid) return;
+    const update = () => setScrollLeft(grid.scrollLeft);
+    update();
+    grid.addEventListener('scroll', update, { passive: true });
+    return () => grid.removeEventListener('scroll', update);
+  }, [scroller]);
+
+  const firstVisible = Math.min(schedule.length - 1, Math.floor((scrollLeft + 1) / dayWidth));
+  const lastVisible = Math.min(schedule.length - 1, Math.ceil((scrollLeft - 1) / dayWidth + columns) - 1);
+  function pageDays(direction: number) {
+    const grid = scroller.current;
+    if (!grid) return;
+    const target = Math.round(grid.scrollLeft / dayWidth) + direction * columns;
+    grid.scrollTo({ left: Math.max(0, target) * dayWidth, behavior: 'instant' });
+  }
+
+  return <div className="planner-calendar-pager">
+    <CalendarRange size={16} aria-hidden="true" />
+    <span>{schedule[firstVisible]?.day.date.slice(5).replace('-', '/')} – {schedule[lastVisible]?.day.date.slice(5).replace('-', '/')} · 共 {schedule.length} 日</span>
+    <button type="button" aria-label="上一組日子" disabled={scrollLeft < 1} onClick={() => pageDays(-1)}><ChevronLeft size={18} /></button>
+    <button type="button" aria-label="下一組日子" disabled={scrollLeft >= dayWidth * (schedule.length - columns) - 1} onClick={() => pageDays(1)}><ChevronRight size={18} /></button>
+  </div>;
 }

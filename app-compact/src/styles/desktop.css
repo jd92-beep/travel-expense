@@ -7,29 +7,8 @@
 
 /* ---------- Shared warm-glass rail skin (≥768px) ---------- */
 @media (min-width: 768px) {
-  .compact-desktop-rail {
-    grid-template-rows: none !important;
-    display: flex !important;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 14px;
-    width: 88px !important;
-    padding: 18px 12px 16px !important;
-    background:
-      linear-gradient(165deg, rgba(255, 251, 242, .9), rgba(253, 245, 231, .74)) !important;
-    backdrop-filter: blur(18px) saturate(1.35);
-    -webkit-backdrop-filter: blur(18px) saturate(1.35);
-    border-right: 1px solid rgba(255, 255, 255, .68);
-    box-shadow:
-      10px 0 32px rgba(64, 43, 26, .10),
-      inset -1px 0 0 rgba(128, 99, 63, .10) !important;
-  }
 
   /* Retire the hard-coded pseudo footer from the old rail */
-  .compact-desktop-rail::after {
-    content: none !important;
-    display: none !important;
-  }
 
   /* Sync indicator lives solely in the rail footer from 768px up —
      rendering it in the topbar too duplicates the button (a11y + tests). */
@@ -51,11 +30,6 @@
 
 /* ---------- Full workspace (≥1100px) ---------- */
 @media (min-width: 1100px) {
-  .compact-desktop-rail {
-    width: 264px !important;
-    padding: 22px 18px 18px !important;
-    gap: 18px;
-  }
 
   /* Content column: sidebar 264 + 32 breathing room.
      [data-active-tab] bumps specificity above the lazy per-tab CSS (stats/timeline)

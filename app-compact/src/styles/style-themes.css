@@ -328,15 +328,6 @@
     rotate: -4deg;
     pointer-events: none;
   }
-  & .app-floating-dock-mobile .dock-item-scan {
-    border: 2.5px solid var(--st-ink) !important;
-    border-radius: 52% 48% 46% 54% / 50% 54% 46% 50% !important;
-    box-shadow: 3px 4px 0 var(--st-ink) !important;
-    rotate: -5deg;
-  }
-  & .app-floating-dock-mobile .dock-item-scan:active { translate: 2px 3px; box-shadow: 0 0 0 var(--st-ink) !important; }
-
-  & .compact-desktop-rail { background: #FFFEFA !important; border-right: 2px solid var(--st-ink) !important; box-shadow: none !important; }
 
   & .bar-track { border: 1.5px solid var(--st-ink); border-radius: 6px 2px 7px 3px; background: transparent !important; }
   & .scan-stamp-shutter { rotate: -3deg; }
@@ -444,23 +435,6 @@
     box-sizing: content-box;
     margin: -4px;
   }
-  & .app-floating-dock-mobile .dock-item-scan {
-    width: min(64px, calc((100vw - 52px) / 7)) !important;
-    height: min(64px, calc((100vw - 52px) / 7)) !important;
-    min-width: 0 !important;
-    min-height: 0 !important;
-    border: 0 !important;
-    background: radial-gradient(70% 70% at 35% 28%, #FFE3EE 0, #FFB4D3 70%, #F58FBB 100%) !important;
-    color: #4B3D63 !important;
-    box-shadow:
-      inset 0 3px 0 rgba(255, 255, 255, .8),
-      inset 0 -6px 12px -6px rgba(194, 69, 127, .4),
-      0 16px 26px -12px rgba(194, 69, 127, .55) !important;
-    transition: transform 300ms var(--st-ease) !important;
-  }
-  & .app-floating-dock-mobile .dock-item-scan:active { transform: scale(.88); }
-
-  & .compact-desktop-rail { background: rgba(255, 255, 255, .8) !important; border-right: 0 !important; box-shadow: 18px 0 40px -28px rgba(116, 97, 224, .5) !important; }
 
   & .bar-track { border-radius: 999px !important; background: #F1ECFF !important; box-shadow: inset 0 2px 4px rgba(116, 97, 224, .15); }
   & .bar-track > * { border-radius: 999px !important; }
@@ -561,14 +535,6 @@
     translate: 0 -3px;
   }
   & .app-floating-dock-mobile [aria-current='page']:not(.dock-item-scan) svg { color: #fff; }
-  & .app-floating-dock-mobile .dock-item-scan {
-    border: 3px solid var(--st-ink) !important;
-    border-radius: 20px !important;
-    box-shadow: 0 6px 0 var(--st-ink) !important;
-  }
-  & .app-floating-dock-mobile .dock-item-scan:active { translate: 0 5px; box-shadow: 0 1px 0 var(--st-ink) !important; }
-
-  & .compact-desktop-rail { background: #fff !important; border-right: 3px solid var(--st-ink) !important; box-shadow: none !important; }
 
   & .bar-track { border: 2.5px solid var(--st-ink) !important; border-radius: 999px !important; background: #fff !important; height: 16px !important; }
   & .bar-track > * { border-radius: 999px !important; }
@@ -678,18 +644,10 @@
     margin: -5px;
     box-sizing: content-box;
   }
-  & .app-floating-dock-mobile .dock-item-scan {
-    border: 0 !important;
-    background: linear-gradient(180deg, #B8326D, #C93A76) !important;
-    box-shadow: 0 0 0 4px #fff, 0 0 0 6px rgba(232, 140, 182, .6), 0 12px 22px -8px rgba(201, 58, 118, .6) !important;
-  }
 
   @media (prefers-reduced-motion: no-preference) {
     & .app-floating-dock-mobile [aria-current='page']:not(.dock-item-scan) svg { animation: st-kawaii-wiggle 520ms var(--st-ease) 1; }
-    & .app-floating-dock-mobile .dock-item-scan:hover { animation: st-kawaii-wiggle 520ms var(--st-ease) 1; }
   }
-
-  & .compact-desktop-rail { background: #fff !important; border-right: 2px dashed #F6B8CF !important; box-shadow: none !important; }
 
   & .bar-track { border-radius: 999px !important; background: #FFE6F0 !important; border: 1.5px dashed #EE9BC0; }
   & .bar-track > * { border-radius: 999px !important; }
@@ -867,19 +825,6 @@
     color: #0A0A0F !important;
     clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 8px 100%, 0 calc(100% - 8px));
   }
-  & .app-floating-dock-mobile .dock-item-scan {
-    border: 0 !important;
-    border-radius: 0 !important;
-    background: #FCEE0A !important;
-    color: #0A0A0F !important;
-    clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
-    box-shadow: none !important;
-    width: min(66px, calc((100vw - 16px) / 7)) !important;
-    min-width: 0 !important;
-  }
-  & .app-floating-dock-mobile .dock-item-scan:active { background: #05D9E8 !important; }
-
-  & .compact-desktop-rail { background: #0A0A12 !important; border-right: 1px solid rgba(5, 217, 232, .38) !important; box-shadow: none !important; }
 
   & .bar-track { border-radius: 0 !important; background: rgba(5, 217, 232, .1) !important; border: 1px solid rgba(5, 217, 232, .35); }
   & .bar-track > * { border-radius: 0 !important; }
@@ -1004,20 +949,10 @@
     border-top: 7px solid #FFD23F;
     pointer-events: none;
   }
-  & .app-floating-dock-mobile .dock-item-scan {
-    border-radius: 0 !important;
-    border: 0 !important;
-    background: #FFD23F !important;
-    color: #141432 !important;
-    box-shadow: inset -4px -4px 0 #C99A10, inset 4px 4px 0 #FFF0A8, 0 0 0 3px #0B0B22, 0 0 0 6px #FFFFFF !important;
-  }
-  & .app-floating-dock-mobile .dock-item-scan:active { box-shadow: inset 4px 4px 0 #C99A10, inset -4px -4px 0 #FFF0A8, 0 0 0 3px #0B0B22, 0 0 0 6px #FFFFFF !important; }
 
   @media (prefers-reduced-motion: no-preference) {
     & .app-floating-dock-mobile [aria-current='page']:not(.dock-item-scan)::before { animation: st-pixel-bob 700ms steps(2, end) infinite; }
   }
-
-  & .compact-desktop-rail { background: linear-gradient(180deg, #2C42C8, #131D66) !important; border-right: 0 !important; box-shadow: inset -3px 0 0 #FFFFFF, inset -5px 0 0 #0B1150 !important; }
 
   /* HP-bar progress: square track, segmented fill. */
   & .bar-track { border-radius: 0 !important; background: #0B1150 !important; box-shadow: 0 0 0 2px #FFFFFF; height: 12px !important; }
@@ -1139,18 +1074,6 @@
   & .app-floating-dock-mobile button:not(.dock-item-scan) { background: transparent !important; border: 0 !important; color: var(--jp-paper) !important; }
   & .app-floating-dock-mobile [aria-current='page']:not(.dock-item-scan) { color: #FFB49F !important; --kit-ico-paper: var(--jp-paper); }
   & .app-floating-dock-mobile [aria-current='page']:not(.dock-item-scan) .kit-ico { color: var(--jp-shu); }
-  & .app-floating-dock-mobile .dock-item-scan {
-    border: 0 !important;
-    border-radius: 8px !important;
-    background: var(--jp-shu) !important;
-    color: #fff !important;
-    box-shadow: inset 0 0 0 3px var(--jp-shu), inset 0 0 0 5px var(--jp-paper), 0 6px 14px -6px rgba(28, 26, 23, .6) !important;
-    rotate: -4deg;
-    --kit-ico-paper: var(--jp-shu);
-  }
-  & .app-floating-dock-mobile .dock-item-scan .kit-ico { color: var(--jp-paper); }
-
-  & .compact-desktop-rail { background: var(--jp-paper) !important; border-right: 2px solid var(--st-ink) !important; box-shadow: 6px 0 0 -3px var(--jp-indigo) !important; --kit-ico-paper: var(--jp-paper); }
 }
 
 /* ============================================================ 韓屋丹青 · korea */
@@ -1257,16 +1180,6 @@
   & .app-floating-dock-mobile button:not(.dock-item-scan) .kit-ico { color: var(--kit-ico-tile); }
   & .app-floating-dock-mobile [aria-current='page']:not(.dock-item-scan) { color: #FFE39A !important; }
   & .app-floating-dock-mobile [aria-current='page']:not(.dock-item-scan) .kit-ico { color: var(--ko-green); }
-  & .app-floating-dock-mobile .dock-item-scan {
-    border: 0 !important;
-    background:
-      radial-gradient(circle, var(--ko-red) 0 60%, transparent 61%),
-      conic-gradient(var(--ko-green) 0 25%, var(--ko-yellow) 0 50%, var(--ko-blue) 0 75%, #FFFDF8 0) !important;
-    color: #fff !important;
-    box-shadow: 0 8px 18px -8px rgba(0, 0, 0, .6) !important;
-  }
-
-  & .compact-desktop-rail { background: #FFFDF8 !important; border-right: 1px solid rgba(38, 34, 30, .14) !important; box-shadow: inset -6px 0 0 -2px var(--ko-red), inset -8px 0 0 -2px var(--ko-yellow) !important; }
 }
 
 /* Quiet styles: native fonts, static surfaces, and the existing component geometry. */

@@ -88,7 +88,7 @@ for (const [profileIndex, theme] of profiles.entries()) {
         await expect(page.locator('.sync-status-indicator')).toHaveCount(1);
         const indicator = page.locator('.journey-topbar .sync-status-indicator');
         await expect(indicator).toHaveCount(1);
-        await expect(indicator).not.toHaveText(/Sync error|Pushing|Pulling/);
+        await expect(indicator).not.toHaveText(/同步失敗|上傳中|下載中/);
         await expect(page.getByText('Synthetic stale offline error', { exact: false })).toHaveCount(0);
         const routeMotion = await page.locator('.compact-route').evaluate(element => ({
           duration: parseFloat(getComputedStyle(element).animationDuration),

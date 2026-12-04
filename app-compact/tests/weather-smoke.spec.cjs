@@ -219,7 +219,26 @@ test('Japan place and date selections use the matching JMA office and nearest re
   await expect(page.locator('.wx-hours time').first()).toHaveAttribute('datetime', `${TOMORROW}T08:00`);
   expect(jmaCalls.some((url) => url.endsWith('/230000.json'))).toBe(true);
   expect(jmaCalls.some((url) => url.endsWith('/200000.json'))).toBe(true);
-  expect(modelCalls.every((request) => new URL(request.url()).searchParams.get('models') === 'jma_seamless')).toBe(true);
+  // JMA model owns the hourly forecast; the only other model request is the general trip outlook (rain % and days 11–16).
+  const models = modelCalls.map((request) => new URL(request.url()).searchParams.get('models'));
+  expect(models).toContain('jma_seamless');
+  expect(models.every((model) => model === 'jma_seamless' || model === null)).toBe(true);
+});
+
+test('JMA model hours borrow only rain probability from the general model, with attribution', async ({ page }) => {
+  await seed(page, [day('名古屋', 'JP', 'Asia/Tokyo')]);
+  await routeJma(page, { observations: false });
+  await routeModel(page, (url) => {
+    const data = modelFixture({ timezone: 'Asia/Tokyo' });
+    if (url.searchParams.has('models')) data.hourly.precipitation_probability = data.hourly.time.map(() => null);
+    else data.hourly.temperature_2m = data.hourly.time.map(() => -40);
+    return data;
+  });
+  await openWeather(page);
+  await expect(page.locator('.wx-forecast-credit')).toContainText('JMA 模型 · Open-Meteo');
+  await expect(page.getByRole('button', { name: /^13:00 預報/ })).toContainText('42%');
+  await expect(page.locator('.wx-hours')).not.toContainText('-40');
+  await expect(page.locator('.wx-provenance')).toContainText('降雨機率來自 Open-Meteo 綜合模型');
 });
 
 test('JMA daily-only bulletin never invents hourly temperatures or rain percentages', async ({ page }) => {
@@ -502,7 +521,7 @@ for (const viewport of [{ width: 344, height: 844 }, { width: 1280, height: 900 
     }
     await openThemePanel();
     const themes = await page.locator('input[name="app-theme"]:not([value="auto"])').evaluateAll(inputs => inputs.map(input => input.value));
-    expect(themes).toHaveLength(25);
+    expect(themes).toHaveLength(27);
     const nav = page.getByLabel('主要分頁');
     async function capture(theme, surface) {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${theme}/${surface} overflow`).toBe(true);

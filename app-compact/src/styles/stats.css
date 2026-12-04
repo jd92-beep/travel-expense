@@ -1086,8 +1086,8 @@
   align-self: start;
 }
 
-.stats-tab.stats-cockpit .preview-budget-total span,
-.stats-tab.stats-cockpit .preview-budget-row span {
+.stats-tab.stats-cockpit .preview-budget-total > span,
+.stats-tab.stats-cockpit .preview-budget-row > span {
   display: block;
   margin-bottom: 5px;
   color: #3c4047;
@@ -1411,8 +1411,8 @@
     padding: 9px 0 !important;
   }
 
-  .stats-tab.stats-cockpit .preview-budget-total span,
-  .stats-tab.stats-cockpit .preview-budget-row span {
+  .stats-tab.stats-cockpit .preview-budget-total > span,
+  .stats-tab.stats-cockpit .preview-budget-row > span {
     margin-bottom: 3px;
     font-size: 12px !important;
   }
@@ -1703,8 +1703,8 @@
     line-height: 1.14 !important;
   }
 
-  .app-shell--stats .stats-tab.stats-cockpit .preview-budget-total span,
-  .app-shell--stats .stats-tab.stats-cockpit .preview-budget-row span {
+  .app-shell--stats .stats-tab.stats-cockpit .preview-budget-total > span,
+  .app-shell--stats .stats-tab.stats-cockpit .preview-budget-row > span {
     font-size: clamp(12px, .9vw, 14px) !important;
   }
 
@@ -1932,8 +1932,8 @@
     padding: 5px 0 !important;
   }
 
-  .stats-tab.stats-cockpit .preview-budget-total span,
-  .stats-tab.stats-cockpit .preview-budget-row span {
+  .stats-tab.stats-cockpit .preview-budget-total > span,
+  .stats-tab.stats-cockpit .preview-budget-row > span {
     margin-bottom: 2px !important;
     font-size: 9px !important;
   }

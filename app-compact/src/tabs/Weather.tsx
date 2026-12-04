@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, ArrowUpRight, CalendarDays, Check, CloudSun, Droplets, LocateFixed, MapPin, RefreshCw, ShieldCheck, Thermometer, Umbrella, Wind } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpRight, CalendarDays, Check, CloudSun, Droplets, LocateFixed, MapPin, RefreshCw, Shirt, ShieldCheck, Snowflake, Sun, SunMedium, Thermometer, Umbrella, Wind, type LucideIcon } from 'lucide-react';
 import { WeatherIcon } from '../components/WeatherIcon';
 import { activeTrip } from '../domain/trip/normalize';
 import { getItinerary } from '../lib/domain';
 import type { AppState, ItineraryDay } from '../lib/types';
 import { OFFICIAL_WEATHER_SERVICES, resolveCoordsForDay, uniqueWeatherLocations, weatherLabel, weatherLocalTime, weatherLocationKey, weatherTimezone, type WeatherCoord, type WeatherHour, type WeatherReport, type WeatherSource } from '../lib/weather';
 import { useWeatherReport } from '../lib/weather/useWeatherReport';
+import { daysAhead, FORECAST_DAYS, forecastOpensOn, useTripOutlook } from '../lib/weather/outlook';
+import { weatherTips, type WeatherTipId } from '../lib/weather/tips';
 import { requestCurrentWeatherLocation, type CurrentWeatherLocation } from '../lib/weather/currentLocation';
 import '../styles/weather.css';
 
@@ -15,6 +17,10 @@ function dayLabel(date: string): string {
   const parsed = new Date(`${date}T12:00:00Z`);
   return Number.isFinite(parsed.getTime()) ? new Intl.DateTimeFormat('zh-HK', { month: 'short', day: 'numeric', weekday: 'short', timeZone: 'UTC' }).format(parsed) : date;
 }
+
+const TIP_ICONS: Record<WeatherTipId, LucideIcon> = { snow: Snowflake, rain: Umbrella, cold: Thermometer, heat: Sun, wind: Wind, swing: Shirt, uv: SunMedium };
+const monthDay = (date: string) => date.slice(5).replace('-', '/');
+const weekday = (date: string) => new Intl.DateTimeFormat('zh-HK', { weekday: 'short', timeZone: 'UTC' }).format(new Date(`${date}T12:00:00Z`));
 
 function timestamp(at: string | number | undefined, zone: string): string {
   return at ? weatherLocalTime(at, zone).replace('T', ' ') || '時間未提供' : '時間未提供';
@@ -139,6 +145,9 @@ export function Weather({ state }: { state: AppState }) {
   const date = dateChoice === 'today' ? weatherLocalTime(clock, zone).slice(0, 10) : dateChoice;
   const locationNeedsZone = coord?.origin === 'device-location' && !coord.timezone;
   const { report, busy, error, refresh } = useWeatherReport(locationNeedsZone ? undefined : coord, date, state);
+  const outlook = useTripOutlook(itinerary, !busy);
+  const ahead = daysAhead(date, weatherLocalTime(clock, zone).slice(0, 10));
+  const tips = report ? weatherTips(report) : [];
   const [hourChoice, setHourChoice] = useState('');
   const localNow = weatherLocalTime(clock, report?.timezone || zone);
   // Default to the same clock hour on the selected day (today: the hour in progress).
@@ -185,8 +194,19 @@ export function Weather({ state }: { state: AppState }) {
     <div className="wx-planner">
       <div className="wx-trip-label"><CalendarDays size={16} aria-hidden="true" /><span>{trip.name || '我的旅程'}</span><span>{itinerary.length} 日行程</span></div>
       <div className="wx-date-rail" ref={dateRailRef} role="group" aria-label="選擇天氣日期" tabIndex={0}>
-        <button type="button" className="wx-date wx-date-today" aria-pressed={dateChoice === 'today'} onClick={() => selectDate('today')}><span>所選地點</span><strong>今日</strong><small>當地日期</small></button>
-        {itinerary.map((day: ItineraryDay) => <button type="button" className="wx-date" key={day.dayId || day.date} aria-pressed={dateChoice === day.date} onClick={() => selectDate(day.date)} aria-label={`Day ${day.day} ${day.date}`}><span>Day {day.day}</span><strong>{day.date.slice(5).replace('-', '/')}</strong><small>{day.date < today ? '已過日期' : day.date === today ? '今日' : dayLabel(day.date).split('（')[1]?.replace('）', '') || day.region}</small></button>)}
+        <button type="button" className="wx-date wx-date-today" aria-pressed={dateChoice === 'today'} onClick={() => selectDate('today')} aria-label={`目的地今日 ${today}`}><span>即時</span><strong>今日</strong><small>{monthDay(today)} 當地</small></button>
+        {itinerary.map((day: ItineraryDay) => {
+          // The selected day shows the same numbers as the report below it.
+          const wx = day.date === date && daily ? daily : outlook[day.date];
+          const until = daysAhead(day.date, today);
+          const note = until < 0 ? '已過' : until >= FORECAST_DAYS ? `${monthDay(forecastOpensOn(day.date))} 開放` : until === 0 ? '今日' : weekday(day.date);
+          const summary = wx ? `，${weatherLabel(wx.code)}，最高 ${value(wx.max, ' 度')}，最低 ${value(wx.min, ' 度')}${wx.rain == null ? '' : `，降雨機率 ${value(wx.rain, '%')}`}` : '';
+          return <button type="button" className="wx-date" key={day.dayId || day.date} aria-pressed={dateChoice === day.date} onClick={() => selectDate(day.date)} aria-label={`Day ${day.day} ${day.date}${summary}`}>
+            <span>Day {day.day}</span><strong>{monthDay(day.date)}</strong>
+            {wx && <span className="wx-date-outlook" aria-hidden="true"><WeatherIcon code={wx.code} size={20} /><b>{value(wx.max, '°')}</b><i>{value(wx.min, '°')}</i></span>}
+            <small>{note}{wx?.rain != null && wx.rain >= 30 && <em><Droplets size={9} aria-hidden="true" />{value(wx.rain, '%')}</em>}</small>
+          </button>;
+        })}
       </div>
       <div className="wx-places" role="group" aria-label="選擇預報地點">
         {coords.map((place, index) => <button type="button" key={`${weatherLocationKey(place)}:${index}`} aria-pressed={place === coord} onClick={() => selectLocation(place)}><MapPin size={14} aria-hidden="true" />{place.label}{place === coord && <Check size={14} aria-hidden="true" />}</button>)}
@@ -200,7 +220,7 @@ export function Weather({ state }: { state: AppState }) {
       : locationNeedsZone ? <div className="wx-state" role="status"><MapPin size={32} aria-hidden="true" /><h2>未能確認當地時區</h2><p>請重新定位或選擇行程地點，以取得正確日期的預報。</p></div>
       : geocoding && coord.missing ? <div className="wx-state" role="status"><MapPin size={32} aria-hidden="true" /><h2>確認目的地中…</h2></div>
       : coord.missing ? <div className="wx-state" role="status"><MapPin size={32} aria-hidden="true" /><h2>未能確認「{coord.label}」的位置</h2><p>請在行程加入城市及國家，或有效的經緯度；未確認地點前不會顯示其他城市天氣。</p></div>
-      : error ? <div className="wx-state" role="status"><CloudSun size={32} aria-hidden="true" /><h2>此日期暫無預報</h2><p>{error}</p><button type="button" onClick={dateChoice === 'today' ? refresh : () => selectDate('today')}>{dateChoice === 'today' ? '重試連線' : '查看目的地今日天氣'}</button></div>
+      : error ? <div className="wx-state" role="status"><CloudSun size={32} aria-hidden="true" /><h2>{ahead >= FORECAST_DAYS ? '預報尚未開放' : ahead < 0 ? '日期已過' : '此日期暫無預報'}</h2><p>{error}</p><button type="button" onClick={dateChoice === 'today' ? refresh : () => selectDate('today')}>{dateChoice === 'today' ? '重試連線' : '查看目的地今日天氣'}</button></div>
       : !report ? <div className="wx-state wx-loading" role="status"><CloudSun size={36} aria-hidden="true" /><h2>正在接收氣象資料</h2><p>{coord.label} · {dayLabel(date)}</p></div>
       : <>
         <section className="wx-overview" aria-labelledby="wx-place-heading">
@@ -211,11 +231,13 @@ export function Weather({ state }: { state: AppState }) {
           <div className="wx-overview-foot">{observation ? <><SourceLink source={observation.source} /><span>{observation.station} · {timestamp(observation.observedAt, report.timezone)}</span></> : <><span>{currentHour ? `${currentHour.time.slice(11)} 預報 · 非實測` : '未有測站觀測'}</span>{report.hourlySource && <SourceLink source={report.hourlySource} />}</>}</div>
         </section>
 
+        {tips.length > 0 && <section className="wx-tips" aria-labelledby="wx-tips-heading"><h2 id="wx-tips-heading">出行提示</h2><ul>{tips.map((tip) => { const Icon = TIP_ICONS[tip.id]; return <li key={tip.id} data-tip={tip.id}><Icon size={17} aria-hidden="true" /><span>{tip.text}</span></li>; })}</ul></section>}
+
         <Forecast report={report} selectedHour={selectedHour} onHour={setHourChoice} />
 
-        {daily && <section className="wx-bulletin" aria-label="每日氣象摘要"><div className="wx-bulletin-heading"><ShieldCheck size={19} aria-hidden="true" /><h2>{daily.source.official ? '官方氣象摘要' : '每日預報摘要'}</h2></div><p>{daily.text || weatherLabel(daily.code)}</p>{daily.wind && <p className="wx-bulletin-wind"><Wind size={15} aria-hidden="true" />{daily.wind}</p>}{daily.significantRain && <p>顯著降雨概率：{daily.significantRain}</p>}<SourceLink source={daily.source} />{daily.source.issuedAt && <small>發布：{timestamp(daily.source.issuedAt, report.timezone)}</small>}</section>}
+        {daily && <section className="wx-bulletin" aria-label="每日氣象摘要"><div className="wx-bulletin-heading"><ShieldCheck size={19} aria-hidden="true" /><h2>{daily.source.official ? '官方氣象摘要' : '每日預報摘要'}</h2></div><p>{daily.text || weatherLabel(daily.code)}</p>{daily.wind && <p className="wx-bulletin-wind"><Wind size={15} aria-hidden="true" />{daily.wind}</p>}{daily.significantRain && <p>顯著降雨概率：{daily.significantRain}</p>}{daily.rain != null && <p>全日降雨機率最高 {value(daily.rain, '%')}{daily.min != null && daily.max != null ? ` · 氣溫 ${value(daily.min, '°')} 至 ${value(daily.max, '°')}` : ''}</p>}<SourceLink source={daily.source} />{daily.source.issuedAt && <small>發布：{timestamp(daily.source.issuedAt, report.timezone)}</small>}</section>}
 
-        <section className="wx-provenance" aria-label="天氣資料來源與有效時間"><div className="wx-section-heading"><h2>資料來源</h2><ShieldCheck size={19} aria-hidden="true" /></div><p>擷取時間 {timestamp(report.fetchedAt, report.timezone)} · 所有時段以目的地時區顯示。</p>{report.notices.map((notice) => <p key={notice}>{notice}</p>)}<p>「—」代表來源未提供；觀測、每日及逐時預報各自保留來源。最新警報請以當地官方公布為準。</p>{service && <a href={service.url} target="_blank" rel="noopener noreferrer">查看 {service.name} 官方天氣及警報 <ArrowUpRight size={15} aria-hidden="true" /><span className="sr-only">（新分頁）</span></a>}<a href="https://open-meteo.com/en/licence" target="_blank" rel="noopener noreferrer" className="wx-license">Open-Meteo / GeoNames 資料及授權</a></section>
+        <details className="wx-provenance" aria-label="天氣資料來源與有效時間" open={report.stale || undefined}><summary className="wx-section-heading"><h2>資料來源及說明</h2><ShieldCheck size={19} aria-hidden="true" /></summary><p>擷取時間 {timestamp(report.fetchedAt, report.timezone)} · 所有時段以目的地時區顯示。</p>{report.notices.map((notice) => <p key={notice}>{notice}</p>)}<p>「—」代表來源未提供；觀測、每日及逐時預報各自保留來源。最新警報請以當地官方公布為準。</p>{service && <a href={service.url} target="_blank" rel="noopener noreferrer">查看 {service.name} 官方天氣及警報 <ArrowUpRight size={15} aria-hidden="true" /><span className="sr-only">（新分頁）</span></a>}<a href="https://open-meteo.com/en/licence" target="_blank" rel="noopener noreferrer" className="wx-license">Open-Meteo / GeoNames 資料及授權</a></details>
       </>}
   </div>;
 }

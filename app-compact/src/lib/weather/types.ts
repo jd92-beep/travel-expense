@@ -48,6 +48,8 @@ export interface WeatherDay {
   min?: number;
   max?: number;
   code?: number;
+  /** Highest hourly precipitation probability of the day, in %. */
+  rain?: number;
   text?: string;
   wind?: string;
   /** HKO's categorical probability of significant rain, not hourly rain %. */

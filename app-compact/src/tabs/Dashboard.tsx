@@ -1127,7 +1127,7 @@ export function Dashboard({
             <div className="text-center py-8 text-slate-400">
               <MapPin size={24} className="mx-auto mb-2 opacity-50" />
               <p className="text-sm font-medium">今日未有行程安排</p>
-              <p className="text-xs mt-1">可喺 Timeline 或 Settings 新增行程</p>
+              <p className="text-xs mt-1">可喺「行程」或「設定」新增行程</p>
             </div>
           )}
           {displaySpots.map((spot, idx) => {
@@ -1479,7 +1479,7 @@ export function Dashboard({
                   )}
                   {newTripStartDate && newTripEndDate && (
                     <div className="bg-[#6D5643]/5 border border-[#6D5643]/10 px-4 py-2.5 rounded-xl flex items-center justify-between text-xs text-[#6D5643] font-bold">
-                      <span>📅 計算天數 (Duration)</span>
+                      <span>📅 計算天數</span>
                       <span>{calculatedDuration} 天</span>
                     </div>
                   )}
@@ -1489,7 +1489,7 @@ export function Dashboard({
               {wizardStep === 3 && (
                 <div className="flex flex-col gap-3.5 animate-slide-in">
                   <div className="flex flex-col gap-1">
-                    <label className="text-xs font-bold text-slate-500">旅程總預算 (Budget)</label>
+                    <label className="text-xs font-bold text-slate-500">旅程總預算</label>
                     <input
                       type="number"
                       min="0"
@@ -1664,7 +1664,7 @@ export function ReceiptRow({
         <span className="receipt-main min-w-0 flex-1 flex flex-col justify-center gap-0.5">
           <strong className="flex items-center gap-1.5 min-w-0 text-slate-800 font-bold text-[14px] leading-snug">
             <span className="flex items-center gap-1 min-w-0 flex-1 flex-wrap">
-              {isPendingReceipt(receipt) && <span className="text-[10px] bg-amber-100 text-amber-800 font-bold px-1.5 py-0.5 rounded-md shrink-0">⏳ pending</span>}
+              {isPendingReceipt(receipt) && <span className="text-[10px] bg-amber-100 text-amber-800 font-bold px-1.5 py-0.5 rounded-md shrink-0">⏳ 待確認</span>}
               {beneficiary && <span className="text-[10px] bg-pink-100 text-pink-800 font-bold px-1.5 py-0.5 rounded-md shrink-0">代付</span>}
               <button type="button" className="line-clamp-2 break-all whitespace-normal text-left bg-transparent border-none p-0" aria-label={`開啟紀錄：${displayStore(receipt)}`}>{displayStore(receipt)}</button>
             </span>

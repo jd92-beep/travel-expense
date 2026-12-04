@@ -187,14 +187,14 @@ test('Sync error indicator is clickable and retries sync', async ({ page }) => {
   await page.goto(`${APP_ORIGIN}/travel-expense/compact/`);
 
   // The queued item auto-pushes ~3s after boot (autoSync debounce) and hits the stubbed 403.
-  await expect(page.getByRole('button', { name: /Sync error/ })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole('button', { name: /同步失敗/ })).toBeVisible({ timeout: 10_000 });
   await expect.poll(async () => {
-    const retry = page.getByRole('button', { name: /Sync error/ });
+    const retry = page.getByRole('button', { name: /同步失敗/ });
     if (!(await retry.isVisible().catch(() => false))) return true;
     await retry.evaluate((button) => button.click()).catch(() => undefined);
-    return !(await page.getByRole('button', { name: /Sync error/ }).isVisible().catch(() => false));
+    return !(await page.getByRole('button', { name: /同步失敗/ }).isVisible().catch(() => false));
   }, { timeout: 10_000 }).toBe(true);
-  await expect(page.locator('.sync-status-indicator')).not.toContainText('Sync error');
+  await expect(page.locator('.sync-status-indicator')).not.toContainText('同步失敗');
 });
 
 test('Console surfaces failed queue items before another backend retry', async ({ page }) => {
@@ -238,15 +238,15 @@ test('Console surfaces failed queue items before another backend retry', async (
   });
 
   await page.goto(`${APP_ORIGIN}/travel-expense/compact/#settings`);
-  await expect(page.getByRole('button', { name: /Sync error.*1 failed/ })).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByLabel('Compact travel readiness')).toContainText('同步佇列 · 1 failed');
+  await expect(page.getByRole('button', { name: /同步失敗.*1 筆失敗/ })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByLabel('Compact travel readiness')).toContainText('同步佇列 · 1 筆失敗');
   const queueInspector = page.getByRole('region', { name: 'Sync Queue Inspector' });
   await expect(queueInspector).toContainText('1 active');
   await expect(queueInspector).toContainText('receipt · create · error');
 
-  await page.getByRole('button', { name: /Sync error.*1 failed/ }).click();
+  await page.getByRole('button', { name: /同步失敗.*1 筆失敗/ }).click();
   await expect.poll(async () => page.getByLabel('Compact travel readiness').innerText()).not.toContain('failed');
-  await expect(page.getByRole('button', { name: /Sync error/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /同步失敗/ })).toHaveCount(0);
 });
 
 test('Account switch watchdog keeps Compact console scoped to the active backend account', async ({ page }) => {
@@ -394,7 +394,7 @@ test('Compact PWA readiness strip surfaces queue, install, update, cache, and mo
   const readiness = page.getByLabel('Compact travel readiness');
   await expect(readiness).toBeVisible();
   await expect(readiness).toContainText('已連線');
-  await expect(readiness).toContainText('同步佇列 · 1 pending');
+  await expect(readiness).toContainText('同步佇列 · 1 筆待上傳');
 
   await page.evaluate(() => {
     const event = new Event('beforeinstallprompt');

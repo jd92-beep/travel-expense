@@ -21,6 +21,7 @@ export type ThemeDefinition = {
     | 'neon-grid' | 'confetti-radial' | 'union-stripe' | 'aurora-bands' | 'papel-picado'
     | 'pigment-splash' | 'parade-float'
     | 'notebook-ruled' | 'cloud-puff' | 'toy-room' | 'polka-sticker' | 'hud-scan' | 'pixel-field'
+    | 'nile-frieze' | 'ink-wash'
     | 'seigaiha-print' | 'hanok-lattice' | 'ledger' | 'blueprint' | 'terrace' | 'pocket_planner' | 'alpine_postcard';
   /** Functional accents: Scan CTA, Weather sky, Timeline rail, Stats emphasis. */
   functional: { scan: string; weather: string; timeline: string; stats: string };
@@ -144,6 +145,26 @@ export const TRIP_THEMES: Record<AppThemeKey, ThemeDefinition> = {
     region: { label: '印度', motif: '灑紅 · 香料 · 紫橙' },
     functional: { scan: '#BF360C', weather: '#5B21B6', timeline: '#E91E63', stats: '#7C4DFF' },
     motion: { ambient: true, duration: '16s' }, chrome: { themeColor: '#fff3e6', statusBarStyle: 'dark' },
+  },
+  egypt_nile: {
+    id: 'egypt_nile', label: 'Egypt Nile', selectorLabel: '埃及尼羅河', scheme: 'light',
+    typography: { body: '"Avenir Next", "Noto Sans TC", ui-sans-serif, system-ui, sans-serif', display: '"Noto Serif TC", Georgia, "Palatino", serif' },
+    colors: { canvas: '#F6EBD6', canvasMid: '#F1E1C4', canvasEnd: '#E9D4AF', surface: '#FBF4E6', card: '#FFFBF2', text: '#2B1E12', muted: '#6B5640', border: 'rgba(43, 30, 18, .22)', focus: '#1D4F91', accent: '#1D4F91', onAccent: '#FFFFFF', red: '#A8482A', blue: '#1D4F91', gold: '#B8862B', green: '#2F6B4F', brown: '#7A5636' },
+    status: { info: '#1D4F91', success: '#2F6B4F', warning: '#835700', danger: '#A33A20' },
+    chart: ['#1D4F91', '#C8962E', '#B5532A', '#2A7F78'], art: 'nile-frieze',
+    region: { label: '埃及', motif: '尼羅河 · 金字塔 · 青金石' },
+    functional: { scan: '#1D4F91', weather: '#1D4F91', timeline: '#A8482A', stats: '#B8862B' },
+    motion: { ambient: false, duration: '22s' }, chrome: { themeColor: '#f6ebd6', statusBarStyle: 'dark' },
+  },
+  china_shanshui: {
+    id: 'china_shanshui', label: 'Shan-shui Ink', selectorLabel: '山水水墨', scheme: 'light',
+    typography: { body: '"Noto Serif TC", "Songti TC", Georgia, serif', display: '"Noto Serif TC", "Songti TC", Georgia, serif' },
+    colors: { canvas: '#F4F1EA', canvasMid: '#EEEAE0', canvasEnd: '#E6E1D5', surface: '#FAF8F3', card: '#FFFEFA', text: '#1E1E1C', muted: '#5C5952', border: 'rgba(30, 30, 28, .2)', focus: '#9E2B25', accent: '#9E2B25', onAccent: '#FFFFFF', red: '#9E2B25', blue: '#3B5266', gold: '#9A7B3F', green: '#4E6B57', brown: '#6B5440' },
+    status: { info: '#3B5266', success: '#3E6B4F', warning: '#7F5A12', danger: '#9E2B25' },
+    chart: ['#2F2F2D', '#9E2B25', '#6F8270', '#A88A4E'], art: 'ink-wash',
+    region: { label: '中國', motif: '山水 · 宣紙 · 朱印' },
+    functional: { scan: '#9E2B25', weather: '#3B5266', timeline: '#9E2B25', stats: '#3B5266' },
+    motion: { ambient: false, duration: '24s' }, chrome: { themeColor: '#f4f1ea', statusBarStyle: 'dark' },
   },
   brazil_carnival: {
     id: 'brazil_carnival', label: 'Brazil Carnival', selectorLabel: '巴西嘉年華', scheme: 'dark',

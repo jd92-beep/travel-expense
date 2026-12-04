@@ -4,6 +4,11 @@ const fs = require('node:fs/promises');
 const APP_ORIGIN = process.env.COMPACT_TEST_ORIGIN || 'http://localhost:8903';
 test.use({ viewport: { width: 375, height: 667 }, reducedMotion: 'reduce' });
 
+// The shared fixture opens on the first day in Nagoya, independently of the host date.
+test.beforeEach(async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-03T02:00:00Z'));
+});
+
 async function install(page, theme = 'auto', viewer = false, dayCount = 2) {
   await page.route('**/secrets.local.js', route => route.fulfill({ contentType: 'application/javascript', body: 'window.DEV_SECRETS = {};' }));
   await page.addInitScript(({ theme, viewer, dayCount }) => {

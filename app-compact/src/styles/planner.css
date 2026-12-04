@@ -44,7 +44,7 @@ html:root[data-app-theme] .journey-shell .journey-planner-tabs { display: grid; 
 html:root[data-app-theme] .journey-shell .journey-planner-tabs button { min-height: 44px; justify-content: center; background: transparent; color: var(--journey-ink); border: 0; border-radius: 8px; margin: 0; font-size: 14px; }
 html:root[data-app-theme] .journey-shell .journey-planner-tabs button[aria-pressed='true'] { background: var(--journey-surface); color: var(--journey-ink); box-shadow: none; }
 html:root[data-app-theme] .journey-shell .journey-planner-actions { margin-bottom: 10px; gap: 8px; }
-html:root[data-app-theme] .journey-shell .timeline-day { padding: 0 !important; border: 1.5px solid var(--planner-outline) !important; border-radius: 14px !important; background: var(--journey-surface) !important; overflow: hidden; margin-bottom: 16px !important; }
+html:root[data-app-theme] .journey-shell .timeline-day { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; padding: 0 !important; border: 1.5px solid var(--planner-outline) !important; border-radius: 14px !important; background: var(--journey-surface) !important; overflow: hidden; margin-bottom: 16px !important; }
 html:root[data-app-theme] .journey-shell .timeline-day-head { padding: 14px !important; background: var(--planner-warm); align-items: center; }
 html:root[data-app-theme] .journey-shell .timeline-day-title h2 { font-size: 20px !important; }
 html:root[data-app-theme] .journey-shell .timeline-day-date-primary { font-size: 12px !important; margin: 0 0 4px; }
@@ -398,13 +398,13 @@ html:root[data-app-theme] .journey-shell .timeline-event .mini:active { transfor
 .journey-cover img:not(.is-loaded) { opacity: 0; filter: blur(10px); }
 .journey-cover { background: color-mix(in srgb, var(--journey-tint) 80%, var(--journey-surface)); }
 @media (prefers-reduced-motion: no-preference) {
-  .planner-day-enter .planner-stop-group .schedule-stop-card { animation: planner-card-rise 460ms cubic-bezier(.16,1,.3,1) both; }
+  .planner-day-enter .planner-stop-group .schedule-stop-card { animation: planner-card-rise 460ms cubic-bezier(.16,1,.3,1) backwards; }
   .planner-day-enter .planner-stop-group:nth-child(2) .schedule-stop-card { animation-delay: 50ms; }
   .planner-day-enter .planner-stop-group:nth-child(3) .schedule-stop-card { animation-delay: 100ms; }
   .planner-day-enter .planner-stop-group:nth-child(4) .schedule-stop-card { animation-delay: 150ms; }
   .planner-day-enter .planner-stop-group:nth-child(5) .schedule-stop-card { animation-delay: 200ms; }
   .planner-day-enter .planner-stop-group:nth-child(n+6) .schedule-stop-card { animation-delay: 250ms; }
-  .journey-booking-grid > * { animation: planner-card-rise 460ms cubic-bezier(.16,1,.3,1) both; }
+  .journey-booking-grid > * { animation: planner-card-rise 460ms cubic-bezier(.16,1,.3,1) backwards; }
   .journey-booking-grid > :nth-child(2) { animation-delay: 70ms; }
   .journey-booking-grid > :nth-child(n+3) { animation-delay: 140ms; }
   .planner-map { animation: planner-day-enter 300ms cubic-bezier(.16,1,.3,1); }

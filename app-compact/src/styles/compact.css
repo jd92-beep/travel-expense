@@ -99,26 +99,6 @@ body {
   height: 18px;
 }
 
-.app-floating-dock-mobile .dock-item-scan {
-  z-index: 3;
-  width: 52px;
-  height: 52px;
-  min-width: 52px;
-  min-height: 52px;
-  margin-top: -20px;
-  border: 2px solid rgba(255,255,255,.92) !important;
-  background:
-    radial-gradient(circle at 30% 22%, rgba(255,255,255,.38), transparent 32%),
-    linear-gradient(135deg, #d94a62, #a83030) !important;
-  color: white !important;
-  box-shadow: 0 12px 24px rgba(194, 59, 94, .36), inset 0 1px 0 rgba(255,255,255,.35) !important;
-}
-
-.app-floating-dock-mobile .dock-item-scan svg {
-  width: 22px;
-  height: 22px;
-}
-
 .app-floating-dock-mobile [aria-current="page"]:not(.dock-item-scan) {
   background: rgba(24, 57, 92, .08) !important;
   border-color: rgba(24, 57, 92, .14) !important;
@@ -193,10 +173,6 @@ body {
     max-width: 44px !important;
     min-height: 34px !important;
     padding-inline: 0 !important;
-  }
-
-  .app-floating-dock-mobile .dock-item-scan {
-    max-width: 48px !important;
   }
 
   .app-shell {
@@ -354,10 +330,6 @@ body {
   background: linear-gradient(180deg, transparent, #FFF, var(--compact-gold), transparent) !important;
 }
 
-.timeline-rail-border-beam {
-  display: none !important;
-}
-
 /* Traditional Hanging Japanese Calendar Widget */
 .timeline-preview-date-badge {
   display: flex !important;
@@ -485,15 +457,6 @@ body {
   }
 
   /* 2. 顯示並硬化桌機左側側邊導航欄 */
-  .compact-desktop-rail {
-    display: grid !important;
-    position: fixed !important;
-    inset: 0 auto 0 0 !important;
-    z-index: 60 !important;
-    width: 76px !important;
-    background: #12385d !important;
-    box-shadow: 12px 0 30px rgba(18, 56, 93, .18) !important;
-  }
 
   /* 3. 隱藏 Dashboard.tsx 自帶的重複標題 switcher，避免 Double Header 冗餘 */
 
@@ -524,9 +487,6 @@ body {
 /* ========== 📱 手機端 (Mobile) 極致視覺與排版硬化 ========== */
 @media (max-width: 767px) {
   /* 1. 隱藏桌機專屬側邊導航與頂欄 */
-  .compact-desktop-rail {
-    display: none !important;
-  }
 
   /* 2. 顯示手機端底部固定 Dock 導航與 Header */
   .fixed-tab-bar {

@@ -123,16 +123,16 @@ function receiptHealthMarkers(
   photoSrc?: string,
 ): ReceiptHealthMarker[] {
   const markers: ReceiptHealthMarker[] = [];
-  if (isPendingReceipt(receipt)) markers.push({ key: 'pending', label: 'pending', tone: 'warning' });
-  if (receipt.sourceId && sourceIdCounts[receipt.sourceId] > 1) markers.push({ key: 'duplicate', label: 'duplicate', tone: 'danger' });
-  if (isReceiptPhotoExpected(receipt) && !photoSrc) markers.push({ key: 'photo-missing', label: 'photo missing', tone: 'warning' });
-  if (receiptHasLargePhoto(receipt)) markers.push({ key: 'photo-large', label: 'photo large', tone: 'warning' });
-  if (receiptPhotoNeedsSync(receipt)) markers.push({ key: 'photo-unsynced', label: 'photo unsynced', tone: 'info' });
-  if (receipt.ledgerSyncStatus === 'notion_failed') markers.push({ key: 'notion-failed', label: 'notion sync failed', tone: 'warning' });
-  if (receiptHasTrueConflict(receipt, failedIndex)) markers.push({ key: 'sync-conflict', label: 'sync conflict', tone: 'danger' });
-  else if (receiptHasSyncConflict(receipt, failedIndex)) markers.push({ key: 'sync-failed', label: 'sync failed', tone: 'warning' });
-  if ((receipt.supabaseId || receipt.notionPageId) && !receipt.sourceId) markers.push({ key: 'cloud-only', label: 'cloud-only', tone: 'info' });
-  if (!receipt.supabaseId && !receipt.notionPageId) markers.push({ key: 'local-only', label: 'local-only', tone: 'neutral' });
+  if (isPendingReceipt(receipt)) markers.push({ key: 'pending', label: '待確認', tone: 'warning' });
+  if (receipt.sourceId && sourceIdCounts[receipt.sourceId] > 1) markers.push({ key: 'duplicate', label: '可能重複', tone: 'danger' });
+  if (isReceiptPhotoExpected(receipt) && !photoSrc) markers.push({ key: 'photo-missing', label: '缺相片', tone: 'warning' });
+  if (receiptHasLargePhoto(receipt)) markers.push({ key: 'photo-large', label: '相片過大', tone: 'warning' });
+  if (receiptPhotoNeedsSync(receipt)) markers.push({ key: 'photo-unsynced', label: '相片未同步', tone: 'info' });
+  if (receipt.ledgerSyncStatus === 'notion_failed') markers.push({ key: 'notion-failed', label: 'Notion 同步失敗', tone: 'warning' });
+  if (receiptHasTrueConflict(receipt, failedIndex)) markers.push({ key: 'sync-conflict', label: '同步衝突', tone: 'danger' });
+  else if (receiptHasSyncConflict(receipt, failedIndex)) markers.push({ key: 'sync-failed', label: '同步失敗', tone: 'warning' });
+  if ((receipt.supabaseId || receipt.notionPageId) && !receipt.sourceId) markers.push({ key: 'cloud-only', label: '只在雲端', tone: 'info' });
+  if (!receipt.supabaseId && !receipt.notionPageId) markers.push({ key: 'local-only', label: '只在本機', tone: 'neutral' });
   return markers;
 }
 
@@ -364,9 +364,9 @@ export function History({
                   <small>{[cat.name, conflict.receipt.date, conflict.receipt.time].filter(Boolean).join(' · ')}</small>
                   <small>{conflict.detail}</small>
                   <div className="history-conflict-actions">
-                    <button type="button" onClick={() => onOpen(conflict.receipt)}>Review conflict</button>
-                    <button type="button" onClick={() => handleKeepLocal(conflict)}>Keep local</button>
-                    <button type="button" onClick={() => handleKeepCloud(conflict)}>Keep cloud</button>
+                    <button type="button" onClick={() => onOpen(conflict.receipt)}>查看衝突</button>
+                    <button type="button" onClick={() => handleKeepLocal(conflict)}>保留本機版本</button>
+                    <button type="button" onClick={() => handleKeepCloud(conflict)}>保留雲端版本</button>
                   </div>
                 </article>
               );
@@ -418,7 +418,7 @@ export function History({
                   <VisualIcon id={r.category as CategoryId} size="md" className="history-ledger-icon washi-nippon-stamp" />
                   <span className="receipt-main history-ledger-main">
                     <strong>
-                      {isPendingReceipt(r) && <span className="history-pending-mini">pending</span>}
+                      {isPendingReceipt(r) && <span className="history-pending-mini">待確認</span>}
                       {r.visibility === 'private' && <span className="history-private-mini" title="只有自己見到" aria-label="私人紀錄，只有自己見到">🔒</span>}
                       {r.createdByLabel && r.createdByLabel !== 'You' && (
                         <span className="history-owner-mini" title={`由 ${r.createdByLabel} 記錄`} aria-label={`由 ${r.createdByLabel} 記錄`}>👤 {r.createdByLabel}</span>

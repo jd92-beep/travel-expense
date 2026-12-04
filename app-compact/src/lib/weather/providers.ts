@@ -268,6 +268,9 @@ export async function fetchOfficialWeather(coord: WeatherCoord, date: string, fo
   }
 }
 
+/** Official services with native hourly periods: no model request is made for them. */
+export const NATIVE_HOURLY = new Set(['US', 'CA']);
+
 export type HourlyPayload = { timezone?: string; hourly?: Record<string, unknown[]>; daily?: Record<string, unknown[]> };
 const FIELDS = {
   temp: ['temperature_2m', -90, 60], feelsLike: ['apparent_temperature', -110, 80], code: ['weather_code', 0, 99],
@@ -293,26 +296,47 @@ const REGIONAL_MODELS: Record<string, { model: string; name: string }> = {
   FR: { model: 'meteofrance_seamless', name: 'Météo-France 模型' },
 };
 
-export async function fetchModelWeather(coord: WeatherCoord, date: string, force: boolean): Promise<WeatherBulletin> {
+/** One URL per place and model, so the trip outlook and the day forecast share a request. */
+export function modelForecastUrl(coord: WeatherCoord, model?: string): string {
   const params = new URLSearchParams({ latitude: String(coord.lat), longitude: String(coord.lon),
     hourly: Object.values(FIELDS).map(([field]) => field).join(','),
-    daily: 'temperature_2m_max,temperature_2m_min,weather_code',
+    daily: 'temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max',
     timezone: coord.timezone ? weatherTimezone(coord.timezone) : 'auto', forecast_days: '16', wind_speed_unit: 'kmh',
   });
+  if (model) params.set('models', model);
+  return `https://api.open-meteo.com/v1/forecast?${params}`;
+}
+
+export function parseDailyForecast(data: HourlyPayload, date: string, dataSource: WeatherSource): WeatherDay | undefined {
+  const i = Array.isArray(data?.daily?.time) ? data.daily.time.indexOf(date) : -1;
+  if (i < 0) return undefined;
+  const day: WeatherDay = { date, min: number(data.daily?.temperature_2m_min?.[i], -90, 60), max: number(data.daily?.temperature_2m_max?.[i], -90, 60),
+    code: number(data.daily?.weather_code?.[i], 0, 99), rain: number(data.daily?.precipitation_probability_max?.[i], 0, 100), source: dataSource };
+  return day.min == null && day.max == null && day.code == null ? undefined : day;
+}
+
+export async function fetchModelWeather(coord: WeatherCoord, date: string, force: boolean): Promise<WeatherBulletin> {
   const regional = REGIONAL_MODELS[coord.countryCode || ''];
   const models = regional ? [regional, undefined] : [undefined];
   for (const model of models) {
-    if (model) params.set('models', model.model); else params.delete('models');
     try {
-      const data = await weatherRequest<HourlyPayload>(`https://api.open-meteo.com/v1/forecast?${params}`, { force });
-      const hours = parseHourlyForecast(data, date);
+      const data = await weatherRequest<HourlyPayload>(modelForecastUrl(coord, model?.model), { force });
+      let hours = parseHourlyForecast(data, date);
       if (!hours.length) throw new Error('預報尚未涵蓋所選日期');
       const dataSource: WeatherSource = { name: model ? `${model.name} · Open-Meteo` : 'Open-Meteo', url: 'https://open-meteo.com/', official: false };
-      const i = data.daily?.time?.indexOf(date) ?? -1;
-      const daily: WeatherDay | undefined = i < 0 ? undefined : {
-        date, min: number(data.daily?.temperature_2m_min?.[i], -90, 60), max: number(data.daily?.temperature_2m_max?.[i], -90, 60), code: number(data.daily?.weather_code?.[i], 0, 99), source: dataSource,
-      };
-      return { hourly: hours, hourlySource: dataSource, daily, timezone: weatherTimezone(data.timezone || coord.timezone), notices: regional && !model ? [`${regional.name} 暫無此日期的可用預報，已使用 Open-Meteo 自動模型。`] : [] };
+      const daily = parseDailyForecast(data, date, dataSource);
+      const notices = regional && !model ? [`${regional.name} 暫無此日期的可用預報，已使用 Open-Meteo 自動模型。`] : [];
+      // Regional models (JMA included) publish no rain probability: borrow only that field, labelled, from the general model.
+      if (model && hours.every((hour) => hour.rain == null)) {
+        try {
+          const general = await weatherRequest<HourlyPayload>(modelForecastUrl(coord), { force });
+          const rainAt = new Map(parseHourlyForecast(general, date).map((hour) => [hour.time, hour.rain]));
+          hours = hours.map((hour) => ({ ...hour, rain: rainAt.get(hour.time) ?? hour.rain }));
+          if (daily) daily.rain ??= parseDailyForecast(general, date, dataSource)?.rain;
+          if (hours.some((hour) => hour.rain != null)) notices.push(`降雨機率來自 Open-Meteo 綜合模型（${model.name}未提供）。`);
+        } catch { /* Rain % stays unknown ("—"), never zero. */ }
+      }
+      return { hourly: hours, hourlySource: dataSource, daily, timezone: weatherTimezone(data.timezone || coord.timezone), notices };
     } catch (error) { if (!model) throw error; }
   }
   throw new Error('未能取得逐時預報');

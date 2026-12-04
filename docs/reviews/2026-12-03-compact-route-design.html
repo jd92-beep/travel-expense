@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-HK"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Compact 設計報告｜關西機場到難波</title>
+<style>
+:root{color-scheme:light;--ink:#192d32;--muted:#465c60;--line:#c8d9d9;--accent:#065c61;--soft:#e8f5f2;font:17px/1.65 system-ui,"PingFang HK",sans-serif;color:var(--ink);background:#f3f7f7}*{box-sizing:border-box}body{margin:0}main{width:min(1080px,100%);margin:auto;padding:36px 24px 64px}h1{font-size:clamp(2rem,5vw,3.5rem);letter-spacing:-.055em;line-height:1.13;margin:8px 0 18px}h2{font-size:1.45rem;line-height:1.3;margin:0 0 14px}h3{font-size:1rem;margin:0 0 4px}p{margin:0 0 10px}header>p{max-width:49em}.meta,small{color:var(--muted);font-size:.86rem}section,aside{background:white;border:1px solid var(--line);border-radius:14px;padding:22px;margin-top:18px}a{color:var(--accent);text-underline-offset:.18em}button,input{font:inherit}button,.maplink{border:1px solid #759494;border-radius:8px;padding:7px 13px;min-height:42px;background:white;color:var(--accent);cursor:pointer;font-weight:600}button[aria-pressed=true],.maplink{background:var(--accent);color:white;border-color:var(--accent)}:focus-visible{outline:3px solid #b65f13;outline-offset:3px}.modes{display:flex;flex-wrap:wrap;gap:6px;margin:7px 0 12px}.columns{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);gap:16px}.columns>*{min-width:0}blockquote{border-left:3px solid var(--accent);padding:0 16px;margin:10px 0 0;color:var(--muted)}
+.route-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}.route-controls output,.route-time,.cal time{font-variant-numeric:tabular-nums;font-weight:700;color:var(--accent)}.route-controls input{flex:1;min-width:70px;padding:0;accent-color:var(--accent)}
+.route-list{--rail-x:70px;position:relative;isolation:isolate}.route-row{display:grid;grid-template-columns:50px 40px minmax(0,1fr);align-content:start;position:relative;padding-bottom:16px}.route-row .route-time{grid-column:1;grid-row:1;text-align:right;line-height:44px;font-size:.87rem}.route-node{grid-column:2;grid-row:1;align-self:start;width:40px;height:44px;min-height:44px;padding:0;border:0;background:transparent;z-index:2;display:grid;place-items:center}.route-node:before{content:"";width:10px;height:10px;border:2px solid var(--accent);border-radius:50%;background:white}.route-node[aria-pressed=true]:before{background:var(--accent);box-shadow:0 0 0 3px var(--soft),0 0 0 4px var(--accent)}
+.route-copy{grid-column:3;grid-row:1;min-width:0;padding-top:8px}.route-copy small,.leg small{display:block}.route-row:not(:last-child):after{content:"";position:absolute;left:var(--rail-x);top:22px;bottom:-22px;width:2px;transform:translateX(-50%);background:var(--line);z-index:-1}.route-leg{margin-top:12px}.leg{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px;background:var(--soft);border-radius:8px;padding:10px}.maplink{display:inline-flex;align-items:center;min-height:44px}.route-fill,.route-tip{position:absolute;left:var(--rail-x);pointer-events:none;transform:translateX(-50%);background:var(--accent);z-index:1}.route-fill{top:var(--start);height:var(--length);width:3px}.route-tip{top:calc(var(--start) + var(--length) - 5px);border-radius:50%;width:10px;height:10px;box-shadow:0 0 0 4px #257b7050;z-index:3}
+@media(prefers-reduced-motion:no-preference){.route-tip{transition:top .16s ease}.route-fill{transition:height .16s ease}.route-node:hover:before{transform:scale(1.2)}}
+@media(max-width:500px){.route-list{--rail-x:54px}.route-row{grid-template-columns:34px 40px minmax(0,1fr)}.leg{grid-template-columns:1fr}.route-copy .modes{gap:2px}.route-copy .modes button{padding-inline:5px}}
+.optional{border-top:1px dashed var(--line);padding-top:12px}.optional label{display:inline-block;margin:0 4px 5px 0}input{padding:6px 8px;border:1px solid #81999c;background:white;border-radius:7px;min-height:42px}.cal{padding:8px 10px;background:#f6faf9;border-left:3px solid var(--accent);margin:7px 0}.calwrap{margin-top:13px}.calwrap strong{font-size:.9rem}ul,ol{padding-left:1.35em}li+li{margin-top:7px}.source{margin-top:12px;font-size:.88rem}.source a{display:inline-block;margin-right:10px}table{width:100%;border-collapse:collapse;font-size:.93rem}td,th{text-align:left;padding:8px;vertical-align:top;border-bottom:1px solid var(--line)}code{font-size:.88em;overflow-wrap:anywhere}button[hidden],[hidden]{display:none!important}footer{margin-top:18px;color:var(--muted)}@media(max-width:720px){main{padding:22px 12px 36px}.columns{grid-template-columns:1fr;gap:0}section,aside{padding:16px}.maplink{padding:8px}.leg{padding:10px}td,th{padding:6px 3px}}
+#routeList{--spectrum:linear-gradient(to bottom,#147d81,#d0922e 35%,#c4586d 65%,#7164a1)}#routeList:before,.route-fill{content:"";position:absolute;left:var(--rail-x);top:var(--start);width:4px;margin-left:-2px;border-radius:4px;background-image:var(--spectrum);background-size:100% var(--total);pointer-events:none}#routeList:before{height:var(--total)}.route-row:not(:last-child):after{display:none}#routeClock{appearance:none;height:6px;background:linear-gradient(90deg,#147d81,#d0922e,#c4586d,#7164a1);border-radius:9px}#routeClock::-webkit-slider-thumb{appearance:none;background:white;border:3px solid var(--accent);width:20px;height:20px;border-radius:50%}
+.screens{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:18px;align-items:start}.screens figure{margin:0}.screens img{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:9px}.screens figcaption{margin:6px 0 14px;color:var(--muted);font-size:.88rem}@media(max-width:620px){.screens{grid-template-columns:1fr}.screens figure{max-width:450px}}
+</style></head>
+<body><main>
+<header><small>旅費 Compact · 產品設計報告 · 2026 年 12 月 3 日</small><h1>關西機場到難波，<br>中間嗰程點行？</h1>
+<p>每兩個已辨認嘅地點中間，放一段可以操作嘅交通資料。旅客一眼睇到搭咩、預幾耐，撳右邊地圖就查到呢一程。下面係可試用嘅設計稿，時間採用日本當地時間。</p></header>
+<section><h2>旅客輸入</h2><blockquote>第一日 10:30 落機，搭南海電鐵去難波，想食拉麵。15:00 酒店 check-in，有時間先去道頓堀。第二日 09:30 去大阪城。</blockquote></section>
+<div class="columns" id="day-one"><section><h2>第一日行程</h2>
+<div class="route-controls"><label for="routeClock">預覽時間</label><input id="routeClock" type="range" min="630" max="900" value="765"><output for="routeClock" id="previewTime">12:45</output><button type="button" id="actualTime">日本而家</button></div>
+<div class="route-list" id="routeList"><i class="route-fill" aria-hidden="true"></i><i class="route-tip" aria-hidden="true"></i><div class="route-row" id="arrive" data-time="10:30"><time class="route-time">10:30</time><button type="button" class="route-node" aria-pressed="false" aria-label="選取關西國際機場抵達"></button><div class="route-copy"><strong>關西國際機場抵達</strong><small>落機後要預留入境、取行李同前往車站嘅時間。</small><div class="route-leg"><div class="modes" aria-label="交通方式"><button id="transit" aria-pressed="true">公共交通</button><button id="driving" aria-pressed="false">自駕</button></div>
+<div class="leg"><div aria-live="polite"><h3 id="legName">南海電鐵 · 機場急行</h3><strong id="legTime">約 45 分鐘車程</strong><small id="legPlaces">關西空港站 → 南海難波站</small><small id="legNote">南海官方參考；候車另計。</small></div>
+<a class="maplink" target="_blank" rel="noopener noreferrer" id="map" href="https://www.google.com/maps/dir/?api=1&amp;origin=Kansai-Airport+Station%2C+Osaka%2C+Japan&amp;destination=Nankai+Namba+Station%2C+Osaka%2C+Japan&amp;travelmode=transit">開地圖 ↗</a></div>
+</div></div></div><div class="route-row" id="namba" data-time=""><time class="route-time">待定</time><button type="button" class="route-node" aria-pressed="false" aria-label="選取難波"></button><div class="route-copy"><strong>難波</strong><small>想食拉麵 · 餐廳待揀</small></div></div><div class="route-row" id="hotel" data-time="15:00"><time class="route-time">15:00</time><button type="button" class="route-node" aria-pressed="false" aria-label="選取酒店 Check-in"></button><div class="route-copy"><strong>酒店 Check-in</strong><small>酒店名稱同地址待補。</small></div></div></div>
+<div class="optional"><h3 id="optionTitle">有時間先去 · 道頓堀</h3><p id="optHint">想排入日曆，就揀一個時間。</p><label for="optTime">開始時間</label><input type="time" id="optTime" value="17:30"> <button id="add">排入第一日</button> <button id="remove" hidden>移回候選</button><small id="optStatus" aria-live="polite"></small></div></section>
+<aside><h2>行程日曆</h2><div class="modes" aria-label="日曆顯示"><button id="one" aria-pressed="true">單日</button><button id="many" aria-pressed="false">多日</button></div>
+<div class="calwrap"><strong>第一日 · 大阪</strong><div id="events"><div class="cal"><time>10:30</time>　關西機場抵達</div><div class="cal"><time>15:00</time>　酒店 Check-in</div></div></div><div id="second" hidden class="calwrap"><strong>第二日 · 大阪</strong><div class="cal"><time>09:30</time>　大阪城</div></div>
+<p class="meta">只填開始時間就顯示時間點。有開始同結束時間先按時長畫色塊；由旅客明確指定「全日」嘅活動放喺日曆頂。</p></aside></div>
+<section><h2>交通時間點樣入行程</h2><ol>
+<li><strong>先認清上車同落車點。</strong>「難波」可能係地區、南海難波站或者大阪難波站。原文有南海電鐵就優先列出南海難波站；仍有歧義就俾旅客揀。自駕改用實際取車點同目的地停車場。示範用第一航廈同難波站，預訂租車後可以換點。</li>
+<li><strong>分清三種時間。</strong>「約 45 分鐘」係官方車程參考；按指定日期查到嘅班次可以列出出發、到達、步行、候車同轉乘；旅客可以另外設定「我想預留 60 分鐘」。只得參考值時，日曆唔會用 10:30 落機加 45 分鐘推算到站。南海 Rapi:t 最快 34 分鐘，實際按班次。</li>
+<li><strong>一撳直接見路線。</strong>右邊地圖掣係清楚標示嘅連結，預填起點、終點及公共交通或駕駛。手機按系統設定開 Google Maps app，其他情況開網頁。Maps URLs 免費、免 key；佢會喺 Maps 顯示選項，冇將結果回傳 Compact 嘅機制，亦冇官方參數鎖定南海某班車或將來出發時間。若要 app 內直接睇地圖，可按需載入 Maps Embed「directions」，需設定受網域限制嘅 Google Maps key。</li>
+<li><strong>想喺 Compact 內見交通預算，就加路線查詢。</strong>由後端按起訖、模式、日本當地日期時間查 Google Routes。公共交通可按出發或到達時間、顯示實際返回嘅班次；自駕顯示該次查詢嘅行車估算，支援時加入路況。用戶揀好「採用呢段」先排入單日、多日日曆及匯出。出發地、模式或日期改動就重新查詢；趕唔切下一個預約時提示相差幾分鐘，保留原有預約。</li>
+<li><strong>有資料先報分鐘。</strong>日本 Google Maps 網頁有結果，仍要逐段驗證 Routes API 覆蓋。日本日期超出供應商可查範圍、離線或查無班次，就保留原文、官方參考同開地圖掣，自駕唔會沿用電鐵時間。</li></ol>
+<p class="source"><a href="https://www.nankai.co.jp/en_railway/access-timetable">南海官方車程及班次</a><a href="https://developers.google.com/maps/documentation/urls/get-started">Google Maps URLs</a><a href="https://developers.google.com/maps/documentation/embed/embedding-map">嵌入式路線</a><a href="https://developers.google.com/maps/documentation/routes/transit-route">公共交通查詢</a><a href="https://developers.google.com/maps/coverage">地區覆蓋</a></p></section>
+<section><h2>讀完行程，可以生成邊種圖？</h2>
+<table><thead><tr><th>想要嘅圖片</th><th>資料同做法</th></tr></thead><tbody>
+<tr><td>離線行程卡</td><td>用行程本身嘅站名、排序、時間畫成向量圖，再輸出 PNG。可標示「站序示意」。改站名、次序或分鐘，重畫相應部分，AI 費用 US$0。</td></tr>
+<tr><td>真實街道或鐵路路線圖</td><td>取得該交通方式嘅路線折線，再用准許顯示該資料嘅底圖畫線同圖釘。Google 方案可用 Routes 配 Maps Static 圖片。只有兩點座標時先顯示站序示意。Google 地圖署名、顯示及保存跟平台條款；可下載明信片宜用自有示意圖或有靜態輸出及分享授權嘅底圖與路線資料。</td></tr>
+<tr><td>大阪手繪旅遊明信片</td><td>AI 畫南海電車、街景同旅館插畫。Compact 喺上層排版站名、時間、箭嘴同編號。用戶改某間酒店名，程式即時改字；想將右下角酒店插畫換成日式旅館，先揀嗰個圖層再重畫。</td></tr></tbody></table>
+<p class="source"><a href="https://developers.google.com/maps/documentation/maps-static/start">Maps Static 路線與標記</a><a href="https://developers.google.com/maps/documentation/routes/policies">Google 路線資料使用條件</a><a href="https://developers.google.com/maps/billing-and-pricing/pricing">Google 全球價目</a></p>
+<p class="meta">Google 全球標準價目例子：Static Maps 每月首 10,000 次免費，其後首個收費級別 US$2／千次。Compute Routes Essentials 同級為 US$5／千次，另有每月首 10,000 次免費。實際按要求嘅功能、SKU 同計費地區計算。</p></section>
+<section><h2>OpenRouter 模型同局部改圖</h2><p><strong>首選試 FLUX 3 Image Klein 畫插畫。</strong> 查閱咗 OpenRouter 公開圖像目錄中 62 個支援參考圖嘅型號及其端點價目。以下係適合比較嘅選項。路線準確度由地圖資料驗證；插畫質素仍要用 Compact 自己嘅行程盲測。</p>
+<table><thead><tr><th>模型</th><th>公開輸出價（美元）</th><th>建議用途</th></tr></thead><tbody><tr><td><a href="https://openrouter.ai/black-forest-labs/flux-3-image-klein">FLUX 3 Image Klein</a></td><td>768 為 $0.008／張；1K 為 $0.009／張</td><td>低成本起步，支援參考圖編輯。100 張 1K 嘅標示輸出費約 $0.90。</td></tr><tr><td><a href="https://openrouter.ai/qwen/qwen-image-2.1-turbo">Qwen Image 2.1 Turbo</a></td><td>1K、2K 均為 $0.0184／張</td><td>同一張原圖及同一修改要求做對照，記錄重試次數。</td></tr><tr><td><a href="https://openrouter.ai/tencent/hy-image-v3.5-preview">Tencent Hy Image 3.5 Preview</a></td><td>每百萬輸出圖像 tokens $1.60</td><td>有多輪改圖需要時可加入比較。每張成本要睇實際 token 用量。</td></tr></tbody></table>
+<p><strong>局部改圖設計提案：只改酒店。</strong> 保留原圖，使用者圈選酒店範圍，擷取需要嘅背景及少量四周參考；模型傳回候選後，只將選區合成返原圖，再疊返原有路線、站名同時間。用無損 PNG 比較選區外像素，要求差異為零。Klein 公開端點列有參考圖，未列原生 mask 參數；精準保留由 Compact 合成處理。用戶可比較前後同撤銷。</p>
+<p><strong>Compact 0.39 本機版本。</strong> 打開行程地圖下面嘅「旅程明信片」，可選擇付費生成一張。Broker 以登入者嘅 Supabase 權限讀取指定行程，只會將該日最多六個站名交畀 OpenRouter。模型固定為 FLUX 3 Image Klein，1K 每張公開報價 US$0.009。畫面標明收費，點擊一次請求一張。路線、導航及車程請用地圖。</p>
+<h3>登入、個人金鑰同共用裝置</h3><p>雲端版提供 Google、電郵密碼同電郵連結登入。裝置版用本機解鎖流程。雲端 AI 要同時有 Google OAuth 登入、今次登入嘅 Google 身分證明，同埋該帳戶嘅個人供應商封套。首次儲存時用 HTTPS 送去 Broker 加密，封套保留喺瀏覽器。日後同一帳戶登入可以重用。用戶可喺設定移除封套。已登入嘅瀏覽器仍要防範惡意擴充套件或網頁腳本。</p>
+<h3>摺機同桌面</h3><p>窄屏先讀時間軸，再看路線。打開內屏後，左邊讀當日行程，右邊保留站點同地圖；中等闊度用圖示導覽，寬屏顯示完整側欄。拖動預覽時間會停喺所選分鐘，按「實時」返回行程當地時間。</p>
+<p class="source"><a href="https://openrouter.ai/docs/guides/overview/multimodal/image-generation">OpenRouter Image API</a><a href="https://openrouter.ai/api/v1/images/models/black-forest-labs/flux-3-image-klein/endpoints">Klein 端點支援及價格</a><a href="https://openrouter.ai/api/v1/images/models/qwen/qwen-image-2.1-turbo/endpoints">Qwen 端點價格</a></p></section>
+<section><h2>Compact 嘅落地次序</h2><ol><li><strong>先做逐段地圖掣同日曆規則。</strong> 現版已有單站同全日地圖連結、時間表及 ICS 匯出。現版 ICS 會將有日期但冇鐘數嘅站點輸出為全天事件，所以今次要連匯出規則一齊改。只有旅客明確揀「全日」先放入全天欄。為兩站之間加交通段，以站點 ID 連接。日程分「已排時間／只定次序／有時間先去」，單日、多日及匯出共用同一規則。舊行程冇分類時保留原文，待定項目喺行程頁仍然可見。</li>
+<li><strong>再驗證真實車程。</strong> 用大阪機場轉乘、同名車站、駕駛、跨午夜同查無班次做驗收。核對端點、模式、當地日期、乘車時間與全程時間。可選項未排入時，日曆及 ICS 嘅事件數應為零；排入或取消後兩邊應同步。</li>
+<li><strong>最後先比較付費插畫。</strong> 建議用 20 個相同任務比較兩個模型，盲評「指定地標可辨認、改啱指定物件、保留原畫風」，兼記錄每張獲接納圖片嘅實際成本及等候時間。呢次只核實公開價目，未發出收費出圖要求。</li></ol></section>
+<section><h2>實際畫面 · Compact 0.39</h2>
+<div class="screens"><figure><img loading="lazy" src="compact-0.39.0/folded-open.jpg" width="740" height="790" alt="摺機內屏左欄顯示關西機場、南海電鐵同預覽時間，右欄顯示該程導航"><figcaption>740px 摺機內屏。左邊拖到 10:57 見到時間進度，右邊揀中南海電鐵，可直接查機場去難波嘅車程。</figcaption></figure>
+<figure><img loading="lazy" src="compact-0.39.0/phone-route.jpg" width="390" height="780" alt="手機單欄行程，時間同圓點沿獨立直線對齊"><figcaption>390px 手機。逐站睇時間同備註，點站內「查看車程」就可以開地圖。</figcaption></figure>
+<figure><img loading="lazy" src="compact-0.39.0/washi-login.jpg" width="900" height="720" alt="日本和紙主題嘅雲端登入頁，左邊明信片，右邊 Google 同電郵入口"><figcaption>日本和紙 · 桌面登入頁</figcaption></figure>
+<figure><img loading="lazy" src="compact-0.39.0/night-login.jpg" width="390" height="760" alt="夜間主題手機登入頁，Google、電郵及密碼欄按單欄排列"><figcaption>夜間主題 · 手機登入頁</figcaption></figure></div>
+<p>本機 Chromium 驗過 25 款主題嘅登入頁及行程線，另外以 320、390、740、840、1024、1440px 量度行程。六個闊度都冇橫向溢出，首站圓心同直線嘅水平誤差為 0px。摺機數據來自瀏覽器視窗。</p>
+<p>六個供應商嘅裝置屬性測試涵蓋封套保存、重新登入、轉帳戶及刪除。Broker 單元測試用模擬 Supabase、Google 同供應商回應，檢查拒絕案例、跨帳戶隔離同單次出圖。真實 OAuth、付費模型質素同正式部署仍待驗證。</p>
+<h3>可重跑嘅數字</h3><p>瀏覽器全套測試有 322 項通過、8 項按環境略過。歷史回歸測試跑咗 42 條性質，共 4,200 個生成案例。28 日、1,000 筆旅費嘅 CSV 匯出中位數為 5.17ms，輸出 SHA-256 同舊基準一致。呢個數字只適用於嗰項匯出。Compact 正式前端 TS、TSX、CSS 共 49,183 行，原基準 59,935 行，減少約 17.9%。</p>
+<p class="source"><a href="compact-0.39.0/measurements.json">測試數字、視窗尺寸同原始計時</a></p></section>
+</main>
+<script>
+const el = id => document.getElementById(id);
+const destination = 'Nankai Namba Station, Osaka, Japan';
+function mode(isRail) {
+  const origin = isRail ? 'Kansai-Airport Station, Osaka, Japan' : 'Kansai International Airport Terminal 1, Osaka, Japan';
+  el('map').href = 'https://www.google.com/maps/dir/?' + new URLSearchParams({api:'1', origin, destination, travelmode:isRail?'transit':'driving'});
+  el('map').setAttribute('aria-label', (isRail?'公共交通':'自駕') + '路線，在 Google Maps 開啟');
+  el('transit').setAttribute('aria-pressed', String(isRail)); el('driving').setAttribute('aria-pressed', String(!isRail));
+  el('legName').textContent = isRail?'南海電鐵 · 機場急行':'自駕 · 第一航廈到難波';
+  el('legTime').textContent = isRail?'約 45 分鐘車程':'在地圖查行車時間';
+  el('legPlaces').textContent = isRail?'關西空港站 → 南海難波站':'關西機場第一航廈 → 南海難波站';
+  el('legNote').textContent = isRail?'南海官方參考；候車另計。':'可改用租車門市及停車場作起訖點。';
+}
+function days(multi) {
+  el('one').setAttribute('aria-pressed',String(!multi)); el('many').setAttribute('aria-pressed',String(multi)); el('second').hidden = !multi;
+}
+function schedule(add) {
+  const value=el('optTime').value;
+  if(add && !value){el('optStatus').textContent='請先揀時間。';el('optTime').focus();return;}
+  const rows=[['10:30','關西機場抵達'],['15:00','酒店 Check-in']];
+  if(add) rows.push([value,'道頓堀']);
+  el('events').replaceChildren(...rows.sort(([a],[b])=>a.localeCompare(b)).map(([clock,name])=>{
+    const box=document.createElement('div'),t=document.createElement('time'); box.className='cal';t.textContent=clock;box.append(t,'　'+name);return box;
+  }));
+  el('optStatus').textContent=add?' 已排入日曆。':' 已移回候選。';
+  el('optionTitle').textContent=add?'已排時間 · 道頓堀':'有時間先去 · 道頓堀';
+  el('optHint').textContent=add?'可以更改時間，亦可以移回候選。':'想排入日曆，就揀一個時間。';
+  updateOptionalStop(add,value);
+  el('remove').hidden=!add;el('add').textContent=add?'更新時間':'排入第一日';
+}
+function toMinutes(clock) { const [hour, minute]=clock.split(':').map(Number);return hour*60+minute; }
+const list=el('routeList'), slider=el('routeClock');
+const timedRows=()=>Array.from(list.querySelectorAll('.route-row[data-time]:not([data-time=""])'));
+function drawRoute() {
+  const rows=timedRows(), min=toMinutes(rows[0].dataset.time), max=toMinutes(rows.at(-1).dataset.time);
+  slider.min=min;slider.max=max;
+  const m=liveClock?toMinutes(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Tokyo',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(Date.now())):Number(slider.value);
+  slider.value=String(m);el('previewTime').textContent=[Math.floor(m/60),m%60].map(x=>String(x).padStart(2,'0')).join(':');
+  const after=rows.find(row=>toMinutes(row.dataset.time)>m) || rows.at(-1);
+  const before=rows.filter(row=>toMinutes(row.dataset.time)<=m).at(-1) || rows[0];
+  const t=toMinutes(before.dataset.time), end=toMinutes(after.dataset.time);
+  const fraction=end>t?Math.max(0,(m-t)/(end-t)):0;
+  const y=row=>row.offsetTop+22, start=y(rows[0]), position=y(before)+fraction*(y(after)-y(before));
+  list.style.setProperty('--total',(y(list.querySelector('.route-row:last-child'))-start)+'px');list.style.setProperty('--start',start+'px');list.style.setProperty('--length',Math.max(0,position-start)+'px');
+  list.querySelector('.route-tip').hidden=m<min||m>max;
+}
+let liveClock=false;
+slider.oninput=()=>{liveClock=false;el('actualTime').setAttribute('aria-pressed','false');drawRoute();};
+el('actualTime').onclick=()=>{liveClock=!liveClock;el('actualTime').setAttribute('aria-pressed',String(liveClock));drawRoute();};
+list.onclick=event=>{
+  const node=event.target.closest('.route-node');if(!node)return;
+  list.querySelectorAll('.route-node').forEach(button=>button.setAttribute('aria-pressed',String(button===node)));
+  const time=node.closest('.route-row').dataset.time;
+  if(time){slider.value=toMinutes(time);slider.oninput();}
+};
+function updateOptionalStop(add,value) {
+  el('optionalStop')?.remove();
+  if(add){
+    const stop=el('hotel').cloneNode(true);stop.id='optionalStop';stop.dataset.time=value;
+    stop.querySelector('time').textContent=value;stop.querySelector('strong').textContent='道頓堀';
+    stop.querySelector('small').textContent='已排入第一日';stop.querySelector('button').setAttribute('aria-label','選取道頓堀');stop.querySelector('button').setAttribute('aria-pressed','false');
+    list.insertBefore(stop,timedRows().find(row=>row.dataset.time>value)||null);
+  }
+  drawRoute();
+}
+new ResizeObserver(drawRoute).observe(list);setInterval(()=>{if(liveClock)drawRoute();},15000);drawRoute();
+el('transit').onclick=()=>mode(true);el('driving').onclick=()=>mode(false);
+el('one').onclick=()=>days(false);el('many').onclick=()=>days(true);
+el('add').onclick=()=>schedule(true);el('remove').onclick=()=>schedule(false);mode(true);
+</script></body></html>

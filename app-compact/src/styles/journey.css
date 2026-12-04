@@ -82,6 +82,8 @@
 :root[data-app-theme] :is(h1,h2,h3,h4) {
   color: var(--journey-ink); background: none !important; -webkit-text-fill-color: currentColor !important;
   font-family: var(--journey-font); text-wrap: balance; letter-spacing: -.025em;
+  /* Wrap CJK headings at spaces/punctuation, not mid-word; still break if one run overflows. */
+  word-break: keep-all; overflow-wrap: anywhere;
 }
 :root[data-app-theme] :is(.primary, .secondary, .danger) {
   min-height: 44px !important; border-radius: 10px !important; font-size: 14px !important;
@@ -182,6 +184,7 @@
 .journey-cover { width: 100%; margin: 0; overflow: hidden; border-radius: 14px; background: #badbe0; }
 .journey-cover img { width: 100%; display: block; height: 210px; object-fit: cover; }
 :root[data-color-scheme='dark'] .journey-cover img { filter: brightness(.76) saturate(.8); }
+:root[data-color-scheme='dark'] .journey-cover img[data-night-art] { filter: none; }
 .journey-hero-heading { display: flex; flex-direction: column; gap: 12px; margin-bottom: 24px; }
 .journey-hero-heading h2 { margin: 0 0 8px; font-size: clamp(28px,5.5vw,40px); line-height: 1.2; font-weight: 700; overflow-wrap: anywhere; }
 .journey-hero-heading p { margin: 0; font-size: 13px; color: color-mix(in srgb, var(--journey-muted) 80%, var(--journey-ink)); }
@@ -391,7 +394,7 @@
 :root[data-app-theme] .scan-ledger-head { padding: 0 0 16px; margin: 0; border-bottom: 1px solid var(--journey-rule); }
 :root[data-app-theme] .scan-ledger-head h3 { font-size: 20px; }
 :root[data-app-theme] .scan-stamps { display: flex; flex-direction: column; gap: 0; padding: 0; }
-:root[data-app-theme] .scan-stamp { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 5px 12px; width: 100%; height: auto; min-height: 78px; aspect-ratio: auto; padding: 16px 0; border: 0 !important; border-bottom: 1px solid var(--journey-rule) !important; border-radius: 0 !important; transform: none !important; color: var(--journey-ink); background: transparent !important; text-align: left; box-shadow: none !important; }
+:root[data-app-theme] .scan-stamp { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 5px 12px; width: 100%; height: auto; min-height: 78px; aspect-ratio: auto; padding: 16px 0; border: 0 !important; border-bottom: 1px solid var(--journey-rule) !important; border-radius: 0 !important; transform: none !important; color: var(--journey-ink); background: transparent !important; text-align: left; justify-items: stretch; box-shadow: none !important; }
 :root[data-app-theme] .scan-stamp::before, :root[data-app-theme] .scan-stamp::after { display: none !important; }
 :root[data-app-theme] .scan-stamp small { grid-column: 1; font-size: 12px; color: var(--journey-muted); }
 :root[data-app-theme] .scan-stamp strong { grid-column: 2; grid-row: 1 / span 2; align-self: center; font-size: 20px; }
@@ -500,7 +503,7 @@
   .journey-game-board { grid-template-columns: repeat(4,minmax(0,1fr)); }
   :root[data-app-theme] .timeline-event { grid-template-columns: 76px 20px minmax(0,1fr) auto !important; grid-template-areas: 'time icon main actions'; gap: 16px !important; }
   :root[data-app-theme] .timeline-route-actions { margin-top: 0; }
-  :root[data-app-theme] .scan-layout { grid-template-columns: minmax(0,1.15fr) minmax(0,1fr); gap: 40px; }
+  :root[data-app-theme] .scan-layout { grid-template-columns: minmax(0,1.15fr) minmax(0,1fr); gap: clamp(20px, 3vw, 40px); max-width: 1120px; align-items: start; }
   :root[data-app-theme] .scan-stamp-shutter { height: 270px !important; }
   :root[data-app-theme] .history-filter-deck { grid-template-columns: minmax(0,1fr) 180px; }
   :root[data-app-theme] .compact-pwa-readiness { padding-inline: 32px; }
@@ -513,6 +516,10 @@
 /* Keep the redesigned surface authoritative over the former preview layouts. */
 html:root[data-app-theme] body { font: 400 14px/1.5 var(--journey-font) !important; }
 html:root[data-app-theme] body .app-shell.journey-shell { background: var(--journey-ground) !important; }
+/* Region themes: one faint destination motif on the page ground (style themes draw their own). */
+html:root[data-app-theme='mexico_fiesta'] body .app-shell.journey-shell { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='56'%3E%3Cg fill='%23C41E3A' fill-opacity='.07'%3E%3Ccircle cx='28' cy='21' r='5'/%3E%3Ccircle cx='28' cy='35' r='5'/%3E%3Ccircle cx='21' cy='28' r='5'/%3E%3Ccircle cx='35' cy='28' r='5'/%3E%3C/g%3E%3Ccircle cx='28' cy='28' r='2.6' fill='%23F2A900' fill-opacity='.2'/%3E%3Cg fill='%23007A4D' fill-opacity='.08'%3E%3Cpath d='M0 4 4 0 8 4 4 8Z'/%3E%3Cpath d='M48 4l4-4 4 4-4 4Z'/%3E%3Cpath d='M0 52l4-4 4 4-4 4Z'/%3E%3Cpath d='M48 52l4-4 4 4-4 4Z'/%3E%3C/g%3E%3C/svg%3E") 0 0 / 56px 56px, var(--journey-ground) !important; }
+html:root[data-app-theme='egypt_nile'] body .app-shell.journey-shell { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='36' height='44'%3E%3Cpath d='M0 26 6 20 12 26 18 20 24 26 30 20 36 26' fill='none' stroke='%231D4F91' stroke-opacity='.09' stroke-width='1.5'/%3E%3Ccircle cx='18' cy='6' r='1.4' fill='%23B8862B' fill-opacity='.26'/%3E%3C/svg%3E") 0 0 / 36px 44px, var(--journey-ground) !important; }
+html:root[data-app-theme='china_shanshui'] body .app-shell.journey-shell { background: radial-gradient(ellipse 70% 40% at 0 0, rgba(30, 30, 28, .06), transparent 70%), radial-gradient(ellipse 60% 35% at 100% 100%, rgba(30, 30, 28, .05), transparent 70%), radial-gradient(circle at 92% 6%, rgba(158, 43, 37, .08), transparent 7%), var(--journey-ground) !important; }
 html:root[data-app-theme]:not([data-app-style]) :is(h1,h2,h3,h4,p,span,small,strong,b,button,input,select,textarea) { font-family: var(--journey-font) !important; }
 html:root[data-app-theme] .journey-shell :is(button,strong,b) { font-weight: 600; }
 html:root[data-app-theme] .journey-shell .journey-topbar { gap: 12px; min-height: 68px; }
@@ -606,10 +613,12 @@ html:root[data-app-theme] .journey-shell .spending-compass-copy { background: va
 html:root[data-app-theme] .journey-shell .spending-compass-copy > :is(span,small) { color: var(--journey-muted) !important; font-size: 12px !important; font-weight: 400 !important; }
 html:root[data-app-theme] .journey-shell .spending-compass-copy strong { font-size: 30px !important; font-weight: 600 !important; color: var(--journey-ink) !important; }
 html:root[data-app-theme] .journey-shell .spending-compass-copy b { font-size: 17px !important; font-weight: 600 !important; color: var(--journey-ink) !important; }
-html:root[data-app-theme] .journey-shell .preview-budget-side { display: grid !important; grid-template-columns: repeat(2,minmax(0,1fr)) !important; grid-template-rows: auto !important; gap: 16px !important; border: 0 !important; padding: 0 !important; min-width: 0 !important; }
+html:root[data-app-theme] .journey-shell .preview-budget-side { display: grid !important; grid-template-columns: repeat(2,minmax(0,1fr)) !important; grid-template-rows: auto !important; gap: 16px !important; border: 0 !important; padding: 0 !important; min-width: 0 !important; container-type: inline-size; }
 html:root[data-app-theme] .journey-shell :is(.preview-budget-total,.preview-budget-row) { display: flex !important; flex-direction: column !important; align-items: flex-start !important; gap: 6px !important; grid-area: auto !important; padding: 16px 0 0 !important; border: 0 !important; border-top: 1px solid var(--journey-rule) !important; min-width: 0; }
 html:root[data-app-theme] .journey-shell :is(.preview-budget-total,.preview-budget-row) > span { font-size: 12px !important; font-weight: 400 !important; color: var(--journey-muted) !important; }
-html:root[data-app-theme] .journey-shell :is(.preview-budget-total,.preview-budget-row) strong { font-size: 21px !important; font-weight: 600 !important; color: var(--journey-ink) !important; line-height: 1.3 !important; overflow-wrap: anywhere; }
+html:root[data-app-theme] .journey-shell :is(.preview-budget-total,.preview-budget-row) strong { font-size: clamp(15px, 6.2cqi, 21px) !important; font-weight: 600 !important; color: var(--journey-ink) !important; line-height: 1.3 !important; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+/* One size for every KPI: digits inside the animated ticker inherit it. */
+html:root[data-app-theme] .journey-shell :is(.preview-budget-total,.preview-budget-row) strong * { font-size: inherit !important; }
 html:root[data-app-theme] .journey-shell .preview-budget-total button { min-height: 44px; padding: 8px 12px; font-size: 13px; color: var(--journey-accent); }
 html:root[data-app-theme] .journey-shell .preview-budget-reminder { margin: 24px 0 0 !important; padding: 16px 0 0 !important; border-top: 1px solid var(--journey-rule) !important; background: transparent !important; font-size: 13px !important; font-weight: 400 !important; color: var(--journey-muted) !important; }
 html:root[data-app-theme] .journey-shell :is(.stats-story-card,.settlement-action-card) { padding: 16px !important; border: 0 !important; border-top: 1px solid var(--journey-rule) !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; }
@@ -675,7 +684,7 @@ html:root[data-app-theme] .journey-shell .budget-pace-line { border-color: var(-
 html:root[data-app-theme] .journey-shell .preview-budget-selected-day { min-width: 0; flex-wrap: wrap; gap: 12px; padding: 16px 0; border: 0; border-top: 1px solid var(--journey-rule); }
 html:root[data-app-theme] .journey-shell .preview-budget-selected-day strong { font-size: 22px !important; }
 html:root[data-app-theme] .journey-shell .preview-budget-selected-day small { font-size: 12px !important; }
-html:root[data-app-theme] .journey-shell .history-ledger-row { grid-template-columns: 28px minmax(0,1fr) auto 16px !important; gap: 8px !important; }
+html:root[data-app-theme] .journey-shell .history-ledger-row { display: grid !important; align-items: center; grid-template-columns: 28px minmax(0,1fr) auto 16px !important; gap: 8px !important; }
 html:root[data-app-theme] .journey-shell .history-ledger-icon { grid-column: 1; grid-row: 1; width: 28px !important; height: 36px !important; }
 html:root[data-app-theme] .journey-shell .history-ledger-main { grid-column: 2; grid-row: 1; }
 html:root[data-app-theme] .journey-shell .history-photo-slot { grid-column: 2; grid-row: 2; justify-self: start; }
@@ -821,3 +830,7 @@ html:root[data-app-style='cyberpunk_hud'][data-app-theme][data-color-scheme] bod
 .journey-flight-route { display: flex; align-items: center; gap: 12px; margin: 4px 0 0; font-size: 30px; letter-spacing: .04em; color: var(--journey-ink); }
 .journey-flight-route b { font-weight: 700; }
 .journey-flight-route i { flex: 1; height: 0; border-top: 2px dashed var(--journey-rule); }
+
+/* First-run guide: native fields follow the theme ink and paper (dark themes included). */
+.welcome-guide-modal :is(input, select, textarea) { color: var(--theme-text); background-color: var(--theme-card); }
+.welcome-guide-modal :is(input, textarea)::placeholder { color: var(--theme-muted); opacity: .8; }

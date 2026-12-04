@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Plane } from 'lucide-react';
-import { JourneyMark } from '../components/journey/JourneyCover';
+import { JourneyMark, themeCoverArt } from '../components/journey/JourneyCover';
 import { useTripTheme } from '../theme/tripTheme';
 import lake from '../assets/journey/japan-lake.webp';
 import ridge from '../assets/journey/alpine-lake.webp';
@@ -11,7 +11,8 @@ import packing from '../assets/journey/postcard-packing.webp';
 
 export function EntryPage({ label, title, hint, children }: { label: string; title: string; hint?: string; children?: ReactNode }) {
   const { theme } = useTripTheme();
-  const picture = (() => {
+  const art = themeCoverArt(theme.id);
+  const picture = art?.src || (() => {
     switch (theme.art) {
       case 'washi': case 'seigaiha-print': return lake;
       case 'cloud-puff': case 'polka-sticker': case 'toy-room': case 'pocket_planner': return packing;
@@ -24,7 +25,7 @@ export function EntryPage({ label, title, hint, children }: { label: string; tit
   return <main className="lock-screen entry-screen">
     <section className="entry-sheet compact-login-panel" aria-label={label}>
       <figure className="entry-cover" aria-label={theme.selectorLabel}>
-        <div className="entry-print" aria-hidden="true"><img src={picture} alt="" /><span className="entry-seal"><Plane /></span></div>
+        <div className="entry-print" aria-hidden="true"><img src={picture} alt="" style={art?.position ? { objectPosition: art.position } : undefined} /><span className="entry-seal"><Plane /></span></div>
         <figcaption>{theme.selectorLabel}</figcaption>
       </figure>
       <div className="entry-content">

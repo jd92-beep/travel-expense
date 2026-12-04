@@ -437,7 +437,7 @@ export function Timeline({ state, setState, onOpen, selectedDate, onSelectDate, 
               </div>
             </div>
             <div className="timeline-day-status">
-              {day.date === today && <StatusPill tone="danger">Today</StatusPill>}
+              {day.date === today && <StatusPill tone="danger">今日</StatusPill>}
               <span>{spots.length} 個點</span>
               {canEditItinerary && (
                 <span className="timeline-day-tools">

@@ -336,7 +336,7 @@ export function Stats({ state, setState, updateState, onTab, onReturnToItinerary
       <GlassCard className="stats-controls stats-glass" tone="control">
         <div>
           <h2>統一口徑</h2>
-          <p>此開關同 Dashboard/Settings 使用同一個設定；分帳結算仍保留全數 receipts，避免漏計真正欠款。</p>
+          <p>此開關同「主頁」及「設定」共用；分帳結算仍計算全部收據，避免漏計真正欠款。</p>
         </div>
         <div className="stats-toggle-row">
           <label className="check-row inline-check stats-switch">
@@ -560,7 +560,7 @@ function SpendingCompass({ categories, dailyBudget, dailyAverage, state, setStat
           <div className="preview-budget-row preview-budget-stack">
             <span>最高類別</span>
             <strong>{top ? top.name : '未有分類'}</strong>
-            <small>{top ? fmtValue(activeTopTotal) : '新增 receipt 後顯示'}</small>
+            <small>{top ? fmtValue(activeTopTotal) : '新增收據後顯示'}</small>
           </div>
         </div>
       </div>

@@ -256,6 +256,52 @@ html[data-app-theme='india_holi'] {
   --theme-motion-duration: 16s;
 }
 
+html[data-app-theme='egypt_nile'] {
+  --theme-canvas: #F6EBD6;
+  --theme-canvas-mid: #F1E1C4;
+  --theme-canvas-end: #E9D4AF;
+  --theme-surface: #FBF4E6;
+  --theme-card: #FFFBF2;
+  --theme-text: #2B1E12;
+  --theme-muted: #6B5640;
+  --theme-border: rgba(43, 30, 18, .22);
+  --theme-focus: #1D4F91;
+  --theme-accent: #1D4F91;
+  --theme-on-accent: #FFFFFF;
+  --theme-status-info: #1D4F91;
+  --theme-status-success: #2F6B4F;
+  --theme-status-warning: #835700;
+  --theme-status-danger: #A33A20;
+  --theme-chart-1: #1D4F91;
+  --theme-chart-2: #C8962E;
+  --theme-chart-3: #B5532A;
+  --theme-chart-4: #2A7F78;
+  --theme-motion-duration: 22s;
+}
+
+html[data-app-theme='china_shanshui'] {
+  --theme-canvas: #F4F1EA;
+  --theme-canvas-mid: #EEEAE0;
+  --theme-canvas-end: #E6E1D5;
+  --theme-surface: #FAF8F3;
+  --theme-card: #FFFEFA;
+  --theme-text: #1E1E1C;
+  --theme-muted: #5C5952;
+  --theme-border: rgba(30, 30, 28, .2);
+  --theme-focus: #9E2B25;
+  --theme-accent: #9E2B25;
+  --theme-on-accent: #FFFFFF;
+  --theme-status-info: #3B5266;
+  --theme-status-success: #3E6B4F;
+  --theme-status-warning: #7F5A12;
+  --theme-status-danger: #9E2B25;
+  --theme-chart-1: #2F2F2D;
+  --theme-chart-2: #9E2B25;
+  --theme-chart-3: #6F8270;
+  --theme-chart-4: #A88A4E;
+  --theme-motion-duration: 24s;
+}
+
 html[data-app-theme='brazil_carnival'] {
   color-scheme: dark;
   --theme-canvas: #06281E;
@@ -812,12 +858,6 @@ html[data-app-theme][data-color-scheme] .app-floating-dock-mobile [aria-current=
   color: var(--theme-accent) !important;
 }
 
-html[data-app-theme][data-color-scheme] .app-floating-dock-mobile .dock-item-scan {
-  background: var(--theme-accent) !important;
-  border-color: var(--theme-accent) !important;
-  color: var(--theme-on-accent) !important;
-}
-
 html[data-app-theme][data-color-scheme] input,
 html[data-app-theme][data-color-scheme] select,
 html[data-app-theme][data-color-scheme] textarea {
@@ -877,17 +917,6 @@ html[data-app-theme][data-color-scheme] .top-notice.sync-problem-notice {
   background: color-mix(in srgb, var(--theme-status-danger) 10%, var(--theme-card)) !important;
   border-color: color-mix(in srgb, var(--theme-status-danger) 42%, var(--theme-border)) !important;
   color: var(--theme-status-danger) !important;
-}
-
-html[data-app-theme][data-color-scheme] .lock-ledger-map { color: var(--theme-muted); }
-html[data-app-theme][data-color-scheme] .lock-icon {
-  background: var(--theme-surface);
-  color: var(--theme-focus);
-}
-html[data-app-theme][data-color-scheme] .lock-proof-strip span {
-  background: var(--theme-surface);
-  border-color: var(--theme-border);
-  color: var(--theme-text);
 }
 
 html[data-app-theme] :focus-visible { outline-color: var(--theme-focus) !important; }
@@ -1107,8 +1136,8 @@ html[data-color-scheme='dark'] .top-expenses-panel .rank-row span {
   color: var(--theme-text) !important;
 }
 
-html[data-color-scheme='dark'] .preview-budget-total span,
-html[data-color-scheme='dark'] .preview-budget-row span,
+html[data-color-scheme='dark'] .preview-budget-total > span,
+html[data-color-scheme='dark'] .preview-budget-row > span,
 html[data-color-scheme='dark'] .preview-budget-stack small,
 html[data-color-scheme='dark'] .stats-tab.stats-cockpit .preview-stats-budget .spending-compass-slice,
 html[data-color-scheme='dark'] .stats-panel .bar-row b,
@@ -1143,19 +1172,7 @@ html[data-color-scheme='dark'] .stats-switch {
     max-width: none !important;
   }
 
-  html[data-app-theme] .app-floating-dock-mobile .dock-item-scan {
-    margin-top: clamp(-42px, calc(3em - 90px), 0px) !important;
-  }
-
   /* Fold cover screens (~344px): the raised scan key must not spill into its neighbours' tap areas. */
-  @media (max-width: 380px) {
-    html[data-app-theme] .app-floating-dock-mobile .dock-item-scan {
-      width: calc((100vw - 16px) / 7) !important;
-      height: calc((100vw - 16px) / 7) !important;
-      min-width: 0 !important;
-      min-height: 0 !important;
-    }
-  }
 
   html[data-app-theme] .app-shell {
     padding-bottom: max(calc(76px + env(safe-area-inset-bottom)), calc(6em + env(safe-area-inset-bottom))) !important;
@@ -1169,12 +1186,6 @@ html[data-color-scheme='dark'] .stats-switch {
       var(--theme-art, none),
       linear-gradient(180deg, var(--theme-canvas), var(--theme-canvas-mid) 42%, var(--theme-canvas-end)) !important;
     color: var(--theme-text);
-  }
-
-  html[data-app-theme] .compact-desktop-rail {
-    background: var(--theme-surface) !important;
-    border-right-color: var(--theme-border) !important;
-    box-shadow: 10px 0 32px var(--cream-shadow) !important;
   }
 }
 

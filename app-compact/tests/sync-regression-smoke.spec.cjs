@@ -81,7 +81,7 @@ test('failed guide trip cloud save queues one recoverable trip without the gener
     globalSyncStatus: 'queued',
     syncError: '',
   });
-  await expect(page.getByRole('button', { name: /Sync error/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /同步失敗/ })).toHaveCount(0);
 });
 
 test('IndexedDB-only scoped snapshot requeues a recoverable sync failure without the generic banner', async ({ page }) => {
@@ -130,7 +130,7 @@ test('IndexedDB-only scoped snapshot requeues a recoverable sync failure without
     const item = state.syncQueue?.find((entry) => entry.id === 'sync_recoverable_snapshot');
     return { status: item?.status, attempts: item?.attempts, error: item?.error, globalSyncStatus: state.globalSyncStatus, syncError: state.syncError };
   })).toEqual({ status: 'queued', attempts: 1, error: undefined, globalSyncStatus: 'queued', syncError: '' });
-  await expect(page.getByRole('button', { name: /Sync error/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /同步失敗/ })).toHaveCount(0);
 });
 
 test('cold open preserves exhausted transient failure until an explicit retry', async ({ page }) => {
@@ -332,7 +332,7 @@ test('new guide trip retries a legacy-schema insert without RETURNING when SELEC
   expect(tripPosts).toHaveLength(2);
   expect(tripPosts[0].body).toEqual(expect.objectContaining({ country_code: expect.any(String) }));
   expect(new URL(tripPosts[1].url).searchParams.get('select')).toBeNull();
-  await expect(page.getByRole('button', { name: /Sync error/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /同步失敗/ })).toHaveCount(0);
 });
 
 test('authoritative empty pull backfills a local-only owner trip once and auto-syncs it', async ({ page }) => {
@@ -424,7 +424,7 @@ test('authoritative empty pull backfills a local-only owner trip once and auto-s
   }, scopedStorageKey);
   expect(afterReload).toBe(0);
   expect(tripPosts).toHaveLength(2);
-  await expect(page.getByRole('button', { name: /Sync error/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /同步失敗/ })).toHaveCount(0);
 });
 
 test('stale deployment is detected without a service worker and takes priority over sync errors', async ({ page }) => {

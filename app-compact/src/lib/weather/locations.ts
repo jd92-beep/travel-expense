@@ -99,6 +99,12 @@ export function coordsForDay(day: ItineraryDay, limit = Infinity): WeatherCoord[
       if (entry.pattern.test(hay)) add({ ...entry.geo, label: entry.geo.city, countryCode: weatherCountryCode(entry.geo.country), timezone: day.timezone, origin: 'known-region' });
     }
   }
+  // The day's own city leads (an airport or day-trip spot stays selectable but is not the default).
+  const lead = [day.city, day.region].map((value) => String(value || '').toLowerCase()).filter(Boolean)
+    .map((text) => PLACES.find((place) => (!countryCode || place.countryCode === countryCode) && place.aliases.some((alias) => text.includes(alias.toLowerCase()))))
+    .find(Boolean);
+  const leadIndex = lead ? coords.findIndex((coord) => geoDistanceKm(coord, lead) < 25) : -1;
+  if (leadIndex > 0) coords.unshift(...coords.splice(leadIndex, 1));
   return coords.length ? coords.slice(0, limit) : [{ label: day.city || day.region || day.country || '未設定地點', lat: NaN, lon: NaN, countryCode, timezone: day.timezone, missing: true, origin: 'missing' }];
 }
 

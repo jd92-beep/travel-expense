@@ -70,7 +70,9 @@ export function buildTripOrganizePrompt(paragraph, currentTrip, intent = 'full',
 The existing itinerary has ${existingItinerary.length} days. The user is updating only some of them.
 Your organizedItinerary should ONLY contain the days mentioned in the user text.
 Do NOT include existing days that are not mentioned in the user text.
-The app will merge your result with the existing itinerary automatically.` : `\nThis is a FULL REPLACEMENT. Process all days in the user text.`;
+The app will merge your result with the existing itinerary automatically. It matches spots by exact "time + name", adds new ones and keeps every unmatched existing spot; it cannot delete or retime a spot.
+For each day you output, list only new or changed spots; the app keeps the rest.
+If the user removes, cancels, moves or retimes an existing spot, also say so in warnings with its date and name (e.g. "4/12 名古屋城 改到 16:00，請喺行程頁刪除舊時段").` : `\nThis is a FULL REPLACEMENT. Process all days in the user text.`;
     const existingContext = intent === 'partial' && existingItinerary.length ? `\n\nExisting itinerary for context (do NOT repeat these days in your output unless the user is updating them):\n${existingItinerary.map((d)=>`${d.date}: ${(d.spots || []).map((s)=>s.name).join(', ')}`).join('\n')}` : '';
     return `Read and understand this travel itinerary text, then return JSON only.
 This is stage 1 of a two-stage Trip Update workflow. Do not extract app fields yet.
@@ -81,7 +83,7 @@ OUTPUT CONTRACT — FOLLOW EXACTLY:
 Your job:
 1. Read the whole user text across Markdown tables, HTML-ish pasted text, plain timetables, Cantonese/Chinese/English/Korean names, duplicate lines, and mixed date formats.
 2. Preserve stated plans and flag conflicts or missing details in warnings. Do not invent activities, bookings, addresses, travel times or payment.
-3. Rewrite it into your own organizedItinerary: a clean canonical itinerary grouped day-by-day, with date, day number, lodging, transport, flights, meals, attractions, shopping, optional notes, timing, and important constraints.
+3. Rewrite it into your own organizedItinerary: a clean canonical itinerary grouped day-by-day, with date, day number, lodging, transport, flights, meals, attractions, shopping, optional notes, timing, and important constraints. Write each activity as "HH:MM place name — details" so the short place name stays separate from prices, directions and tips.
 4. Keep explicit guide notes, named traveller requirements, stated budget/currency, check-in/out, flight dates, local zones and references. Preserve facts useful for an itinerary quiz. Keep any explicit preparation details in notes. Never regenerate or modify the fixed packing checklist; extra suggestions are handled separately during extraction. The organizedItinerary must be your own rewritten version. Do not copy-paste the raw input.
 ${intentInstruction}
 ${existingContext}
@@ -102,7 +104,8 @@ export function buildTripExtractionPrompt(organizedItinerary, currentTrip, inten
 Your trip.itinerary should ONLY contain the days from the CANONICAL ORGANIZED ITINERARY.
 Do NOT copy existing days that are not in the organized itinerary.
 The app will merge your result with the existing itinerary automatically.
-Do NOT change trip.startDate or trip.endDate unless the organized itinerary explicitly changes them.` : `\nThis is a FULL REPLACEMENT. Return all days from the organized itinerary.`;
+Do NOT change trip.startDate or trip.endDate unless the organized itinerary explicitly changes them.
+For each returned day, return only its new or changed spots; the app keeps existing spots and cannot delete or retime them, so keep removal/move notes from the organized itinerary in warnings.` : `\nThis is a FULL REPLACEMENT. Return all days from the organized itinerary.`;
     return `You are a trip-itinerary extraction API. Extract app-ready trip data from this canonical itinerary and return JSON only.
 This is stage 2 of a two-stage Trip Update workflow.
 
@@ -125,7 +128,8 @@ ${JSON.stringify(currentTrip).slice(0, 12000)}
 Return this exact JSON object structure, replacing empty placeholders with source evidence. summary, warnings and changes are OUTSIDE trip. Ensure every opened brace/bracket is closed; validate the JSON before replying:
 {"organizedItinerary":"","trip":{"name":"","destinationSummary":"","startDate":"","endDate":"","currencies":[],"budget":null,"itinerary":[{"date":"","day":0,"region":"","city":"","country":"","timezone":"","currency":"","highlight":"","note":"","lodging":{"name":"","address":"","checkIn":"","checkOut":"","bookingRef":""},"spots":[{"time":"","timeEnd":"","endDate":"","timezone":"","endTimezone":"","name":"","type":"other","note":"","address":"","bookingRef":""}],"packing":[{"label":"","note":"","suggested":true}],"quiz":[{"question":"","options":[],"answer":"","evidence":""}]}]},"summary":"","warnings":[],"changes":[]}
 
-Compact renders these fields in every theme. Extract the complete schedule before generating extras. Use day.highlight for the main visit and day.note for practical guide information in the text. Link each booking, address, check-in/out, both local flight times and any known arrival date/endTimezone to its actual day and spot. Use the budget only when explicitly stated in the primary trip currency, otherwise null. Put the primary trip currency first in currencies. Never create transactions from estimates or bookings.
+Compact renders these fields in every theme. Extract the complete schedule before generating extras.
+Display fields appear on small phone and foldable cards, so keep them short: day.region is one area label of at most 12 characters (e.g. "名古屋市區", "京都東山", "Shibuya"), never a list of districts; day.city is the city only; day.highlight is one line of at most 40 characters; spot.name is only the place or activity name, at most 24 characters where possible. Move descriptions, prices, opening hours, directions and tips to spot.note or day.note, and addresses to spot.address. Use day.highlight for the main visit and day.note for practical guide information in the text. Link each booking, address, check-in/out, both local flight times and any known arrival date/endTimezone to its actual day and spot. Use the budget only when explicitly stated in the primary trip currency, otherwise null. Put the primary trip currency first in currencies. Never create transactions from estimates or bookings.
 The app already has this fixed 52-item packing template (names only; not evidence about this traveller):
 ${packingLabels}
 Never regenerate, remove, rename or duplicate those fixed items or their equivalents. For day.packing, return ONLY useful EXTRA items suggested by the actual activities, at most ten across the trip. Put trip-wide extras on the first day. Mark every extra suggested:true. Use the same checklist format: a short item label and note "數量 · 隨身／行李／穿著；用途" (e.g. {"label":"觀鳥望遠鏡","note":"1 副 · 隨身；公園觀鳥用。","suggested":true}). Quantities are suggestions; use "按需要" if unknown. Do not infer children, medical needs, visa requirements or weather from the template. If no useful extras remain, return []. Preserve explicit source preparation details in day.note. Extras appear only in the bottom AI recommendations section and never replace the fixed template.

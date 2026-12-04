@@ -25,6 +25,74 @@ dependency is affected; keep all applicable cross-client checks below.
   vault; browser clients must not hold admin/service credentials. Admin browser
   traffic stays on same-origin `/api/admin/*`.
 
+## Mandatory secret-exposure gates: before every commit, push and merge
+
+These rules apply to every contributor, agent, branch and change in this public
+repository. Run the applicable gate again immediately before each commit, push
+and merge; an earlier clean scan does not cover later edits, generated output or
+new commits. Stop that operation on a secret finding or when security-critical
+scope cannot be verified. Record the checked scope, tool/configuration, outcome
+and remaining limits without recording secret values. No scan can guarantee
+absence under every possible encoding or circumstance.
+
+- Never put real provider API keys, private/service-role tokens, passwords,
+  signing secrets or privileged credentials in tracked source, configuration,
+  examples, documentation, prompts, logs, tests, assets, client bundles or source
+  maps. Use clearly synthetic placeholders/fixtures. Never echo secrets into
+  terminal output, review comments, workflow logs or audit reports. Base64,
+  `atob`, string splitting, minification, escaping and other obfuscation or
+  encoding are **not** secret protection.
+- Keep provider and privileged credentials server-side in the approved broker
+  or vault. Browser code, browser storage and public build output must not hold
+  them. Intentionally public publishable/anonymous client keys are a distinct
+  category only when the provider documents that purpose and their permissions,
+  RLS and intended publication are verified; never classify a provider secret
+  or Supabase service-role key as public merely because a client uses it.
+- Before **every commit**, inspect the staged diff and complete staged file
+  contents, plus newly added/untracked files that could enter the commit. Check
+  affected source/config/docs/tests and existing generated bundles/source maps;
+  confirm ignored local secret files cannot enter the index or build inputs.
+- Before **every push**, scan the exact outgoing commits and their reachable
+  objects, including deleted/renamed files, commit messages and generated output.
+  Inspect affected full history and public branches/PR refs when credentials,
+  legacy hardcodes, deployment inputs or a suspected exposure are involved.
+  Removing a value in the newest commit does not remove earlier exposure.
+- Before **every merge**, check the proposed merged result and all commits/refs
+  it introduces. Verify the relevant build/deployment artifacts and available
+  workflow logs do not publish secrets, and that required secret-scan checks
+  cover the actual reviewed revision. Missing retained logs or artifacts are
+  coverage limits; do not call an unverified security-critical surface clean.
+- Use approved local/project secret-scanning tooling with both provider-pattern
+  checks and decoded/encoded detection, including common Base64/`atob`, escaped
+  and split literals. When an incident credential is available through an
+  authorized source, compare the exact sensitive value **in memory**; never put
+  it in command-line arguments, output, reports, network search or third-party
+  scanners. Do not install/upload to an unapproved scanner or validate a found
+  credential through a paid or live provider request. If the required tooling or
+  coverage is unavailable, block the commit/push/merge and report the exact gap.
+- Design integrations with separate keys per consumer, least privilege,
+  per-consumer budgets, explicit model allowlists and bounded retries/concurrency.
+  Require deliberate authorization for paid image generation. Shared keys expand
+  blast radius and make caller attribution difficult; never reuse one shared key
+  as a shortcut across apps and agents.
+- On exposure, stop the affected publication operation, preserve redacted
+  evidence and use the authorized incident process for revocation/rotation and
+  consumer updates. Keep a disabled exposed key disabled; do not simply re-enable
+  it. History rewriting, branch/ref cleanup and deployment/cache cleanup require
+  separate authorization and coordination. Deleting the current file or rewriting
+  history does not revoke a credential or recall copies already taken.
+
+Incident lesson (October 2026): the exact Travel-expense OpenRouter key was
+recoverable from a Base64 `atob(...)` literal in public `index.html`, historical
+commits and surviving public branches. OpenRouter recorded 67 FLUX 3 Image
+requests costing **US$9.622 on October 24** against that key. Repository exposure
+is confirmed; a specific theft, actor or causal link between that exposure and
+those requests is not proven. Encoding and cleaning only the latest branch did
+not protect the key. This policy requires human/agent compliance; these words
+alone do not install hooks or enforce CI. Any automated enforcement must be
+implemented and verified separately with authorization.
+
+
 ## Safety and data contracts
 
 - Ask Boss before a live migration (`supabase db push` or migration repair), data

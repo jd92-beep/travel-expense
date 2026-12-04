@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const { openTab, openTripTools } = require('./helpers/journey-navigation.cjs');
 const ORIGIN = process.env.COMPACT_TEST_ORIGIN || 'http://127.0.0.1:8903';
 const APP = `${ORIGIN}/travel-expense/compact/`;
-const KEYS = ['japan_washi', 'korea_editorial', 'taiwan_nightmarket', 'europe_rail', 'global_journal', 'tokyo_neon', 'tropical_candy', 'uk_london', 'nordic_aurora', 'mexico_fiesta', 'india_holi', 'brazil_carnival', 'sketch_notebook', 'marshmallow_cloud', 'kids_blocks', 'kawaii_sticker', 'cyberpunk_hud', 'pixel_quest', 'japan_ukiyoe', 'korea_dancheong', 'night_ledger', 'harbor_blueprint', 'sunset_terrace', 'pocket_planner', 'alpine_postcard'];
+const KEYS = ['japan_washi', 'korea_editorial', 'taiwan_nightmarket', 'europe_rail', 'global_journal', 'tokyo_neon', 'tropical_candy', 'uk_london', 'nordic_aurora', 'mexico_fiesta', 'india_holi', 'brazil_carnival', 'egypt_nile', 'china_shanshui', 'sketch_notebook', 'marshmallow_cloud', 'kids_blocks', 'kawaii_sticker', 'cyberpunk_hud', 'pixel_quest', 'japan_ukiyoe', 'korea_dancheong', 'night_ledger', 'harbor_blueprint', 'sunset_terrace', 'pocket_planner', 'alpine_postcard'];
 const DARK = new Set(['taiwan_nightmarket', 'tokyo_neon', 'nordic_aurora', 'brazil_carnival', 'cyberpunk_hud', 'pixel_quest', 'night_ledger']);
 const NEW_STYLES = ['night_ledger', 'harbor_blueprint', 'sunset_terrace', 'pocket_planner', 'alpine_postcard'];
 

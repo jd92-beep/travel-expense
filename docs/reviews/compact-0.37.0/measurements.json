@@ -1,0 +1,1200 @@
+{
+  "compactVersion": "0.37.0",
+  "brokerVersion": "0.1.2",
+  "sourceGitHead": "7f6ff9a6e340d0585e81bc020f123e0a179cf238",
+  "comparison": "Local pre-edit Compact 0.36.8 against the 0.37.0 working tree. Extended code count compares tracked HEAD with tracked and new non-ignored code.",
+  "environment": {
+    "cpu": "Apple M5 Pro",
+    "node": "v22.22.3",
+    "playwright": "1.59.1",
+    "fixture": "localhost, synthetic trips and receipts; browser blocks external services"
+  },
+  "productionSource": {
+    "extensions": [
+      ".ts",
+      ".tsx",
+      ".css"
+    ],
+    "before": {
+      "files": 155,
+      "lines": 59935,
+      "bytes": 2443383
+    },
+    "after": {
+      "files": 137,
+      "lines": 49289,
+      "bytes": 2161012
+    }
+  },
+  "compactCodeIncludingTestsAndTools": {
+    "baselineRevisionForExtendedCount": "7f6ff9a6e340d0585e81bc020f123e0a179cf238",
+    "extensions": [
+      ".cjs",
+      ".css",
+      ".html",
+      ".js",
+      ".jsx",
+      ".mjs",
+      ".py",
+      ".sh",
+      ".ts",
+      ".tsx"
+    ],
+    "before": {
+      "files": 244,
+      "lines": 80851,
+      "bytes": 3429404
+    },
+    "after": {
+      "files": 239,
+      "lines": 72476,
+      "bytes": 3282289
+    }
+  },
+  "builtDistribution": {
+    "before": {
+      "files": 77,
+      "bytes": 64303692,
+      "htmlLinkedJavascriptAndCss": {
+        "bytes": 1559234,
+        "gzipBytes": 380621,
+        "files": [
+          "theme-boot.js",
+          "index-B2wLrMq3.js",
+          "rolldown-runtime-BWaJ3C7D.js",
+          "credentialBroker-DArc916h.js",
+          "createLucideIcon-B54diGlF.js",
+          "cn-BCZ2EmG-.js",
+          "index-UprJV_pz.css"
+        ]
+      }
+    },
+    "after": {
+      "files": 63,
+      "bytes": 3298015,
+      "htmlLinkedJavascriptAndCss": {
+        "bytes": 1379374,
+        "gzipBytes": 351170,
+        "files": [
+          "theme-boot.js",
+          "index-LRWBXnHh.js",
+          "rolldown-runtime-BWaJ3C7D.js",
+          "credentialBroker-BKz8Kkv7.js",
+          "createLucideIcon-B3ZEQpPw.js",
+          "cn-Chx8L-c8.js",
+          "index-DyAkcXmf.css"
+        ]
+      }
+    },
+    "retiredPublicMedia": [
+      {
+        "asset": "bg-loop.mp4",
+        "bytes": 39248502,
+        "sha256": "931556cccc20c97d81a81de499da2e109c09c997cc37c62176335601ffb58012"
+      },
+      {
+        "asset": "budget-card-bg.png",
+        "bytes": 673279,
+        "sha256": "97fcce1ce4bfba235abdec878d6c077c1a128d425b5a9bd94b27677d5f66d569"
+      },
+      {
+        "asset": "budget-card-bg-light.png",
+        "bytes": 478918,
+        "sha256": "84942ca5fe2ec83df600c633185ab03bbc5198da03e98392f1f7e787fef38eb9"
+      },
+      {
+        "asset": "images/sakura-bg.mp4",
+        "bytes": 433412,
+        "sha256": "e7dcec96a840be1e1ac73d67a4917743e1b0391dd2a6fe682e71d6e8b7990551"
+      },
+      {
+        "asset": "images/sakura-bg.webp",
+        "bytes": 157854,
+        "sha256": "b627fe7900efaeda7c30becfaa79d8ece3023e28c1fa5c2402422a07a684139d"
+      },
+      {
+        "asset": "wallpapers/bg-1.png",
+        "bytes": 2860013,
+        "sha256": "3a2b9168b250cd43f01e63b19c7559b274372d0ce23864ca72e7da72b443fc8c"
+      },
+      {
+        "asset": "wallpapers/bg-2.png",
+        "bytes": 2465306,
+        "sha256": "173b410b3b9b4e8847ae3946b017fce82ae3af09eec178ee26c4f37bee0bf190"
+      },
+      {
+        "asset": "wallpapers/bg-3.png",
+        "bytes": 1656721,
+        "sha256": "f924ceddacf06f243b04862edbd6d64c99c2c6d828b9aaebe629b6ba71d714fa"
+      },
+      {
+        "asset": "wallpapers/bg-4.png",
+        "bytes": 2703131,
+        "sha256": "78b24e19720f12af33699c009ea4030eb995debe3478609f70ab38fff3254d59"
+      },
+      {
+        "asset": "wallpapers/bg-5.png",
+        "bytes": 1582986,
+        "sha256": "96ab8a121a341fc29c8250e46693080c5db4fb9d28b3f7e9fac28cbfd77e68a4"
+      },
+      {
+        "asset": "wallpapers/bg-6.png",
+        "bytes": 2261367,
+        "sha256": "be26f00eca07eaae99ce453bf900a164016a07dd939cd042e82339f977f626af"
+      },
+      {
+        "asset": "wallpapers/bg-7.png",
+        "bytes": 2784772,
+        "sha256": "feaf582a22867b6a3d29a1371f8d796a0dd953bbc1c1eb88c9eed4af6958ad82"
+      },
+      {
+        "asset": "wallpapers/bg-8.png",
+        "bytes": 2064923,
+        "sha256": "27f593a3352025c7d03cf6da899fbc76d7fa2716ad3903222c62345dd38fb9f5"
+      },
+      {
+        "asset": "wallpapers/bg-9.png",
+        "bytes": 1443748,
+        "sha256": "60c16f340c2274e3acae1773ccf7d4a46e5d2546d7f23cfadbdc1de884eefa9e"
+      }
+    ]
+  },
+  "routeMethod": "Before, after, after, before. Per build and setting, twelve first visits exclude preloaded Scan. Twenty-eight warm switches cover seven tabs twice in each trial. Start at the dispatched click and end after destination content and two animation frames.",
+  "routeSummary": [
+    {
+      "width": 390,
+      "motion": "no-preference",
+      "build": "before",
+      "firstSixMedianMs": 423.5,
+      "warmMedianMs": 124.0,
+      "coldSamples": 12,
+      "warmSamples": 28
+    },
+    {
+      "width": 390,
+      "motion": "reduce",
+      "build": "before",
+      "firstSixMedianMs": 327.5,
+      "warmMedianMs": 20.0,
+      "coldSamples": 12,
+      "warmSamples": 28
+    },
+    {
+      "width": 1280,
+      "motion": "no-preference",
+      "build": "before",
+      "firstSixMedianMs": 428.0,
+      "warmMedianMs": 121.5,
+      "coldSamples": 12,
+      "warmSamples": 28
+    },
+    {
+      "width": 1280,
+      "motion": "reduce",
+      "build": "before",
+      "firstSixMedianMs": 321.0,
+      "warmMedianMs": 21.5,
+      "coldSamples": 12,
+      "warmSamples": 28
+    },
+    {
+      "width": 390,
+      "motion": "no-preference",
+      "build": "after",
+      "firstSixMedianMs": 35.0,
+      "warmMedianMs": 18.5,
+      "coldSamples": 12,
+      "warmSamples": 28
+    },
+    {
+      "width": 390,
+      "motion": "reduce",
+      "build": "after",
+      "firstSixMedianMs": 37.0,
+      "warmMedianMs": 20.5,
+      "coldSamples": 12,
+      "warmSamples": 28
+    },
+    {
+      "width": 1280,
+      "motion": "no-preference",
+      "build": "after",
+      "firstSixMedianMs": 28.5,
+      "warmMedianMs": 22.0,
+      "coldSamples": 12,
+      "warmSamples": 28
+    },
+    {
+      "width": 1280,
+      "motion": "reduce",
+      "build": "after",
+      "firstSixMedianMs": 31.0,
+      "warmMedianMs": 21.0,
+      "coldSamples": 12,
+      "warmSamples": 28
+    }
+  ],
+  "routeSamples": [
+    {
+      "width": 390,
+      "reducedMotion": "no-preference",
+      "routes": [
+        "dashboard",
+        "timeline",
+        "history",
+        "weather",
+        "stats",
+        "settings",
+        "scan"
+      ],
+      "milliseconds": [
+        [
+          419,
+          434,
+          439,
+          440,
+          429,
+          423,
+          115
+        ],
+        [
+          117,
+          118,
+          115,
+          112,
+          114,
+          114,
+          128
+        ],
+        [
+          142,
+          115,
+          121,
+          121,
+          128,
+          120,
+          121
+        ]
+      ],
+      "build": "before"
+    },
+    {
+      "width": 390,
+      "reducedMotion": "reduce",
+      "routes": [
+        "dashboard",
+        "timeline",
+        "history",
+        "weather",
+        "stats",
+        "settings",
+        "scan"
+      ],
+      "milliseconds": [
+        [
+          328,
+          337,
+          316,
+          314,
+          334,
+          321,
+          11
+        ],
+        [
+          36,
+          22,
+          17,
+          35,
+          13,
+          21,
+          19
+        ],
+        [
+          37,
+          22,
+          18,
+          12,
+          19,
+          30,
+          21
+        ]
+      ],
+      "build": "before"
+    },
+    {
+      "width": 1280,
+      "reducedMotion": "no-preference",
+      "routes": [
+        "dashboard",
+        "timeline",
+        "history",
+        "weather",
+        "stats",
+        "settings",
+        "scan"
+      ],
+      "milliseconds": [
+        [
+          441,
+          419,
+          573,
+          416,
+          434,
+          427,
+          141
+        ],
+        [
+          118,
+          114,
+          268,
+          118,
+          114,
+          144,
+          132
+        ],
+        [
+          115,
+          115,
+          276,
+          110,
+          123,
+          115,
+          120
+        ]
+      ],
+      "build": "before"
+    },
+    {
+      "width": 1280,
+      "reducedMotion": "reduce",
+      "routes": [
+        "dashboard",
+        "timeline",
+        "history",
+        "weather",
+        "stats",
+        "settings",
+        "scan"
+      ],
+      "milliseconds": [
+        [
+          318,
+          328,
+          329,
+          310,
+          321,
+          313,
+          28
+        ],
+        [
+          24,
+          21,
+          18,
+          42,
+          30,
+          41,
+          23
+        ],
+        [
+          20,
+          19,
+          15,
+          39,
+          30,
+          17,
+          15
+        ]
+      ],
+      "build": "before"
+    },
+    {
+      "width": 390,
+      "reducedMotion": "no-preference",
+      "routes": [
+        "dashboard",
+        "timeline",
+        "history",
+        "weather",
+        "stats",
+        "settings",
+        "scan"
+      ],
+      "milliseconds": [
+        [
+          74,
+          40,
+          23,
+          51,
+          30,
+          33,
+          15
+        ],
+        [
+          40,
+          23,
+          20,
+          11,
+          19,
+          17,
+          16
+        ],
+        [
+          17,
+          33,
+          24,
+          14,
+          12,
+          22,
+          19
+        ]
+      ],
+      "build": "after"
+    },
+    {
+      "width": 390,
+      "reducedMotion": "reduce",
+      "routes": [
+        "dashboard",
+        "timeline",
+        "history",
+        "weather",
+        "stats",
+        "settings",
+        "scan"
+      ],
+      "milliseconds": [
+        [
+          44,
+          41,
+          37,
+          38,
+          26,
+          48,
+          21
+        ],
+        [
+          20,
+          21,
+          15,
+          13,
+          39,
+          23,
+          32
+        ],
+        [
+          24,
+          22,
+          20,
+          32,
+          14,
+          17,
+          39
+        ]
+      ],
+      "build": "after"
+    },
+    {
+      "width": 1280,
+      "reducedMotion": "no-preference",
+      "routes": [
+        "dashboard",
+        "timeline",
+        "history",
+        "weather",
+        "stats",
+        "settings",
+        "scan"
+      ],
+      "milliseconds": [
+        [
+          33,
+          33,
+          15,
+          40,
+          23,
+          22,
+          30
+        ],
+        [
+          24,
+          22,
+          20,
+          17,
+          40,
+          24,
+          20
+        ],
+        [
+          18,
+          31,
+          25,
+          22,
+          19,
+          19,
+          17
+        ]
+      ],
+      "build": "after"
+    },
+    {
+      "width": 1280,
+      "reducedMotion": "reduce",
+      "routes": [
+        "dashboard",
+        "timeline",
+        "history",
+        "weather",
+        "stats",
+        "settings",
+        "scan"
+      ],
+      "milliseconds": [
+        [
+          33,
+          29,
+          23,
+          32,
+          30,
+          37,
+          13
+        ],
+        [
+          36,
+          23,
+          21,
+          17,
+          32,
+          28,
+          19
+        ],
+        [
+          20,
+          19,
+          37,
+          23,
+          21,
+          21,
+          16
+        ]
+      ],
+      "build": "after"
+    },
+    {
+      "width": 390,
+      "reducedMotion": "no-preference",
+      "routes": [
+        "dashboard",
+        "timeline",
+        "history",
+        "weather",
+        "stats",
+        "settings",
+        "scan"
+      ],
+      "milliseconds": [
+        [
+          45,
+          38,
+          31,
+          30,
+          31,
+          37,
+          22
+        ],
+        [
+          18,
+          18,
+          16,
+          17,
+          18,
+          16,
+          38
+        ],
+        [
+          23,
+          20,
+          17,
+          42,
+          17,
+          35,
+          24
+        ]
+      ],
+      "build": "after"
+    },
+    {
+      "width": 390,
+      "reducedMotion": "reduce",
+      "routes": [
+        "dashboard",
+        "timeline",
+        "history",
+        "weather",
+        "stats",
+        "settings",
+        "scan"
+      ],
+      "milliseconds": [
+        [
+          43,
+          37,
+          18,
+          34,
+          23,
+          30,
+          13
+        ],
+        [
+          16,
+          40,
+          23,
+          25,
+          22,
+          16,
+          42
+        ],
+        [
+          24,
+          20,
+          19,
+          10,
+          19,
+          13,
+          17
+        ]
+      ],
+      "build": "after"
+    },
+    {
+      "width": 1280,
+      "reducedMotion": "no-preference",
+      "routes": [
+        "dashboard",
+        "timeline",
+        "history",
+        "weather",
+        "stats",
+        "settings",
+        "scan"
+      ],
+      "milliseconds": [
+        [
+          41,
+          37,
+          32,
+          21,
+          20,
+          25,
+          30
+        ],
+        [
+          23,
+          21,
+          19,
+          17,
+          31,
+          24,
+          23
+        ],
+        [
+          16,
+          39,
+          24,
+          20,
+          17,
+          30,
+          24
+        ]
+      ],
+      "build": "after"
+    },
+    {
+      "width": 1280,
+      "reducedMotion": "reduce",
+      "routes": [
+        "dashboard",
+        "timeline",
+        "history",
+        "weather",
+        "stats",
+        "settings",
+        "scan"
+      ],
+      "milliseconds": [
+        [
+          35,
+          32,
+          43,
+          23,
+          22,
+          27,
+          33
+        ],
+        [
+          22,
+          21,
+          17,
+          14,
+          20,
+          13,
+          19
+        ],
+        [
+          31,
+          24,
+          21,
+          19,
+          21,
+          11,
+          39
+        ]
+      ],
+      "build": "after"
+    },
+    {
+      "width": 390,
+      "reducedMotion": "no-preference",
+      "routes": [
+        "dashboard",
+        "timeline",
+        "history",
+        "weather",
+        "stats",
+        "settings",
+        "scan"
+      ],
+      "milliseconds": [
+        [
+          424,
+          416,
+          418,
+          421,
+          436,
+          412,
+          142
+        ],
+        [
+          141,
+          127,
+          128,
+          126,
+          136,
+          138,
+          132
+        ],
+        [
+          132,
+          120,
+          122,
+          136,
+          128,
+          131,
+          120
+        ]
+      ],
+      "build": "before"
+    },
+    {
+      "width": 390,
+      "reducedMotion": "reduce",
+      "routes": [
+        "dashboard",
+        "timeline",
+        "history",
+        "weather",
+        "stats",
+        "settings",
+        "scan"
+      ],
+      "milliseconds": [
+        [
+          324,
+          331,
+          327,
+          333,
+          329,
+          326,
+          21
+        ],
+        [
+          16,
+          19,
+          35,
+          18,
+          26,
+          26,
+          17
+        ],
+        [
+          17,
+          16,
+          14,
+          22,
+          15,
+          27,
+          22
+        ]
+      ],
+      "build": "before"
+    },
+    {
+      "width": 1280,
+      "reducedMotion": "no-preference",
+      "routes": [
+        "dashboard",
+        "timeline",
+        "history",
+        "weather",
+        "stats",
+        "settings",
+        "scan"
+      ],
+      "milliseconds": [
+        [
+          435,
+          429,
+          574,
+          419,
+          417,
+          425,
+          130
+        ],
+        [
+          134,
+          126,
+          272,
+          117,
+          121,
+          138,
+          141
+        ],
+        [
+          122,
+          130,
+          270,
+          116,
+          117,
+          115,
+          123
+        ]
+      ],
+      "build": "before"
+    },
+    {
+      "width": 1280,
+      "reducedMotion": "reduce",
+      "routes": [
+        "dashboard",
+        "timeline",
+        "history",
+        "weather",
+        "stats",
+        "settings",
+        "scan"
+      ],
+      "milliseconds": [
+        [
+          321,
+          332,
+          321,
+          310,
+          333,
+          321,
+          17
+        ],
+        [
+          40,
+          26,
+          17,
+          14,
+          22,
+          35,
+          9
+        ],
+        [
+          14,
+          16,
+          14,
+          27,
+          30,
+          21,
+          27
+        ]
+      ],
+      "build": "before"
+    }
+  ],
+  "dataMethod": "Before, after, after, before. Each process warms once and measures nine iterations per operation. Summary is the median of the two process medians for each build. Output hashes are checked across all four runs.",
+  "dataSummary": [
+    {
+      "operation": "format 2,000 amounts (history fields)",
+      "beforeMs": 60.4515830000002,
+      "afterMs": 0.5460829999999532,
+      "speedup": 110.70035690546194,
+      "sha256": "ccd9824b14d526188d403e2fb34672afeb02f9c8ac31f23eac4e7661917417d8"
+    },
+    {
+      "operation": "select 7-day / 42-stop itinerary",
+      "beforeMs": 0.44460449999985485,
+      "afterMs": 0.32764549999996007,
+      "speedup": 1.356968125611092,
+      "sha256": "313df4161beea381fbe7e0d0db36c235232536ad383e984006153b7681d15e3c"
+    },
+    {
+      "operation": "CSV: 1,000 receipts with region snapshots",
+      "beforeMs": 7.227666999999769,
+      "afterMs": 5.203875000000039,
+      "speedup": 1.3889009632244653,
+      "sha256": "1b36feef84d4d5de8a09931ba92e6aa0eaefc2de86c5d8b1867df55ca4193e2d"
+    },
+    {
+      "operation": "CSV: 1,000 receipts without region snapshots",
+      "beforeMs": 293.4608955000001,
+      "afterMs": 5.183562999999992,
+      "speedup": 56.61374145544301,
+      "sha256": "1b36feef84d4d5de8a09931ba92e6aa0eaefc2de86c5d8b1867df55ca4193e2d"
+    },
+    {
+      "operation": "CSV: 28-day trip, 1,000 receipts without region snapshots",
+      "beforeMs": 989.6853539999988,
+      "afterMs": 5.661791499999879,
+      "speedup": 174.80074177935023,
+      "sha256": "44a5234e51f9a6dadc09ad9314744a2bf94be1b87732fd50700296e67a65f841"
+    }
+  ],
+  "dataTrials": [
+    {
+      "run": "base1",
+      "label": "format 2,000 amounts (history fields)",
+      "medianMs": 80.05812500000047,
+      "minMs": 26.678915999998935,
+      "maxMs": 131.26950000000033,
+      "sha256": "ccd9824b14d526188d403e2fb34672afeb02f9c8ac31f23eac4e7661917417d8"
+    },
+    {
+      "run": "base1",
+      "label": "select 7-day / 42-stop itinerary",
+      "medianMs": 0.3723339999996824,
+      "minMs": 0.27608300000065356,
+      "maxMs": 6.369125000001077,
+      "sha256": "313df4161beea381fbe7e0d0db36c235232536ad383e984006153b7681d15e3c"
+    },
+    {
+      "run": "base1",
+      "label": "CSV: 1,000 receipts with region snapshots",
+      "medianMs": 8.151374999999462,
+      "minMs": 4.060541999999259,
+      "maxMs": 32.7677079999994,
+      "sha256": "1b36feef84d4d5de8a09931ba92e6aa0eaefc2de86c5d8b1867df55ca4193e2d"
+    },
+    {
+      "run": "base1",
+      "label": "CSV: 1,000 receipts without region snapshots",
+      "medianMs": 342.17520800000057,
+      "minMs": 227.32450000000063,
+      "maxMs": 755.1804170000014,
+      "sha256": "1b36feef84d4d5de8a09931ba92e6aa0eaefc2de86c5d8b1867df55ca4193e2d"
+    },
+    {
+      "run": "base1",
+      "label": "CSV: 28-day trip, 1,000 receipts without region snapshots",
+      "medianMs": 1046.7144999999982,
+      "minMs": 782.9837080000016,
+      "maxMs": 1326.385792000001,
+      "sha256": "44a5234e51f9a6dadc09ad9314744a2bf94be1b87732fd50700296e67a65f841"
+    },
+    {
+      "run": "current1",
+      "label": "format 2,000 amounts (history fields)",
+      "medianMs": 0.5488749999999527,
+      "minMs": 0.4327920000000631,
+      "maxMs": 0.6631250000000364,
+      "sha256": "ccd9824b14d526188d403e2fb34672afeb02f9c8ac31f23eac4e7661917417d8"
+    },
+    {
+      "run": "current1",
+      "label": "select 7-day / 42-stop itinerary",
+      "medianMs": 0.35295799999994415,
+      "minMs": 0.23220900000001166,
+      "maxMs": 0.7974590000001172,
+      "sha256": "313df4161beea381fbe7e0d0db36c235232536ad383e984006153b7681d15e3c"
+    },
+    {
+      "run": "current1",
+      "label": "CSV: 1,000 receipts with region snapshots",
+      "medianMs": 4.785000000000082,
+      "minMs": 3.690499999999929,
+      "maxMs": 6.348834000000124,
+      "sha256": "1b36feef84d4d5de8a09931ba92e6aa0eaefc2de86c5d8b1867df55ca4193e2d"
+    },
+    {
+      "run": "current1",
+      "label": "CSV: 1,000 receipts without region snapshots",
+      "medianMs": 5.122916999999916,
+      "minMs": 4.126958000000059,
+      "maxMs": 7.642624999999953,
+      "sha256": "1b36feef84d4d5de8a09931ba92e6aa0eaefc2de86c5d8b1867df55ca4193e2d"
+    },
+    {
+      "run": "current1",
+      "label": "CSV: 28-day trip, 1,000 receipts without region snapshots",
+      "medianMs": 5.817249999999831,
+      "minMs": 4.844624999999951,
+      "maxMs": 7.693707999999788,
+      "sha256": "44a5234e51f9a6dadc09ad9314744a2bf94be1b87732fd50700296e67a65f841"
+    },
+    {
+      "run": "current2",
+      "label": "format 2,000 amounts (history fields)",
+      "medianMs": 0.5432909999999538,
+      "minMs": 0.48433299999999235,
+      "maxMs": 0.78875000000005,
+      "sha256": "ccd9824b14d526188d403e2fb34672afeb02f9c8ac31f23eac4e7661917417d8"
+    },
+    {
+      "run": "current2",
+      "label": "select 7-day / 42-stop itinerary",
+      "medianMs": 0.302332999999976,
+      "minMs": 0.24345800000003237,
+      "maxMs": 1.4133749999999736,
+      "sha256": "313df4161beea381fbe7e0d0db36c235232536ad383e984006153b7681d15e3c"
+    },
+    {
+      "run": "current2",
+      "label": "CSV: 1,000 receipts with region snapshots",
+      "medianMs": 5.622749999999996,
+      "minMs": 4.242958999999928,
+      "maxMs": 8.875458999999978,
+      "sha256": "1b36feef84d4d5de8a09931ba92e6aa0eaefc2de86c5d8b1867df55ca4193e2d"
+    },
+    {
+      "run": "current2",
+      "label": "CSV: 1,000 receipts without region snapshots",
+      "medianMs": 5.244209000000069,
+      "minMs": 4.078666999999996,
+      "maxMs": 8.024167000000034,
+      "sha256": "1b36feef84d4d5de8a09931ba92e6aa0eaefc2de86c5d8b1867df55ca4193e2d"
+    },
+    {
+      "run": "current2",
+      "label": "CSV: 28-day trip, 1,000 receipts without region snapshots",
+      "medianMs": 5.506332999999927,
+      "minMs": 4.856374999999957,
+      "maxMs": 10.021875000000023,
+      "sha256": "44a5234e51f9a6dadc09ad9314744a2bf94be1b87732fd50700296e67a65f841"
+    },
+    {
+      "run": "base2",
+      "label": "format 2,000 amounts (history fields)",
+      "medianMs": 40.845040999999924,
+      "minMs": 25.865999999999985,
+      "maxMs": 66.22558300000003,
+      "sha256": "ccd9824b14d526188d403e2fb34672afeb02f9c8ac31f23eac4e7661917417d8"
+    },
+    {
+      "run": "base2",
+      "label": "select 7-day / 42-stop itinerary",
+      "medianMs": 0.5168750000000273,
+      "minMs": 0.2990420000000995,
+      "maxMs": 14.013417000000118,
+      "sha256": "313df4161beea381fbe7e0d0db36c235232536ad383e984006153b7681d15e3c"
+    },
+    {
+      "run": "base2",
+      "label": "CSV: 1,000 receipts with region snapshots",
+      "medianMs": 6.303959000000077,
+      "minMs": 4.32612499999982,
+      "maxMs": 92.6086670000002,
+      "sha256": "1b36feef84d4d5de8a09931ba92e6aa0eaefc2de86c5d8b1867df55ca4193e2d"
+    },
+    {
+      "run": "base2",
+      "label": "CSV: 1,000 receipts without region snapshots",
+      "medianMs": 244.74658299999965,
+      "minMs": 192.11054200000035,
+      "maxMs": 373.9554999999998,
+      "sha256": "1b36feef84d4d5de8a09931ba92e6aa0eaefc2de86c5d8b1867df55ca4193e2d"
+    },
+    {
+      "run": "base2",
+      "label": "CSV: 28-day trip, 1,000 receipts without region snapshots",
+      "medianMs": 932.6562079999994,
+      "minMs": 800.769875,
+      "maxMs": 1197.9368749999994,
+      "sha256": "44a5234e51f9a6dadc09ad9314744a2bf94be1b87732fd50700296e67a65f841"
+    }
+  ],
+  "daySelection": [
+    {
+      "build": "before",
+      "clicks": 24,
+      "ms": 26.15,
+      "callsPerClick": 49.0
+    },
+    {
+      "build": "after",
+      "clicks": 24,
+      "ms": 25.85,
+      "callsPerClick": 0.0
+    }
+  ],
+  "cssCleanup": {
+    "pairs": 67,
+    "exactPixels": 64,
+    "identicalGeometry": 67,
+    "changedPixels": 121,
+    "comparedPixels": 91175755,
+    "channelDeltaAbove8": 0
+  },
+  "themeScreens": 400,
+  "verification": {
+    "chromiumByConfiguration": {
+      "local": 252,
+      "mockedCloud": 67
+    },
+    "conditionalSkips": [
+      7,
+      1
+    ],
+    "optimizedBuildChecks": 13,
+    "webkitInteractionChecks": 8,
+    "selectedThemes": 25,
+    "screenshotsAcrossWidths": 400,
+    "sourceHistory": {
+      "nonMergeCommits": 391,
+      "candidates": 239,
+      "withMappedBehavior": 172,
+      "unmapped": 67
+    },
+    "historicalProperties": 42,
+    "seeds": {
+      "compact-2026-12-01": 4200,
+      "a11y-1": 21000,
+      "ledger-2": 21000,
+      "planner-3": 21000
+    },
+    "generatedCloudWriteCases": 134,
+    "calendarRangeCases": 210,
+    "prepWindowCases": 175,
+    "mapLaunchCases": 56,
+    "localChecks": [
+      "Compact typecheck",
+      "Compact build",
+      "repository secret scan",
+      "tab parity",
+      "shared client storage and ledger",
+      "16 domain suites",
+      "broker syntax and self-test"
+    ]
+  },
+  "recordings": [
+    {
+      "file": "alpine_postcard.mp4",
+      "sha256": "7ef38ad4694dc744e5816e51aa6bec413c01de8fc7a2531a38e4aa7c47070291"
+    },
+    {
+      "file": "pocket_planner.mp4",
+      "sha256": "593d721938391a72324659817bc78a723975acee5f00a30636d1f595a02fc343"
+    }
+  ]
+}
