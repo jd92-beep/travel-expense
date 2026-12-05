@@ -79,3 +79,6 @@
   content-visibility: auto;
   contain-intrinsic-size: auto 84px;
 }
+
+/* The white screen-blend sheen greys out dark cards; keep it for light paper only. */
+html[data-color-scheme='dark'] :is(.glass-card, .card, .receipt-row)::after { content: none; }

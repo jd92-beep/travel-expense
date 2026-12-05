@@ -86,6 +86,9 @@
     -webkit-backdrop-filter: none !important;
   }
 
+  /* Journey layout strips these to open sheets; kits re-box them, so restore inner padding. */
+  & :is(.scan-visa, .scan-ledger) { padding: 16px !important; }
+
   & :is(.glass-card, .card, .accordion-card)::before,
   & :is(.glass-card, .card, .accordion-card)::after {
     content: none;

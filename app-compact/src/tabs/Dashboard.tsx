@@ -966,7 +966,7 @@ export function Dashboard({
                 >
                   <div className="preview-dashboard-ring-copy flex flex-col items-center justify-center">
                     <strong className="text-2xl font-bold leading-none" style={{ color: 'var(--compact-ink)', fontFamily: '"Noto Serif JP", serif' }}><TickerMoney text={`${Math.round(rawBudgetPct)}%`} /></strong>
-                    <span className="text-[10px] text-gray-400 mt-1" style={{ color: 'var(--muted)', fontWeight: 600 }}>已使用</span>
+                    <span className="text-[11px] text-gray-400 mt-1" style={{ color: 'var(--muted)', fontWeight: 600 }}>已使用</span>
                   </div>
                 </AnimatedCircularProgressBar>
               </div>
@@ -1116,7 +1116,7 @@ export function Dashboard({
       <GlassCard as="div" className="today-itinerary-card dashboard-compact-itinerary washi-timeline-container p-6 rounded-[28px] bg-white/50 backdrop-blur-md border border-white/60 shadow-sm mb-6 z-10">
         <div className="flex justify-between items-center mb-4">
           <div className="flex flex-col">
-            <span className="text-[10px] font-bold text-[#8C7864] uppercase tracking-wider">行程摘要</span>
+            <span className="text-[11px] font-bold text-[#8C7864] uppercase tracking-wider">行程摘要</span>
             <h3 className="text-lg font-bold text-slate-800 mt-0.5">今日行程</h3>
           </div>
           <DashboardWeatherChip state={state} variant="badge" />
@@ -1135,6 +1135,7 @@ export function Dashboard({
             const spotKey = spot.id || spot.spotId || `${today}_${spot.time || 'time'}_${spot.name || idx}_${idx}`;
             const matchedReceipt = spotMatchedReceipt.get(spotKey);
             const spotMeta = [spot.note, spot.address].filter(Boolean).join(' · ');
+            const typeLabel = spot.type === 'sightseeing' ? '景點' : categoryById(spot.type || 'other').name;
             return (
               <article
                 key={spotKey}
@@ -1156,8 +1157,8 @@ export function Dashboard({
                   aria-label={`查看 ${spot.name} 行程詳情`}
                 >
                   <strong>{spot.name}</strong>
-                  <span>{spotMeta || spot.type || 'Trip stop'}</span>
-                  <small>{spot.type || 'itinerary'}{day?.city || day?.region ? ` · ${day?.city || day?.region}` : ''}</small>
+                  {spotMeta && <span>{spotMeta}</span>}
+                  <small>{typeLabel}{day?.city || day?.region ? ` · ${day?.city || day?.region}` : ''}</small>
                 </button>
                 <div className="dashboard-compact-itinerary-actions">
                   <button
@@ -1344,7 +1345,7 @@ export function Dashboard({
                   <span>⛩️</span>
                   <span>建立新旅程</span>
                 </h3>
-                <p className="text-[10px] font-bold text-[#6D5643] tracking-widest uppercase mt-0.5">
+                <p className="text-[11px] font-bold text-[#6D5643] tracking-widest uppercase mt-0.5">
                   Step {wizardStep} of 4 • {wizardStep === 1 ? '基本資訊' : wizardStep === 2 ? '日期天數' : wizardStep === 3 ? '預算幣種' : '旅程詳情'}
                 </p>
               </div>
@@ -1377,7 +1378,7 @@ export function Dashboard({
                     />
                   </div>
                   <div className="flex flex-col gap-1">
-                    <label className="text-xs font-bold text-slate-500">目的地 <span className="text-[10px] text-slate-400 font-semibold">(城市或國家名稱，影響天氣與幣種)</span></label>
+                    <label className="text-xs font-bold text-slate-500">目的地 <span className="text-[11px] text-slate-400 font-semibold">(城市或國家名稱，影響天氣與幣種)</span></label>
                     <input
                       type="text"
                       value={newTripDestination}
@@ -1388,7 +1389,7 @@ export function Dashboard({
                   </div>
                   {newTripDestination.trim().length >= 2 && (
                     <div className="rounded-xl border border-[#6D5643]/10 bg-[#6D5643]/5 px-3 py-2 flex flex-col gap-2">
-                      <div className="flex items-center justify-between gap-2 text-[10px] font-bold text-[#6D5643]">
+                      <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-[#6D5643]">
                         <span>
                           {destinationIdeaStatus === 'loading'
                             ? '正在網上搜尋景點...'
@@ -1531,7 +1532,7 @@ export function Dashboard({
                 <div className="flex flex-col gap-3.5 animate-slide-in">
                   <div className="flex flex-col gap-1">
                     <label className="text-xs font-bold text-[#6D5643]">📋 貼上你的行程計劃 (強烈建議)</label>
-                    <p className="text-[10px] text-slate-400 font-semibold -mt-0.5 mb-0.5">可以貼上長篇行程、酒店確認郵件或網上 copy 嘅筆記，AI 會幫你自動整理做 Timeline 同查天氣！</p>
+                    <p className="text-[11px] text-slate-400 font-semibold -mt-0.5 mb-0.5">可以貼上長篇行程、酒店確認郵件或網上 copy 嘅筆記，AI 會幫你自動整理做 Timeline 同查天氣！</p>
                     <textarea
                       value={newTripDetails}
                       onChange={(e) => setNewTripDetails(e.target.value)}
@@ -1541,7 +1542,7 @@ export function Dashboard({
                     />
                   </div>
                   <div className="flex flex-col gap-1.5 mt-0.5">
-                    <span className="text-[10px] font-bold text-slate-400">💡 {newTripDestination || '目的地'} 景點靈感 (一鍵套用)：</span>
+                    <span className="text-[11px] font-bold text-slate-400">💡 {newTripDestination || '目的地'} 景點靈感 (一鍵套用)：</span>
                     <div className="flex flex-wrap gap-1.5">
                       {destinationIdeas.length ? destinationIdeas.map((idea) => (
                         <button
@@ -1664,8 +1665,8 @@ export function ReceiptRow({
         <span className="receipt-main min-w-0 flex-1 flex flex-col justify-center gap-0.5">
           <strong className="flex items-center gap-1.5 min-w-0 text-slate-800 font-bold text-[14px] leading-snug">
             <span className="flex items-center gap-1 min-w-0 flex-1 flex-wrap">
-              {isPendingReceipt(receipt) && <span className="text-[10px] bg-amber-100 text-amber-800 font-bold px-1.5 py-0.5 rounded-md shrink-0">⏳ 待確認</span>}
-              {beneficiary && <span className="text-[10px] bg-pink-100 text-pink-800 font-bold px-1.5 py-0.5 rounded-md shrink-0">代付</span>}
+              {isPendingReceipt(receipt) && <span className="text-[11px] bg-amber-100 text-amber-800 font-bold px-1.5 py-0.5 rounded-md shrink-0">⏳ 待確認</span>}
+              {beneficiary && <span className="text-[11px] bg-pink-100 text-pink-800 font-bold px-1.5 py-0.5 rounded-md shrink-0">代付</span>}
               <button type="button" className="line-clamp-2 break-all whitespace-normal text-left bg-transparent border-none p-0" aria-label={`開啟紀錄：${displayStore(receipt)}`}>{displayStore(receipt)}</button>
             </span>
             {photoSrc && (
@@ -1699,7 +1700,7 @@ export function ReceiptRow({
       </div>
       <span className="amount flex flex-col items-end shrink-0">
         <strong className="text-[15px] font-extrabold text-slate-900">{formatCurrencyAmount(receipt.total, receipt.currency || receipt.originalCurrency || state.tripCurrency)}</strong>
-        <small className="text-[10px] text-slate-400">{formatCurrencyAmount(getReceiptHkdAmount(receipt, state), 'HKD')}</small>
+        <small className="text-[11px] text-slate-400">{formatCurrencyAmount(getReceiptHkdAmount(receipt, state), 'HKD')}</small>
       </span>
     </div>
   );

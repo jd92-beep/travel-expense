@@ -552,7 +552,7 @@
 
 .scan-stamp em {
   color: var(--theme-status-warning);
-  font-size: 10.5px;
+  font-size: 11px;
   font-style: normal;
   font-weight: 800;
 }

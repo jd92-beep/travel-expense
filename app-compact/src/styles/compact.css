@@ -230,7 +230,7 @@ body {
 }
 
 .history-ledger-amount small {
-  font-size: 10px !important;
+  font-size: 11px !important;
   font-weight: 600;
   color: var(--muted) !important;
   opacity: 0.68;
@@ -371,7 +371,7 @@ body {
 }
 
 .timeline-preview-date-badge small {
-  font-size: 8px !important;
+  font-size: 11px !important;
   font-weight: 800 !important;
   text-transform: uppercase !important;
   color: #8A2F3B !important;
@@ -390,7 +390,7 @@ body {
 }
 
 .timeline-preview-date-badge em {
-  font-size: 9px !important;
+  font-size: 11px !important;
   font-style: normal !important;
   font-weight: 600 !important;
   color: #7A7068 !important;

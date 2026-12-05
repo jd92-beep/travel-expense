@@ -682,7 +682,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
 }
 .trip-preview-stats small {
   color: var(--muted);
-  font-size: 10px;
+  font-size: 11px;
 }
 .trip-preview-days {
   display: grid;
@@ -2333,7 +2333,7 @@ body {
 }
 .settings-maintainer-release-grid small {
   color: #7c6f61;
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 900;
   line-height: 1;
 }
@@ -2402,7 +2402,7 @@ body {
 }
 .settings-restore-preview-grid small {
   color: #7c6f61;
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 900;
   line-height: 1;
 }
@@ -2428,7 +2428,7 @@ body {
   border-radius: 999px;
   background: rgba(255,255,255,.72);
   color: #3F7E55;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 900;
 }
 .history-conflict-resolver {
@@ -2456,7 +2456,7 @@ body {
 .history-conflict-head p {
   margin: 2px 0 0;
   color: #7c554d;
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.15;
   font-weight: 850;
 }
@@ -2500,12 +2500,12 @@ body {
   border-radius: 999px;
   background: #ffe8e8;
   color: #9d2424;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 950;
 }
 .history-conflict-item small {
   color: #5f5549;
-  font-size: 9.5px;
+  font-size: 11px;
   font-weight: 800;
   line-height: 1.25;
 }
@@ -2521,7 +2521,7 @@ body {
   border-radius: 999px;
   background: rgba(255,255,255,.78);
   color: #18243a;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 900;
   line-height: 1;
 }
@@ -2611,7 +2611,7 @@ body {
 }
 .settings-trip-doctor-item span {
   color: #7c6f61;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 900;
   line-height: 1.1;
 }
@@ -2623,7 +2623,7 @@ body {
 }
 .settings-trip-doctor-item small {
   color: #5f5549;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 800;
   line-height: 1.25;
 }
@@ -2936,7 +2936,7 @@ html.stable-effects .lock-panel {
 }
 
 .dashboard-compact-itinerary-main strong {
-  color: #16212c;
+  color: var(--theme-text, #16212c);
   font-size: 13px;
   font-weight: 900;
   line-height: 1.35;
@@ -2945,14 +2945,14 @@ html.stable-effects .lock-panel {
 }
 
 .dashboard-compact-itinerary-main span {
-  color: #69717a;
+  color: var(--theme-muted, #69717a);
   font-size: 11px;
   font-weight: 700;
 }
 
 .dashboard-compact-itinerary-main small {
-  color: #9a856d;
-  font-size: 10px;
+  color: var(--theme-muted, #9a856d);
+  font-size: 11px;
   font-weight: 850;
   text-transform: capitalize;
 }
@@ -3013,8 +3013,8 @@ html.stable-effects .lock-panel {
   padding: 7px 8px;
   border: 1px solid rgba(116, 88, 53, 0.12);
   border-radius: 13px;
-  background: rgba(255, 255, 255, 0.82);
-  color: #16212c;
+  background: var(--theme-card, rgba(255, 255, 255, 0.82));
+  color: var(--theme-text, #16212c);
   text-align: left;
   box-shadow: 0 3px 10px rgba(68, 45, 20, 0.035);
 }
@@ -3025,15 +3025,15 @@ html.stable-effects .lock-panel {
 }
 
 .dashboard-compact-recent-main strong {
-  color: #16212c;
+  color: var(--theme-text, #16212c);
   font-size: 12px;
   font-weight: 900;
   line-height: 1.05;
 }
 
 .dashboard-compact-recent-main span {
-  color: #7d8790;
-  font-size: 10.5px;
+  color: var(--theme-muted, #7d8790);
+  font-size: 11px;
   font-weight: 750;
 }
 
@@ -3057,7 +3057,7 @@ html.stable-effects .lock-panel {
 }
 
 .dashboard-compact-recent-amount strong {
-  color: #121922;
+  color: var(--theme-text, #121922);
   font-size: 12px;
   font-weight: 950;
   line-height: 1;
@@ -3065,8 +3065,8 @@ html.stable-effects .lock-panel {
 }
 
 .dashboard-compact-recent-amount span {
-  color: #8b9297;
-  font-size: 9.5px;
+  color: var(--theme-muted, #8b9297);
+  font-size: 11px;
   font-weight: 800;
   white-space: nowrap;
 }
@@ -4367,7 +4367,7 @@ body {
   padding: 3px 7px;
   background: #18395C;
   color: #fff;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 950;
 }
 
@@ -4409,7 +4409,7 @@ body {
 
 .compact-release-notes-head span {
   color: #6d563c;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 950;
   letter-spacing: 0;
   text-transform: uppercase;
@@ -4429,7 +4429,7 @@ body {
   padding: 0 10px;
   background: #18395C;
   color: #fff;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 950;
 }
 
@@ -4451,7 +4451,7 @@ body {
 }
 
 .compact-release-note-list b {
-  color: #101820;
+  color: var(--preview-ink, #101820);
   font-size: 11px;
   line-height: 1.12;
   font-weight: 950;
@@ -4460,7 +4460,7 @@ body {
 .compact-release-note-list small,
 .compact-release-notes p {
   color: #5d5041;
-  font-size: 9.5px;
+  font-size: 11px;
   line-height: 1.2;
   font-weight: 750;
 }
@@ -4832,7 +4832,7 @@ body {
   .section-head h2,
   .stats-tab.stats-cockpit .section-head h2,
   .settings-command h2 {
-    color: #101820 !important;
+    color: var(--preview-ink, #101820) !important;
     font-size: 20px !important;
     font-weight: 950 !important;
     line-height: 1.16 !important;
@@ -4979,7 +4979,7 @@ body {
   min-height: 0 !important;
 }
 .preview-stats-budget .stats-command-title {
-  color: #101820 !important;
+  color: var(--preview-ink, #101820) !important;
   font-family: "Noto Sans JP", "Avenir Next", sans-serif !important;
   font-size: 21px !important;
   font-weight: 950 !important;
@@ -5539,7 +5539,7 @@ textarea,
   align-items: center;
   gap: 7px;
   margin: 0;
-  color: #101820;
+  color: var(--preview-ink, #101820);
   font-size: 26px;
   line-height: 1;
   font-weight: 950;
@@ -5670,7 +5670,7 @@ textarea,
 }
 
 .preview-dashboard-budget-row strong {
-  color: #101820;
+  color: var(--preview-ink, #101820);
   font-size: 24px !important;
   line-height: 1.02 !important;
   font-weight: 950 !important;
@@ -5697,8 +5697,8 @@ textarea,
   padding: 0 10px;
   border: 1px solid rgba(116, 88, 53, .18);
   border-radius: 9px;
-  background: #fffdf8;
-  color: #6b5434;
+  background: var(--theme-card, #fffdf8);
+  color: var(--theme-accent, #6b5434);
   font-size: 13px;
   font-weight: 800;
 }
@@ -5783,7 +5783,7 @@ textarea,
 .preview-dashboard-today-head h3 {
   grid-column: 1;
   margin: 0;
-  color: #101820;
+  color: var(--preview-ink, #101820);
   font-size: 26px !important;
   line-height: 1.05 !important;
   font-weight: 950 !important;
@@ -5807,14 +5807,14 @@ textarea,
   gap: 8px;
   padding: 7px 10px;
   border-radius: 10px;
-  background: #f8f4ed;
-  color: #101820;
+  background: color-mix(in srgb, var(--theme-accent, #9a856d) 10%, var(--theme-card, #f8f4ed));
+  color: var(--theme-text, #101820);
   font-size: 15px;
   font-weight: 850;
 }
 
 .preview-dashboard-today-head small {
-  color: #4f4538;
+  color: var(--theme-muted, #4f4538);
   font-size: 14px;
   font-weight: 700;
 }
@@ -5853,7 +5853,7 @@ textarea,
 }
 
 .preview-dashboard-today-chart-copy strong {
-  color: #101820;
+  color: var(--preview-ink, #101820);
   font-size: 28px !important;
   line-height: 1 !important;
   font-weight: 950 !important;
@@ -5862,7 +5862,7 @@ textarea,
 .preview-dashboard-today-chart-copy span {
   margin-top: 5px;
   color: #5d5041;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 850;
 }
 
@@ -5880,7 +5880,7 @@ textarea,
 }
 
 .preview-dashboard-today-chart-text strong {
-  color: #101820;
+  color: var(--preview-ink, #101820);
   font-size: 18px !important;
   line-height: 1.15 !important;
   font-weight: 950 !important;
@@ -6261,7 +6261,7 @@ textarea,
 
   .app-shell--history .history-ledger-main small {
     color: #39424c !important;
-    font-size: 10px !important;
+    font-size: 11px !important;
     line-height: 1.12 !important;
     font-weight: 720 !important;
   }
@@ -6272,7 +6272,7 @@ textarea,
     border-radius: 6px;
     background: #fff2cf;
     color: #8a5a00;
-    font-size: 9px;
+    font-size: 11px;
     line-height: 1;
     font-weight: 900;
   }
@@ -6295,7 +6295,7 @@ textarea,
     border-radius: 999px;
     background: rgba(255,255,255,.72);
     color: #4c463f;
-    font-size: 8.5px;
+    font-size: 11px;
     font-style: normal;
     font-weight: 900;
     line-height: 1;
@@ -6367,7 +6367,7 @@ textarea,
 
   .app-shell--history .history-ledger-amount small {
     color: #4e5964 !important;
-    font-size: 9.5px !important;
+    font-size: 11px !important;
     line-height: 1.2 !important;
     font-weight: 760 !important;
   }
@@ -6448,7 +6448,7 @@ textarea,
 
   .app-floating-dock-mobile button {
     min-height: 45px !important;
-    font-size: 10px !important;
+    font-size: 11px !important;
   }
 
   .app-floating-dock-mobile button svg {
@@ -6481,7 +6481,7 @@ textarea,
   }
 
   .preview-dashboard-ring-copy small {
-    font-size: 10px;
+    font-size: 11px;
   }
 
   .preview-dashboard-budget-row {
@@ -6504,7 +6504,7 @@ textarea,
   .app-shell--dashboard .preview-dashboard-budget-strip strong,
   .app-shell--dashboard .preview-dashboard-budget-strip small,
   .preview-dashboard-budget-tip {
-    font-size: 10.5px !important;
+    font-size: 11px !important;
   }
 
   .app-shell--timeline .timeline-day-title h2 {
@@ -6531,14 +6531,14 @@ textarea,
   }
 
   .app-shell--timeline .timeline-main small {
-    font-size: 9.5px !important;
+    font-size: 11px !important;
     line-height: 1.14 !important;
   }
 
   .app-shell--timeline .timeline-event .mini {
     min-height: 22px !important;
     padding: 3px 5px !important;
-    font-size: 10px !important;
+    font-size: 11px !important;
   }
 
   .app-shell--timeline .timeline-day {
@@ -6569,7 +6569,7 @@ textarea,
     border: 1px solid rgba(118, 97, 72, .18) !important;
     border-radius: 13px !important;
     background: rgba(255, 253, 248, .92) !important;
-    color: #101820 !important;
+    color: var(--preview-ink, #101820) !important;
     box-shadow: inset 0 1px 0 rgba(255,255,255,.9) !important;
   }
 
@@ -6577,7 +6577,7 @@ textarea,
   .app-shell--timeline .timeline-preview-date-badge em {
     font-style: normal !important;
     color: #a9344f !important;
-    font-size: 9.5px !important;
+    font-size: 11px !important;
     line-height: 1.05 !important;
     font-weight: 900 !important;
   }
@@ -6594,7 +6594,7 @@ textarea,
   }
 
   .app-shell--timeline .timeline-day-title .timeline-day-date-primary {
-    font-size: 10.5px !important;
+    font-size: 11px !important;
     color: #8b7a66 !important;
   }
 
@@ -6606,7 +6606,7 @@ textarea,
   .app-shell--timeline .timeline-day-status {
     align-self: start !important;
     gap: 4px !important;
-    font-size: 10.5px !important;
+    font-size: 11px !important;
   }
 
   .app-shell--timeline .timeline-rail {
@@ -6655,7 +6655,7 @@ textarea,
   .app-shell--stats .preview-budget-main small,
   .app-shell--stats .preview-budget-row span,
   .app-shell--stats .trend-panel p {
-    font-size: 10.5px !important;
+    font-size: 11px !important;
   }
 
   .app-shell--settings .settings-command h2 {
@@ -6687,7 +6687,7 @@ textarea,
   .timeline-event p,
   .stats-screen .eyebrow,
   .settings-status-tooltips {
-    font-size: 10px !important;
+    font-size: 11px !important;
   }
 }
 
@@ -6777,7 +6777,7 @@ textarea,
   .app-shell--settings .settings-preview-controls small {
     max-width: 100%;
     color: #7c6f61;
-    font-size: 8.5px !important;
+    font-size: 11px !important;
     line-height: 1;
     font-weight: 800;
     white-space: nowrap;
@@ -6796,7 +6796,7 @@ textarea,
 
   .app-shell--settings .settings-post-trip-helper {
     margin: -1px 0 7px;
-    font-size: 9.5px;
+    font-size: 11px;
     line-height: 1.25;
   }
 
@@ -6806,7 +6806,7 @@ textarea,
 
   .app-shell--settings .settings-trip-doctor-head strong {
     padding: 4px 7px;
-    font-size: 10px;
+    font-size: 11px;
   }
 
   .app-shell--settings .settings-trip-doctor-grid {
@@ -6822,7 +6822,7 @@ textarea,
   }
 
   .app-shell--settings .settings-trip-doctor-item span {
-    font-size: 9px;
+    font-size: 11px;
   }
 
   .app-shell--settings .settings-trip-doctor-item strong {
@@ -6830,7 +6830,7 @@ textarea,
   }
 
   .app-shell--settings .settings-trip-doctor-item small {
-    font-size: 9px;
+    font-size: 11px;
     line-height: 1.2;
   }
 
@@ -6842,7 +6842,7 @@ textarea,
   .app-shell--settings .settings-trip-doctor-actions button {
     min-height: 36px;
     padding: 6px 5px;
-    font-size: 9.5px;
+    font-size: 11px;
   }
 
   .app-shell--settings .settings-restore-preview {
@@ -6872,7 +6872,7 @@ textarea,
 
   .app-shell--settings .settings-maintainer-release-note summary strong {
     padding: 4px 7px;
-    font-size: 10px;
+    font-size: 11px;
   }
 
   .app-shell--settings .settings-maintainer-release-grid {
@@ -6886,18 +6886,18 @@ textarea,
   }
 
   .app-shell--settings .settings-maintainer-release-grid small {
-    font-size: 9px !important;
+    font-size: 11px !important;
   }
 
   .app-shell--settings .settings-maintainer-release-grid strong {
-    font-size: 10px;
+    font-size: 11px;
   }
 
   .app-shell--settings .settings-trip-share-copy {
     max-height: 118px;
     padding: 8px;
     border-radius: 8px;
-    font-size: 9.5px;
+    font-size: 11px;
   }
 
   .app-shell--settings .settings-restore-preview-head span {
@@ -6906,7 +6906,7 @@ textarea,
 
   .app-shell--settings .settings-restore-preview-head strong {
     padding: 4px 7px;
-    font-size: 10px;
+    font-size: 11px;
   }
 
   .app-shell--settings .settings-restore-preview-grid {
@@ -6921,11 +6921,11 @@ textarea,
 
   .app-shell--settings .settings-restore-preview-grid small,
   .app-shell--settings .settings-restore-preview-warnings span {
-    font-size: 9px !important;
+    font-size: 11px !important;
   }
 
   .app-shell--settings .settings-restore-preview-grid strong {
-    font-size: 10px;
+    font-size: 11px;
   }
 
   .app-shell--history .history-conflict-resolver {
@@ -6939,7 +6939,7 @@ textarea,
   }
 
   .app-shell--history .history-conflict-head p {
-    font-size: 9px;
+    font-size: 11px;
   }
 
   .app-shell--history .history-conflict-grid {
@@ -6954,11 +6954,11 @@ textarea,
   }
 
   .app-shell--history .history-conflict-item strong {
-    font-size: 10px;
+    font-size: 11px;
   }
 
   .app-shell--history .history-conflict-item small {
-    font-size: 8.5px;
+    font-size: 11px;
   }
 
   .app-shell--history .history-conflict-actions {
@@ -6969,7 +6969,7 @@ textarea,
   .app-shell--history .history-conflict-actions button {
     min-height: 32px;
     padding: 5px 4px;
-    font-size: 8.5px;
+    font-size: 11px;
   }
 
   .app-shell--settings .accordion-card {
@@ -6996,7 +6996,7 @@ textarea,
   .app-shell--settings .accordion-title .eyebrow,
   .app-shell--settings .accordion-meta,
   .app-shell--settings .accordion-meta .pill {
-    font-size: 9px !important;
+    font-size: 11px !important;
   }
 }
 
@@ -7062,7 +7062,7 @@ textarea,
   .rank-row span,
   .stats-tab.stats-cockpit .bar-row span,
   .stats-tab.stats-cockpit .rank-row span {
-    font-size: 9.5px !important;
+    font-size: 11px !important;
   }
 
   .stats-tab.stats-cockpit .preview-stats-budget .spending-compass-ring {
@@ -7074,7 +7074,7 @@ textarea,
   }
 
   .stats-tab.stats-cockpit .spending-compass-copy small {
-    font-size: 10.5px !important;
+    font-size: 11px !important;
   }
 
   .stats-tab.stats-cockpit .spending-compass-copy b {
@@ -7083,7 +7083,7 @@ textarea,
 
   .stats-tab.stats-cockpit .preview-budget-total span,
   .stats-tab.stats-cockpit .preview-budget-row span {
-    font-size: 9.5px !important;
+    font-size: 11px !important;
   }
 
   .stats-tab.stats-cockpit .preview-budget-total strong,
@@ -7103,7 +7103,7 @@ textarea,
 
   .app-floating-dock-mobile button {
     min-height: 48px !important;
-    font-size: 9.5px !important;
+    font-size: 11px !important;
     gap: 2px !important;
   }
 
@@ -7114,7 +7114,7 @@ textarea,
 
   .app-floating-dock-mobile .dock-item-scan .dock-mobile-label,
   .dock-mobile-label {
-    font-size: 9.5px !important;
+    font-size: 11px !important;
     line-height: 1 !important;
   }
 }
@@ -7199,11 +7199,11 @@ input[type="checkbox"] {
   }
 
   .timeline-preview-date-badge small {
-    font-size: 7.5px !important;
+    font-size: 11px !important;
   }
 
   .timeline-preview-date-badge em {
-    font-size: 8px !important;
+    font-size: 11px !important;
   }
 
   .timeline-rail {
@@ -7236,7 +7236,7 @@ input[type="checkbox"] {
   }
 
   .timeline-time small {
-    font-size: 7.5px !important;
+    font-size: 11px !important;
   }
 
   .timeline-cat.cat {
@@ -7253,12 +7253,12 @@ input[type="checkbox"] {
   }
 
   .timeline-main small {
-    font-size: 9px !important;
+    font-size: 11px !important;
     opacity: 0.75;
   }
 
   .timeline-now {
-    font-size: 8px !important;
+    font-size: 11px !important;
     padding: 1px 4px !important;
     border-radius: 4px !important;
   }
@@ -7271,7 +7271,7 @@ input[type="checkbox"] {
   .timeline-event .mini {
     min-height: 18px !important;
     padding: 1px 3px !important;
-    font-size: 9px !important;
+    font-size: 11px !important;
     border-radius: 4px !important;
   }
 
@@ -7284,7 +7284,7 @@ input[type="checkbox"] {
     left: -3px !important;
     width: 32px !important;
     height: 16px !important;
-    font-size: 8px !important;
+    font-size: 11px !important;
     box-shadow: 0 4px 10px rgba(194,59,94,.18), 0 0 0 3px rgba(255,255,255,.24) !important;
   }
 
@@ -7317,7 +7317,7 @@ input[type="checkbox"] {
   }
 
   .receipt-row .receipt-main small {
-    font-size: 9.5px !important;
+    font-size: 11px !important;
     line-height: 1.1 !important;
   }
 
@@ -7326,7 +7326,7 @@ input[type="checkbox"] {
   }
 
   .receipt-row .amount small {
-    font-size: 9px !important;
+    font-size: 11px !important;
   }
 }
 
@@ -7844,7 +7844,7 @@ html.fx-balanced .history-ledger-row:active {
   text-align: left;
   font: inherit;
 }
-.receipt-rate-presets button small { color: var(--theme-muted); font-size: 10px; font-weight: 800; }
+.receipt-rate-presets button small { color: var(--theme-muted); font-size: 11px; font-weight: 800; }
 .receipt-rate-presets button b { font-size: 14px; font-weight: 900; font-variant-numeric: tabular-nums; }
 .receipt-rate-presets button[aria-pressed='true'] { border-color: var(--theme-accent); background: color-mix(in srgb, var(--theme-accent) 12%, var(--theme-card)); }
 .receipt-rate-presets button[aria-pressed='true'] small { color: var(--theme-accent); }

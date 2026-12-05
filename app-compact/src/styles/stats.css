@@ -1,6 +1,6 @@
 .stats-tab.stats-cockpit {
   gap: 16px;
-  color: #2A2119;
+  color: var(--theme-text, #2A2119);
 }
 
 .stats-tab.stats-cockpit .stats-glass {
@@ -60,7 +60,7 @@
   padding: 5px 10px;
   border: 1px solid rgba(217,65,50,.22);
   border-radius: 999px;
-  background: rgba(255,255,255,.48);
+  background: color-mix(in srgb, var(--theme-card, #fff) 48%, transparent);
   color: #A83030;
   font-size: 11px;
   font-weight: 900;
@@ -69,7 +69,7 @@
 
 .stats-tab.stats-cockpit .stats-command h2 {
   margin: 0;
-  color: #2A2119;
+  color: var(--theme-text, #2A2119);
   font-family: var(--font-travel-display);
   font-size: clamp(34px, 8vw, 56px);
   line-height: .98;
@@ -144,7 +144,7 @@
 
 .stats-tab.stats-cockpit .stats-story-card > strong {
   min-width: 0;
-  color: #162033;
+  color: var(--theme-text, #162033);
   font-size: 24px;
   line-height: 1.02;
   font-weight: 950;
@@ -164,7 +164,7 @@
 .stats-tab.stats-cockpit .stats-controls p {
   max-width: 42rem;
   margin: 0;
-  color: #7A7068;
+  color: var(--theme-muted, #7A7068);
   font-size: 14px;
   line-height: 1.65;
 }
@@ -232,13 +232,13 @@
 
 .stats-tab.stats-cockpit .spending-compass-copy span {
   color: #8B6914;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 950;
   line-height: 1.1;
 }
 
 .stats-tab.stats-cockpit .spending-compass-copy strong {
-  color: #1E4D6B;
+  color: var(--theme-accent, #1E4D6B);
   font-family: var(--font-travel-display);
   font-size: 30px;
   font-weight: 850;
@@ -251,8 +251,8 @@
 }
 
 .stats-tab.stats-cockpit .spending-compass-copy small {
-  color: #7A7068;
-  font-size: 10px;
+  color: var(--theme-muted, #7A7068);
+  font-size: 11px;
   font-weight: 850;
   line-height: 1.2;
 }
@@ -272,8 +272,8 @@
   padding: 5px 8px;
   border: 1px solid rgba(255,255,255,.66);
   border-radius: 999px;
-  background: rgba(255,255,255,.5);
-  color: #3A3229;
+  background: color-mix(in srgb, var(--theme-card, #fff) 50%, transparent);
+  color: var(--theme-text, #3A3229);
   font-size: 11px;
   font-weight: 950;
   line-height: 1.14;
@@ -318,8 +318,8 @@
   padding: 8px 11px 8px 8px;
   border: 1px solid rgba(255,255,255,.72);
   border-radius: 999px;
-  background: rgba(255,255,255,.48);
-  color: #2a2119;
+  background: color-mix(in srgb, var(--theme-card, #fff) 48%, transparent);
+  color: var(--theme-text, #2a2119);
   font-size: 13px;
   font-weight: 900;
   box-shadow: inset 0 1px 1px rgba(255,255,255,.7);
@@ -357,7 +357,7 @@
   width: 20px;
   height: 20px;
   border-radius: 999px;
-  background: #FFFDF7;
+  background: var(--theme-card, #FFFDF7);
   box-shadow: 0 5px 12px rgba(59,43,26,.18);
   transition: transform .18s ease;
 }
@@ -390,7 +390,7 @@
   align-items: center;
   gap: 8px;
   margin: 0;
-  color: #2A2119;
+  color: var(--theme-text, #2A2119);
   font-size: 18px;
   line-height: 1.2;
 }
@@ -443,8 +443,8 @@
 }
 
 .stats-tab.stats-cockpit .settlement-action-card > span {
-  color: #7A7068;
-  font-size: 10px;
+  color: var(--theme-muted, #7A7068);
+  font-size: 11px;
   font-weight: 950;
   letter-spacing: .04em;
   text-transform: uppercase;
@@ -452,7 +452,7 @@
 
 .stats-tab.stats-cockpit .settlement-action-card > strong {
   min-width: 0;
-  color: #1E4D6B;
+  color: var(--theme-accent, #1E4D6B);
   font-size: 14px;
   font-weight: 950;
   line-height: 1.12;
@@ -465,7 +465,7 @@
 
 .stats-tab.stats-cockpit .settlement-action-card > small {
   min-width: 0;
-  color: #5F554B;
+  color: var(--theme-muted, #5F554B);
   font-size: 11px;
   font-weight: 850;
   line-height: 1.2;
@@ -483,7 +483,7 @@
 }
 
 .stats-tab.stats-cockpit .stats-transfer strong {
-  color: #1E4D6B;
+  color: var(--theme-accent, #1E4D6B);
   font-size: 17px;
 }
 
@@ -492,7 +492,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: #2A2119;
+  color: var(--theme-text, #2A2119);
   overflow: visible;
 }
 
@@ -518,13 +518,13 @@
 
 .stats-tab.stats-cockpit .bar-row span {
   min-width: 0;
-  color: #3A3229;
+  color: var(--theme-text, #3A3229);
   font-weight: 900;
   overflow-wrap: anywhere;
 }
 
 .stats-tab.stats-cockpit .bar-row b {
-  color: #7A7068;
+  color: var(--theme-muted, #7A7068);
   font-size: 12px;
   white-space: nowrap;
 }
@@ -554,8 +554,8 @@
   padding: 10px 11px;
   border-radius: 14px;
   border: 1px solid rgba(211,154,41,.22);
-  background: rgba(255,248,237,.58);
-  color: #7A7068;
+  background: color-mix(in srgb, var(--theme-card, #fffdf8) 58%, transparent);
+  color: var(--theme-muted, #7A7068);
   font-weight: 800;
 }
 
@@ -571,7 +571,7 @@
   font-size: 0.72rem;
   font-weight: 800;
   letter-spacing: 0.08em;
-  color: #5b4a68;
+  color: var(--theme-muted, #5b4a68);
   text-transform: uppercase;
 }
 
@@ -592,7 +592,7 @@
   opacity: .65;
   line-height: 1.3;
   margin-top: 2px;
-  color: #7A7068;
+  color: var(--theme-muted, #7A7068);
   overflow-wrap: anywhere;
 }
 
@@ -612,13 +612,13 @@
 
 .stats-tab.stats-cockpit .rank-row span {
   min-width: 0;
-  color: #2A2119;
+  color: var(--theme-text, #2A2119);
   font-weight: 900;
   overflow-wrap: anywhere;
 }
 
 .stats-tab.stats-cockpit .rank-row strong {
-  color: #1E4D6B;
+  color: var(--theme-accent, #1E4D6B);
   font-weight: 900;
   white-space: nowrap;
 }
@@ -630,7 +630,7 @@
   padding: 4px;
   border: 1px solid rgba(255,255,255,.68);
   border-radius: 999px;
-  background: rgba(255,255,255,.48);
+  background: color-mix(in srgb, var(--theme-card, #fff) 48%, transparent);
   box-shadow: inset 0 1px 1px rgba(255,255,255,.74);
 }
 
@@ -640,7 +640,7 @@
   border: 0;
   border-radius: 999px;
   background: transparent;
-  color: #7A7068;
+  color: var(--theme-muted, #7A7068);
   box-shadow: none;
   font-size: 11px;
   font-weight: 950;
@@ -688,12 +688,12 @@
   padding: 9px 10px;
   border: 1px solid rgba(255,255,255,.66);
   border-radius: 16px;
-  background: rgba(255,255,255,.5);
+  background: color-mix(in srgb, var(--theme-card, #fff) 50%, transparent);
 }
 
 .stats-tab.stats-cockpit .budget-pace-summary b {
   min-width: 0;
-  color: #1E4D6B;
+  color: var(--theme-accent, #1E4D6B);
   font-size: 16px;
   font-weight: 950;
   line-height: 1.05;
@@ -703,8 +703,8 @@
 }
 
 .stats-tab.stats-cockpit .budget-pace-summary small {
-  color: #7A7068;
-  font-size: 10.5px;
+  color: var(--theme-muted, #7A7068);
+  font-size: 11px;
   font-weight: 900;
   line-height: 1.15;
 }
@@ -745,9 +745,9 @@
   top: -20px;
   padding: 2px 6px;
   border-radius: 999px;
-  background: rgba(255,255,255,.72);
+  background: color-mix(in srgb, var(--theme-card, #fff) 72%, transparent);
   color: #A83030;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 950;
 }
 
@@ -786,15 +786,15 @@
 }
 
 .stats-tab.stats-cockpit .budget-pace-day small {
-  color: #7A7068;
-  font-size: 10.5px;
+  color: var(--theme-muted, #7A7068);
+  font-size: 11px;
   font-weight: 950;
   white-space: nowrap;
 }
 
 .stats-tab.stats-cockpit .empty-state {
   border-radius: 18px;
-  background: rgba(255,248,237,.58);
+  background: color-mix(in srgb, var(--theme-card, #fffdf8) 58%, transparent);
 }
 
 @media (max-width: 620px) {
@@ -916,7 +916,7 @@
   }
 
   .stats-tab.stats-cockpit .budget-pace-summary small {
-    font-size: 9.5px;
+    font-size: 11px;
   }
 
   .stats-tab.stats-cockpit .budget-pace-chart {
@@ -946,7 +946,7 @@
   }
 
   .stats-tab.stats-cockpit .rank-store-translation {
-    font-size: 10px;
+    font-size: 11px;
   }
 }
 
@@ -1004,7 +1004,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  color: #111820;
+  color: var(--theme-text, #111820);
   font-size: 22px;
   font-weight: 950;
 }
@@ -1017,7 +1017,7 @@
   padding: 4px;
   border: 1px solid rgba(255,255,255,.68);
   border-radius: 999px;
-  background: rgba(255,255,255,.48);
+  background: color-mix(in srgb, var(--theme-card, #fff) 48%, transparent);
   box-shadow: inset 0 1px 1px rgba(255,255,255,.74);
   /* Multi-currency trips render up to 6 chips — scroll sideways instead of blowing the row. */
   max-width: 60%;
@@ -1031,7 +1031,7 @@
   border: 0;
   border-radius: 999px;
   background: transparent;
-  color: #7A7068;
+  color: var(--theme-muted, #7A7068);
   box-shadow: none;
   font-size: 11px;
   font-weight: 950;
@@ -1071,7 +1071,7 @@
   grid-template-columns: minmax(0, 1fr) minmax(0, .92fr);
   gap: 0 22px;
   min-width: 0;
-  color: #18202a;
+  color: var(--theme-text, #18202a);
 }
 
 .stats-tab.stats-cockpit .preview-budget-total,
@@ -1090,7 +1090,7 @@
 .stats-tab.stats-cockpit .preview-budget-row > span {
   display: block;
   margin-bottom: 5px;
-  color: #3c4047;
+  color: var(--theme-text, #3c4047);
   font-size: 15px;
   font-weight: 760;
 }
@@ -1098,7 +1098,7 @@
 .stats-tab.stats-cockpit .preview-budget-total strong,
 .stats-tab.stats-cockpit .preview-budget-row strong {
   display: block;
-  color: #233b2c;
+  color: var(--theme-text, #233b2c);
   font-size: 22px;
   line-height: 1.18;
   font-weight: 900;
@@ -1121,8 +1121,8 @@
   padding: 5px 12px;
   border: 1px solid rgba(128, 99, 63, .24);
   border-radius: 9px;
-  background: rgba(255, 253, 248, .9);
-  color: #4b4035;
+  background: color-mix(in srgb, var(--theme-card, #fffdf8) 90%, transparent);
+  color: var(--theme-text, #4b4035);
   font-size: 13px;
   font-weight: 800;
 }
@@ -1137,7 +1137,7 @@
 }
 
 .stats-tab.stats-cockpit .preview-budget-stack small {
-  color: #161c24;
+  color: var(--theme-text, #161c24);
   font-size: 17px;
   font-weight: 820;
 }
@@ -1149,14 +1149,14 @@
   align-items: center;
   gap: 14px;
   min-width: 0;
-  color: #2b2722;
+  color: var(--theme-text, #2b2722);
 }
 
 .stats-tab.stats-cockpit .preview-budget-reminder {
   margin: 22px -26px -26px;
   padding: 16px 26px;
   border-top: 1px solid rgba(128, 99, 63, .2);
-  background: rgba(255, 250, 242, .74);
+  background: color-mix(in srgb, var(--theme-card, #fffdf8) 74%, transparent);
   font-size: 16px;
   font-weight: 780;
 }
@@ -1167,7 +1167,7 @@
   padding: 16px 18px;
   border: 1px solid rgba(128, 99, 63, .18);
   border-radius: 14px;
-  background: rgba(255, 253, 248, .95);
+  background: color-mix(in srgb, var(--theme-card, #fffdf8) 95%, transparent);
 }
 
 .stats-tab.stats-cockpit .preview-budget-selected-day span {
@@ -1177,13 +1177,13 @@
 }
 
 .stats-tab.stats-cockpit .preview-budget-selected-day b {
-  color: #17221a;
+  color: var(--theme-text, #17221a);
   font-size: 17px;
   font-weight: 900;
 }
 
 .stats-tab.stats-cockpit .preview-budget-selected-day small {
-  color: #6c6358;
+  color: var(--theme-muted, #6c6358);
   font-size: 13px;
   font-weight: 750;
 }
@@ -1191,7 +1191,7 @@
 .stats-tab.stats-cockpit .preview-budget-selected-day strong {
   padding-inline: 16px;
   border-inline: 1px solid rgba(128, 99, 63, .18);
-  color: #173d5b;
+  color: var(--theme-accent, #173d5b);
   font-size: 27px;
   font-weight: 950;
 }
@@ -1238,7 +1238,7 @@
   }
 
   .stats-tab.stats-cockpit .stats-story-card > span {
-    font-size: 9.5px;
+    font-size: 11px;
     line-height: 1.05;
   }
 
@@ -1248,7 +1248,7 @@
   }
 
   .stats-tab.stats-cockpit .stats-story-card > small {
-    font-size: 9.5px;
+    font-size: 11px;
     line-height: 1.18;
   }
 
@@ -1330,14 +1330,14 @@
   }
 
   .stats-tab.stats-cockpit .spending-compass-copy strong {
-    color: #090b0d !important;
+    color: var(--theme-text, #090b0d) !important;
     font-size: clamp(43px, 11vw, 52px) !important;
     line-height: .95 !important;
     font-weight: 950 !important;
   }
 
   .stats-tab.stats-cockpit .spending-compass-copy small {
-    color: #42403d !important;
+    color: var(--theme-text, #42403d) !important;
     font-size: 14px !important;
     font-weight: 780 !important;
   }
@@ -1363,7 +1363,7 @@
     padding: 0 !important;
     border: 0 !important;
     background: transparent !important;
-    color: #282c30 !important;
+    color: var(--theme-text, #282c30) !important;
     font-size: 12px !important;
     font-weight: 780 !important;
     white-space: nowrap;
@@ -1457,7 +1457,7 @@
   }
 
   .stats-tab.stats-cockpit .preview-daily-pace .section-head h2 {
-    color: #111820;
+    color: var(--theme-text, #111820);
     font-size: 22px !important;
     font-weight: 950 !important;
   }
@@ -1483,12 +1483,12 @@
   }
 
   .stats-tab.stats-cockpit .budget-pace-summary b {
-    color: #163b5c !important;
+    color: var(--theme-accent, #163b5c) !important;
     font-size: 16px !important;
   }
 
   .stats-tab.stats-cockpit .budget-pace-summary small {
-    color: #5d554d !important;
+    color: var(--theme-muted, #5d554d) !important;
     font-size: 11px !important;
   }
 
@@ -1521,7 +1521,7 @@
   }
 
   .stats-tab.stats-cockpit .preview-daily-pace .budget-pace-day small {
-    color: #1d2329 !important;
+    color: var(--theme-text, #1d2329) !important;
     font-size: 13px !important;
     font-weight: 760 !important;
   }
@@ -1847,7 +1847,7 @@
   .stats-tab.stats-cockpit .stats-record-pill .status-pill {
     min-height: 23px !important;
     padding: 3px 7px !important;
-    font-size: 9px !important;
+    font-size: 11px !important;
   }
 
   .stats-tab.stats-cockpit .preview-budget-heading {
@@ -1894,7 +1894,7 @@
   }
 
   .stats-tab.stats-cockpit .spending-compass-copy span {
-    font-size: 10px !important;
+    font-size: 11px !important;
   }
 
   .stats-tab.stats-cockpit .spending-compass-copy strong {
@@ -1902,11 +1902,11 @@
   }
 
   .stats-tab.stats-cockpit .spending-compass-copy small {
-    font-size: 9px !important;
+    font-size: 11px !important;
   }
 
   .stats-tab.stats-cockpit .spending-compass-copy b {
-    font-size: 10.5px !important;
+    font-size: 11px !important;
   }
 
   .stats-tab.stats-cockpit .preview-stats-budget .spending-compass-legend {
@@ -1914,7 +1914,7 @@
   }
 
   .stats-tab.stats-cockpit .preview-stats-budget .spending-compass-slice {
-    font-size: 9px !important;
+    font-size: 11px !important;
   }
 
   .stats-tab.stats-cockpit .preview-stats-budget .spending-compass-slice i {
@@ -1935,7 +1935,7 @@
   .stats-tab.stats-cockpit .preview-budget-total > span,
   .stats-tab.stats-cockpit .preview-budget-row > span {
     margin-bottom: 2px !important;
-    font-size: 9px !important;
+    font-size: 11px !important;
   }
 
   .stats-tab.stats-cockpit .preview-budget-total strong,
@@ -1947,7 +1947,7 @@
     min-height: 23px !important;
     margin-top: 5px !important;
     padding-inline: 7px !important;
-    font-size: 9px !important;
+    font-size: 11px !important;
   }
 
   .stats-tab.stats-cockpit .preview-budget-total button svg {
@@ -1960,14 +1960,14 @@
   }
 
   .stats-tab.stats-cockpit .preview-budget-stack small {
-    font-size: 9px !important;
+    font-size: 11px !important;
   }
 
   .stats-tab.stats-cockpit .preview-budget-reminder {
     min-height: 35px !important;
     margin: 8px -12px 0 !important;
     padding: 8px 11px !important;
-    font-size: 10px !important;
+    font-size: 11px !important;
   }
 
   .stats-tab.stats-cockpit .preview-daily-pace {
@@ -1999,7 +1999,7 @@
   }
 
   .stats-tab.stats-cockpit .budget-pace-summary small {
-    font-size: 9px !important;
+    font-size: 11px !important;
   }
 
   .stats-tab.stats-cockpit .preview-daily-pace .budget-pace-chart {
@@ -2012,7 +2012,7 @@
   }
 
   .stats-tab.stats-cockpit .preview-daily-pace .budget-pace-day small {
-    font-size: 10px !important;
+    font-size: 11px !important;
   }
 
   .stats-tab.stats-cockpit .preview-budget-selected-day {

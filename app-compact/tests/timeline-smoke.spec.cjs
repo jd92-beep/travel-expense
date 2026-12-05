@@ -147,12 +147,12 @@ test('Timeline highlights live, passed, and future itinerary spots', async ({ pa
   await expect(page.locator('.timeline-event.is-passed')).toContainText('完成');
   await expect(page.locator('.timeline-event.is-untimed')).toContainText('Untimed Stop');
   await expect(page.locator('.timeline-event.is-live')).toContainText('Lunch Stop');
-  await expect(page.locator('.timeline-event.is-live')).toContainText('Now');
+  await expect(page.locator('.timeline-event.is-live')).toContainText('進行中');
   await expect(page.locator('.timeline-event.is-future')).toContainText('Dinner Stop');
   await expect(page.locator('.timeline-event.is-future')).toContainText('即將');
   await expect(page.getByRole('region', {name:'目前行程'})).toContainText('12:30');
   await expect(page.getByRole('region', {name:'目前行程'})).toContainText('Lunch Stop');
-  await expect(page.getByRole('region', {name:'目前行程'})).toContainText('Next · 18:00 Dinner Stop');
+  await expect(page.getByRole('region', {name:'目前行程'})).toContainText('下一站 · 18:00 Dinner Stop');
   await expect(page.locator('.timeline-route-actions').first()).toBeVisible();
   await expect(page.locator('.timeline-route-actions').first().getByRole('link', { name: '地圖' })).toBeVisible();
   await expect(page.locator('.timeline-event.is-live .schedule-stop-node')).toBeVisible();

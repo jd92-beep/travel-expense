@@ -473,7 +473,7 @@ export function Settings({
       )}
 
       <div style={{ display: 'flex', justifyContent: 'center', marginTop: '2rem', paddingBottom: '2rem' }}>
-        <span onClick={stress.handleVersionClick} style={{ cursor: 'pointer', userSelect: 'none', color: '#000000', fontSize: '12px', letterSpacing: '0.05em' }}>
+        <span onClick={stress.handleVersionClick} style={{ cursor: 'pointer', userSelect: 'none', color: 'var(--theme-muted, #5d5041)', fontSize: '12px', letterSpacing: '0.05em' }}>
           Build: {buildLabel} {stress.clickCount > 0 ? `(${stress.clickCount}/5)` : ''} {showStressPanel ? '🔓' : '🔒'}
         </span>
       </div>

@@ -1122,6 +1122,9 @@ html[data-color-scheme='dark'] .history-photo-slot {
   opacity: 1;
 }
 
+/* Dark day groups are boxed, so the subtotal needs the same inset as the rows. */
+html[data-color-scheme='dark'] .history-day-subtotal { padding-inline: 16px !important; }
+
 html[data-color-scheme='dark'] .history-date-title .pill {
   background: var(--theme-surface) !important;
   color: var(--theme-text) !important;

@@ -25,6 +25,13 @@
   --journey-muted: #b7cdcf; --journey-rule: #3f5a60; --journey-accent: #9cced3;
   --journey-on-accent: #18373c; --journey-tint: #29494f; --journey-danger: #ffb5ba;
 }
+/* Legacy preview inks are light-paper values; follow the theme in dark mode. */
+:root[data-color-scheme='dark'] {
+  --preview-ink: var(--theme-text); --preview-muted: var(--theme-muted);
+  --compact-preview-ink: var(--theme-text); --compact-ink: var(--theme-text);
+  --compact-text-muted: var(--theme-muted); --compact-text-soft: var(--theme-muted);
+  --compact-chip-bg: var(--theme-card); --compact-surface: var(--theme-card);
+}
 /* Manual palettes remain choices; new structure is shared across every theme. */
 :root[data-app-style], :root[data-theme-source='manual'] {
   --journey-ground: var(--theme-canvas); --journey-surface: var(--theme-card);
@@ -222,6 +229,10 @@
 :root[data-app-theme] .preview-dashboard-ring { width: 100px !important; height: 100px !important; min-width: 100px !important; }
 :root[data-app-theme] .preview-dashboard-budget-grid { display: grid !important; grid-template-columns: 100px minmax(0,1fr) !important; gap: 20px !important; align-items: center; }
 :root[data-app-theme] .preview-dashboard-budget-row { padding: 9px 0 !important; }
+:root[data-app-theme] .preview-dashboard-budget-row.is-total { grid-template-columns: minmax(0, 1fr) auto; align-items: center; row-gap: 2px; }
+:root[data-app-theme] .preview-dashboard-budget-row.is-total > :not(span, button) { grid-column: 1 / -1; }
+/* Edit sits beside the label so it never covers the total. */
+:root[data-app-theme] .preview-dashboard-budget-row.is-total > button { position: static !important; grid-area: 1 / 2; min-height: 44px !important; padding: 0 10px !important; font-size: 13px !important; }
 :root[data-app-theme] .preview-dashboard-budget-row strong { font-size: 20px !important; line-height: 1.25; }
 :root[data-app-theme] .preview-dashboard-budget-row > span { font-size: 12px; }
 :root[data-app-theme] .preview-dashboard-budget-strip { border: 0 !important; border-top: 1px solid var(--journey-rule) !important; border-radius: 0 !important; padding: 16px 0 0 !important; margin-top: 18px !important; background: transparent !important; }
@@ -530,7 +541,7 @@ html:root[data-app-theme] .journey-shell .journey-topbar { gap: 12px; min-height
 .journey-sync-slot { flex: 0 0 32px; }
 .journey-sync-slot .sync-status-indicator { min-width: 32px !important; width: 32px !important; min-height: 44px !important; padding: 0 !important; border: 0 !important; background: transparent !important; box-shadow: none !important; justify-content: center; }
 .journey-sync-slot .sync-status-indicator > span { display: none; }
-.journey-sync-slot .sync-status-indicator > b { position: absolute; font-size: 10px; top: 0; right: -4px; }
+.journey-sync-slot .sync-status-indicator > b { position: absolute; font-size: 11px; top: 0; right: -4px; }
 html:root[data-app-theme] .journey-shell .journey-mobile-nav { background: color-mix(in srgb,var(--journey-surface) 94%,transparent) !important; overflow: hidden; }
 html:root[data-app-theme] .journey-shell .journey-mobile-nav > button { font: 600 var(--journey-dock-label-size)/1.25 var(--journey-font) !important; color: var(--journey-muted) !important; border-radius: 18px !important; min-height: var(--journey-dock-item-height) !important; background: transparent !important; gap: 4px !important; padding: 5px 2px !important; }
 html:root[data-app-theme] .journey-shell .journey-mobile-nav > button.active { color: var(--journey-accent) !important; background: var(--journey-tint) !important; }
@@ -814,6 +825,8 @@ html:root[data-app-style='cyberpunk_hud'][data-app-theme][data-color-scheme] bod
   background: transparent;
   color: inherit;
   font: inherit;
+  font-size: inherit !important; /* beat the mobile button 11px rule: this is the store name */
+  line-height: inherit !important;
   text-align: start;
   overflow-wrap: anywhere;
 }
@@ -834,3 +847,4 @@ html:root[data-app-style='cyberpunk_hud'][data-app-theme][data-color-scheme] bod
 /* First-run guide: native fields follow the theme ink and paper (dark themes included). */
 .welcome-guide-modal :is(input, select, textarea) { color: var(--theme-text); background-color: var(--theme-card); }
 .welcome-guide-modal :is(input, textarea)::placeholder { color: var(--theme-muted); opacity: .8; }
+.settings-sync-retry { display: flex; flex-wrap: wrap; gap: 8px; }

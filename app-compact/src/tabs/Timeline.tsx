@@ -781,7 +781,7 @@ function timelineProgress(day: Pick<ItineraryDay, 'date' | 'timezone'>, current:
 function timelineStateLabel(progress: TimelineStatus): string {
   if (progress === 'is-untimed') return '待安排';
   if (progress === 'is-passed') return '完成';
-  if (progress === 'is-live') return 'Now';
+  if (progress === 'is-live') return '進行中';
   return '即將';
 }
 
@@ -793,7 +793,7 @@ function timelineLiveContext(itinerary: ItineraryDay[], nowMs: number, tripWindo
       headline: '未有行程',
       detail: '匯入行程後會顯示即時位置',
       currentLabel: 'Current · --',
-      nextLabel: 'Next · --',
+      nextLabel: '下一站 · --',
     };
   }
 
@@ -819,7 +819,7 @@ function timelineLiveContext(itinerary: ItineraryDay[], nowMs: number, tripWindo
       headline: isBefore ? '旅程未開始' : '旅程已完結',
       detail: isBefore ? `Day ${day.day} · ${day.region}` : `最後一日 · ${day.region}`,
       currentLabel: target ? `Focus · ${target.name}` : 'Focus · --',
-      nextLabel: isBefore && target ? `Next · ${target.time || '--:--'} ${target.name}` : 'Next · 休息 / 整理紀錄',
+      nextLabel: isBefore && target ? `下一站 · ${target.time || '--:--'} ${target.name}` : '下一站 · 休息 / 整理紀錄',
     };
   }
 
@@ -847,7 +847,7 @@ function timelineLiveContext(itinerary: ItineraryDay[], nowMs: number, tripWindo
     headline: live ? `而家 · ${live.name}` : next ? '準備出發' : !spots.length ? '今日未有行程' : passedCount < spots.length ? '尚有待安排的站點' : '今日行程完成',
     detail: `Day ${activeDay.day} · ${activeDay.region} · ${passedCount}/${spots.length || 0} 完成`,
     currentLabel: live ? `Current · ${live.time || '--:--'} ${live.name}` : 'Current · 等待下一站',
-    nextLabel: next ? `Next · ${next.time || '--:--'} ${next.name}` : 'Next · 今日已無下一站',
+    nextLabel: next ? `下一站 · ${next.time || '--:--'} ${next.name}` : '下一站 · 今日已無下一站',
   };
 }
 

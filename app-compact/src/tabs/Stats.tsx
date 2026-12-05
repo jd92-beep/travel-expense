@@ -208,8 +208,8 @@ export function Stats({ state, setState, updateState, onTab, onReturnToItinerary
               ))}
             </section>
 
-            <div className="settlement-visual-map py-4 px-3 bg-[#FAF7F0]/60 backdrop-blur-sm rounded-2xl border border-stone-200/50 flex flex-col items-center justify-center gap-3 mb-4">
-              <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">結算概覽連線圖</span>
+            <div className="settlement-visual-map py-4 px-3 bg-(--theme-surface) rounded-2xl border border-(--theme-border) flex flex-col items-center justify-center gap-3 mb-4">
+              <span className="text-[11px] font-bold text-(--theme-muted) tracking-widest">結算概覽連線圖</span>
               <div className="flex items-center justify-center gap-8 w-full relative">
                 {/* Left group: Givers */}
                 <div className="flex flex-col gap-2 z-10">
@@ -217,10 +217,10 @@ export function Stats({ state, setState, updateState, onTab, onReturnToItinerary
                     const person = persons.find(p => p.id === fromId) || settlement.transfers.find(t => t.from.id === fromId)?.from;
                     if (!person) return null;
                     return (
-                      <div key={fromId} className="flex items-center gap-1.5 bg-white border border-stone-200/60 rounded-xl px-2.5 py-1 shadow-sm">
+                      <div key={fromId} className="flex items-center gap-1.5 bg-(--theme-card) border border-(--theme-border) rounded-xl px-2.5 py-1 shadow-sm">
                         <AvatarBadge person={person} size="sm" />
-                        <span className="text-xs font-bold text-slate-700">{person.name}</span>
-                        <small className="text-[9px] text-[#C23B5E] font-extrabold ml-1 leading-none">給出</small>
+                        <span className="text-xs font-bold text-(--theme-text)">{person.name}</span>
+                        <small className="text-[11px] text-[#C23B5E] font-extrabold ml-1 leading-none">給出</small>
                       </div>
                     );
                   })}
@@ -240,10 +240,10 @@ export function Stats({ state, setState, updateState, onTab, onReturnToItinerary
                     const person = persons.find(p => p.id === toId) || settlement.transfers.find(t => t.to.id === toId)?.to;
                     if (!person) return null;
                     return (
-                      <div key={toId} className="flex items-center gap-1.5 bg-white border border-stone-200/60 rounded-xl px-2.5 py-1 shadow-sm">
+                      <div key={toId} className="flex items-center gap-1.5 bg-(--theme-card) border border-(--theme-border) rounded-xl px-2.5 py-1 shadow-sm">
                         <AvatarBadge person={person} size="sm" />
-                        <span className="text-xs font-bold text-slate-700">{person.name}</span>
-                        <small className="text-[9px] text-[#2D6E48] font-extrabold ml-1 leading-none">收取</small>
+                        <span className="text-xs font-bold text-(--theme-text)">{person.name}</span>
+                        <small className="text-[11px] text-[#2D6E48] font-extrabold ml-1 leading-none">收取</small>
                       </div>
                     );
                   })}
@@ -253,7 +253,7 @@ export function Stats({ state, setState, updateState, onTab, onReturnToItinerary
 
             {settlement.transfers.map((t) => (
               <motion.div
-                className="transfer transfer-modern stats-transfer flex items-center justify-between gap-2 p-2 rounded-lg bg-white/40 mb-2 border border-white/60 shadow-sm overflow-hidden"
+                className="transfer transfer-modern stats-transfer flex items-center justify-between gap-2 p-2 rounded-lg bg-(--theme-card) mb-2 border border-(--theme-border) shadow-sm overflow-hidden"
                 key={`${t.from.id}-${t.to.id}-${t.amount}`}
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
@@ -261,12 +261,12 @@ export function Stats({ state, setState, updateState, onTab, onReturnToItinerary
               >
                 <div className="flex items-center gap-1.5 min-w-0 flex-1">
                   <span className="stats-transfer-person"><AvatarBadge person={t.from} size="sm" /> <span>{t.from.name}</span></span>
-                  <b className="text-gray-400 shrink-0">→</b>
+                  <b className="text-(--theme-muted) shrink-0">→</b>
                   <span className="stats-transfer-person"><AvatarBadge person={t.to} size="sm" /> <span>{t.to.name}</span></span>
                 </div>
                 <div className="flex flex-col items-end shrink-0 leading-none">
-                  <strong className="text-[15px] font-extrabold text-blue-900">HK$ {fmt(toHkd(t.amount))}</strong>
-                  <span className="text-[10px] text-slate-400 font-bold mt-1">
+                  <strong className="text-[15px] font-extrabold text-(--theme-accent)">HK$ {fmt(toHkd(t.amount))}</strong>
+                  <span className="text-[11px] text-(--theme-muted) font-bold mt-1">
                     {resolvedTripCurrency === 'JPY' ? '¥' : resolvedTripCurrency + ' '}{fmt(t.amount)}
                   </span>
                 </div>

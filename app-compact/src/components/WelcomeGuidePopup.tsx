@@ -512,7 +512,7 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
               </strong>
               <span style={{ fontSize: '11px', color: 'var(--theme-muted, #6B7280)', fontWeight: 700 }}>邀請同行者登入後加入同一本共享記帳簿；而家唔填都可以，之後喺 設定 → 旅程共享 補發。</span>
             </div>
-            <span style={{ padding: '5px 9px', borderRadius: '999px', background: 'var(--theme-card, white)', border: '1px solid color-mix(in srgb, var(--theme-status-success, #2D6E48) 14%, transparent)', color: 'var(--theme-status-success, #2D6E48)', fontSize: '11px', fontWeight: 900 }}>{sharingInvites.length} 個邀請</span>
+            <span style={{ padding: '5px 9px', borderRadius: '999px', background: 'var(--theme-card, white)', border: '1px solid color-mix(in srgb, var(--theme-status-success, #2D6E48) 14%, transparent)', color: 'var(--theme-status-success, #2D6E48)', fontSize: '11px', fontWeight: 900, whiteSpace: 'nowrap', flexShrink: 0 }}>{sharingInvites.length} 個邀請</span>
           </div>
           <label style={{ display: 'grid', gap: '4px', fontSize: '11px', color: 'var(--theme-muted, #6B7280)', fontWeight: 800 }}>
             Email
