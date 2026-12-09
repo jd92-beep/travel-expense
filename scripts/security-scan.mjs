@@ -3,7 +3,9 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
+const repoRoot = process.env.SECURITY_SCAN_ROOT || join(dirname(fileURLToPath(import.meta.url)), '..');
+const args = process.argv.slice(2);
+const rangeArg = args.includes('--range') ? args[args.indexOf('--range') + 1] : null;
 const ignoredDirs = new Set(['.git', '.gitnexus', 'node_modules', 'graphify-out', '.wrangler']);
 const ignoredFiles = new Set(['package-lock.json']);
 const textExts = new Set([
@@ -40,6 +42,42 @@ function isGitIgnored(rel) {
   }
 }
 
+// Encoding is not protection: also scan base64 literals, escaped text and split string literals, decoded.
+function decodedViews(content) {
+  const views = [];
+  const joined = content.replace(/(['"`])\s*\+\s*\1/g, '');
+  if (joined !== content) views.push(joined);
+  const unescaped = content.replace(/\\x([0-9a-f]{2})|\\u([0-9a-f]{4})/gi, (_, x, u) => String.fromCharCode(parseInt(x || u, 16)));
+  if (unescaped !== content) views.push(unescaped);
+  for (const m of content.matchAll(/['"`]([A-Za-z0-9+/_-]{24,}={0,2})['"`]/g)) {
+    const text = Buffer.from(m[1].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
+    if (/^[\x20-\x7e]+$/.test(text)) views.push(text);
+  }
+  return views;
+}
+
+function scanText(rel, content) {
+  const lines = content.split(/\r?\n/);
+  const views = [{ text: content, decoded: false }, ...decodedViews(content).map((text) => ({ text, decoded: true }))];
+  const rules = rel.startsWith('_site/') || rel.startsWith('app-react/dist/') ? [...patterns, ...publicBuildPatterns] : patterns;
+  for (const { text, decoded } of views) {
+    for (const { name, re } of rules) {
+      re.lastIndex = 0;
+      let match;
+      while ((match = re.exec(text))) {
+        if (decoded && content.includes(match[0])) continue; // already reported from the raw view
+        const line = decoded ? 0 : text.slice(0, match.index).split(/\r?\n/).length;
+        const shown = decoded ? '(decoded or joined literal)' : lines[line - 1]?.slice(0, 180).replace(match[0], '[redacted]') || '';
+        findings.push({ name: decoded ? `${name} (encoded)` : name, file: rel, line, text: shown });
+      }
+    }
+  }
+}
+
+function git(argv) {
+  return execFileSync('git', argv, { cwd: repoRoot, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+}
+
 function* walk(dir) {
   for (const entry of readdirSync(dir)) {
     if (ignoredDirs.has(entry)) continue;
@@ -59,27 +97,19 @@ function* walk(dir) {
 }
 
 const findings = [];
-for (const rel of walk(repoRoot)) {
-  const content = readFileSync(join(repoRoot, rel), 'utf8');
-  const lines = content.split(/\r?\n/);
-  for (const { name, re } of patterns) {
-    re.lastIndex = 0;
-    let match;
-    while ((match = re.exec(content))) {
-      const line = content.slice(0, match.index).split(/\r?\n/).length;
-      findings.push({ name, file: rel, line, text: lines[line - 1]?.slice(0, 180).replace(match[0], '[redacted]') || '' });
-    }
+if (args.includes('--staged')) {
+  // pre-commit: the exact blobs about to be committed, not the working tree.
+  for (const rel of git(['diff', '--cached', '--name-only', '--diff-filter=ACMR', '-z']).split('\0').filter(Boolean)) {
+    if (ignoredFiles.has(rel.split('/').pop()) || !textExts.has(ext(rel))) continue;
+    scanText(rel, git(['show', `:${rel}`]));
   }
-  if (rel.startsWith('_site/') || rel.startsWith('app-react/dist/')) {
-    for (const { name, re } of publicBuildPatterns) {
-      re.lastIndex = 0;
-      let match;
-      while ((match = re.exec(content))) {
-        const line = content.slice(0, match.index).split(/\r?\n/).length;
-        findings.push({ name, file: rel, line, text: lines[line - 1]?.slice(0, 180).replace(match[0], '[redacted]') || '' });
-      }
-    }
+} else if (rangeArg) {
+  // pre-push / CI: every outgoing commit, including messages and files deleted later in the range.
+  for (const sha of git(['rev-list', ...rangeArg.split(/\s+/)]).split('\n').filter(Boolean)) {
+    scanText(`commit ${sha.slice(0, 12)}`, git(['show', '-p', '--no-color', '--format=%B', sha]));
   }
+} else {
+  for (const rel of walk(repoRoot)) scanText(rel, readFileSync(join(repoRoot, rel), 'utf8'));
 }
 
 if (findings.length) {

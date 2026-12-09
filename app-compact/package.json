@@ -1,7 +1,7 @@
 {
   "name": "travel-expense-compact",
   "private": true,
-  "version": "0.40.1",
+  "version": "0.40.2",
   "type": "module",
   "engines": {
     "node": "22.x"
@@ -12,7 +12,7 @@
     "build:pages": "VITE_BASE_PATH=/travel-expense/compact/ npm run build",
     "build:root": "VITE_BASE_PATH=/ npm run build",
     "preview": "vite preview --host 0.0.0.0 --port 4175",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "node ../scripts/check-app-versions.mjs --worktree && tsc --noEmit",
     "test:change-journal": "node scripts/run-vite-test.mjs scripts/change-journal.test.ts",
     "test:scoped-persistence": "node scripts/run-vite-test.mjs scripts/scoped-persistence.test.ts",
     "test:shared-trip-outbox": "node scripts/run-vite-test.mjs scripts/shared-trip-notion-outbox.test.ts",

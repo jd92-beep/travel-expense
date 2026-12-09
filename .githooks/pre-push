@@ -1,0 +1,15 @@
+#!/bin/sh
+# Scans every outgoing commit (messages and later-deleted files too), then the bump rule.
+set -e
+root=$(git rev-parse --show-toplevel)
+zero=0000000000000000000000000000000000000000
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ "$local_sha" = "$zero" ] && continue
+  if [ "$remote_sha" = "$zero" ]; then
+    node "$root/scripts/security-scan.mjs" --range "$local_sha --not --remotes"
+    node "$root/scripts/check-app-versions.mjs"
+  else
+    node "$root/scripts/security-scan.mjs" --range "$remote_sha..$local_sha"
+    node "$root/scripts/check-app-versions.mjs" --base "$remote_sha"
+  fi
+done

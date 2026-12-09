@@ -1,0 +1,45 @@
+name: Guardrails
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  guardrails:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Guardrail self-tests
+        run: |
+          node scripts/security-scan.test.mjs
+          node scripts/check-app-versions.test.mjs
+
+      - name: Secret scan (tree and every new commit)
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          node scripts/security-scan.mjs
+          if [ -n "$BASE" ] && [ "$BASE" != "0000000000000000000000000000000000000000" ]; then
+            node scripts/security-scan.mjs --range "$BASE..$HEAD_SHA"
+          fi
+
+      - name: Build version bump rule
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -n "$BASE" ] && [ "$BASE" != "0000000000000000000000000000000000000000" ]; then
+            node scripts/check-app-versions.mjs --base "$BASE"
+          else
+            node scripts/check-app-versions.mjs
+          fi

@@ -1,0 +1,6 @@
+#!/bin/sh
+# Enable once per clone: git config core.hooksPath .githooks
+set -e
+root=$(git rev-parse --show-toplevel)
+node "$root/scripts/security-scan.mjs" --staged
+node "$root/scripts/check-app-versions.mjs" --staged
