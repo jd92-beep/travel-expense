@@ -1,8 +1,10 @@
+import { receiptPlaceQuery, resolveReceiptPlace, itineraryRouteQuery, computeItineraryRoute } from './google-maps-mcp.js';
+import { receiptImage, receiptBridgeUrl, reserveReceiptOcr } from './google-receipt-ocr.js';
 import { buildReceiptPrompt, buildTextReceiptPrompt, buildTripExtractionPrompt, buildTripOrganizePrompt } from './travel-prompts.js';
 import { PROVIDER_MODELS, aiModelRecord } from './provider-catalog.js';
 
 const SERVICE = 'travel-expense-credential-broker';
-const VERSION = '2026.12.05.1';
+const VERSION = '2026.12.08.1';
 const SESSION_HEADER = 'X-Travel-Session';
 const SUPABASE_AUTH_HEADER = 'X-Supabase-Auth';
 const SESSION_TTL_MS = 1000 * 60 * 60 * 8;
@@ -1716,6 +1718,139 @@ async function googleModelsList(key) {
   return data.models;
 }
 
+async function handleReceiptOcr(request, env, cors) {
+  if (request.method !== 'POST') throw new HttpError('Method not allowed', 405);
+  const user = await verifySupabaseUser(request, env);
+  const owner = String(env.RECEIPT_OCR_OWNER_ID || '');
+  if (!UUID_RE.test(owner) || user.id !== owner) throw new HttpError('OCR pilot not enabled for this account', 403);
+  const bridge = receiptBridgeUrl(env.RECEIPT_OCR_BRIDGE_URL);
+  const secret = String(env.RECEIPT_OCR_BRIDGE_SECRET || '');
+  if (!bridge || secret.length < 32 || !env.RATE_LIMITER) throw new HttpError('OCR pilot not configured', 503);
+  const image = receiptImage(await readJson(request));
+  if (!image) throw new HttpError('Select one JPEG or PNG receipt (up to 2.5 MB)', 400);
+  // Delivery failure is counted conservatively and does not trigger an automatic retry.
+  const month = new Date().toISOString().slice(0, 7);
+  const counter = env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName('receipt-ocr:' + month));
+  let quota;
+  try {
+    quota = await counter.fetch('https://rate-limiter/receipt-ocr', {
+      method: 'POST', body: JSON.stringify({ imageHash: await sha256Id(image) }),
+    });
+  } catch {
+    throw new HttpError('OCR quota counter unavailable', 503);
+  }
+  if (quota.status === 409) throw new HttpError('Receipt image already submitted this month', 409);
+  if (quota.status === 429) throw new HttpError('OCR monthly limit reached', 429);
+  if (!quota.ok) throw new HttpError('OCR quota counter unavailable', 503);
+  const { remaining } = await quota.json();
+  try {
+    const response = await fetch(bridge, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(20_000),
+      headers: { Authorization: 'Bearer ' + secret, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image }),
+    });
+    if (!response.ok) throw new Error();
+    const result = await response.json();
+    if (typeof result?.text !== 'string') throw new Error();
+    return json({ ok: true, text: result.text.slice(0, 16000), remaining }, 200, { ...cors, 'Cache-Control': 'no-store' });
+  } catch {
+    throw new HttpError('OCR temporarily unavailable; use manual entry', 502);
+  }
+}
+
+async function handleReceiptPlaceMatch(request, env, cors) {
+  if (request.method !== 'POST') throw new HttpError('Method not allowed', 405);
+  const user = await verifySupabaseUser(request, env);
+  const owner = String(env.GOOGLE_MAPS_MCP_OWNER_ID || '');
+  if (!UUID_RE.test(owner) || user.id !== owner) throw new HttpError('Maps pilot not enabled for this account', 403);
+  const key = String(env.GOOGLE_MAPS_MCP_API_KEY || '').trim();
+  if (!key || !env.RATE_LIMITER) throw new HttpError('Maps pilot not configured', 503);
+  const body = await boundedReceiptPlaceBody(request);
+  const query = receiptPlaceQuery(body);
+  if (!query) throw new HttpError('Enter only the public store name and city or address', 400);
+  // Global pilot cap, isolated from OCR and keyed only by time. Do not store queries/receipts.
+  const now = new Date();
+  const today = now.toISOString().slice(0, 10);
+  const resetAt = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+  try {
+    const counter = env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName('receipt-place-match:' + today));
+    const quota = await counter.fetch('https://rate-limiter/consume', {
+      method:'POST', body:JSON.stringify({ limit: 60, resetAt }),
+    });
+    if (quota.status === 429) throw new HttpError('Maps daily limit reached', 429);
+    if (!quota.ok) throw new Error('Unavailable');
+  } catch (error) {
+    if (error?.status === 429) throw error;
+    throw new HttpError('Maps quota counter unavailable', 503);
+  }
+  try {
+    const placeId = await resolveReceiptPlace(key, query);
+    return json({ ok:true, placeId }, 200, { ...cors, 'Cache-Control': 'no-store' });
+  } catch (error) {
+    if (error?.status === 429) throw new HttpError('Maps provider limit reached', 429);
+    throw new HttpError('Maps unavailable; use manual verification', 502);
+  }
+}
+
+async function handleItineraryRouteTimes(request, env, cors) {
+  if (request.method !== 'POST') throw new HttpError('Method not allowed', 405);
+  const user = await verifySupabaseUser(request, env);
+  const owner = String(env.GOOGLE_MAPS_MCP_OWNER_ID || '');
+  if (!UUID_RE.test(owner) || user.id !== owner) throw new HttpError('Maps pilot not enabled for this account', 403);
+  const key = String(env.GOOGLE_MAPS_MCP_API_KEY || '').trim();
+  if (env.GOOGLE_MAPS_MCP_ROUTES_ENABLED !== '1' || !key || !env.RATE_LIMITER) {
+    throw new HttpError('Maps routes pilot not configured', 503);
+  }
+  const now = new Date();
+  const route = itineraryRouteQuery(await boundedReceiptPlaceBody(request), now.getTime());
+  if (!route) throw new HttpError('Invalid itinerary route', 400);
+  const day = now.toISOString().slice(0,10);
+  const resetAt = Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate()+1);
+  const modes = route.hasTransitWindow ? ['DRIVE','TRANSIT'] : ['DRIVE'];
+  try {
+    const counter = env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName('itinerary-route-times:' + day));
+    // Reserve one unit for each actual MCP call before sending either request.
+    for (const mode of modes) {
+      const quota = await counter.fetch('https://rate-limiter/consume', {
+        method:'POST', body:JSON.stringify({limit:40,resetAt}),
+      });
+      if (quota.status === 429) throw new HttpError('Maps routes daily limit reached',429);
+      if (!quota.ok) throw new Error();
+    }
+  } catch (error) {
+    if (error?.status === 429) throw error;
+    throw new HttpError('Maps routes quota unavailable',503);
+  }
+  const results=await Promise.allSettled(modes.map(mode=>computeItineraryRoute(key,route,mode)));
+  if (!results.some(entry=>entry.status==='fulfilled')) {
+    if (results.every(entry=>entry.status==='rejected' && entry.reason?.status===429)) {
+      throw new HttpError('Maps provider limit reached',429);
+    }
+    throw new HttpError('Maps routes temporarily unavailable',502);
+  }
+  const value=index=>results[index]?.status==='fulfilled' ? results[index].value : null;
+  return json({ok:true,drive:value(0),transit:value(1)},200,{...cors,'Cache-Control':'no-store'});
+}
+
+async function boundedReceiptPlaceBody(request) {
+  if (!request.body) return null;
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder('utf-8', {fatal:true});
+  let bytes = 0, body = '';
+  try {
+    for (;;) {
+      const {value, done} = await reader.read();
+      if (done) return JSON.parse(body + decoder.decode());
+      bytes += value.byteLength;
+      if (bytes > 2048) throw new HttpError('Maps query is too large', 413);
+      body += decoder.decode(value, {stream:true});
+    }
+  } catch (error) {
+    if (error?.status === 413) throw error;
+    return null;
+  } finally { void reader.cancel().catch(() => {}); }
+}
+
 async function handleRequest(request, env) {
   const url = new URL(request.url);
   if (request.method === 'OPTIONS') {
@@ -1729,6 +1864,9 @@ async function handleRequest(request, env) {
       return json({ ok: true, service: SERVICE, version: VERSION }, 200, cors);
     }
     enforceAllowedOrigin(request, env);
+    if (url.pathname === '/receipt-ocr') return await handleReceiptOcr(request, env, cors);
+    if (url.pathname === '/itinerary-route-times') return await handleItineraryRouteTimes(request, env, cors);
+    if (url.pathname === '/receipt-place-match') return await handleReceiptPlaceMatch(request, env, cors);
     const edgeBrokerRequest = await isEdgeBrokerRequest(request, env);
     if (url.pathname === '/session/unlock') {
       const rateKey = await enforceRateLimit(request, env, 'unlock');
@@ -1857,6 +1995,11 @@ export class RateLimiter {
   async fetch(request) {
     const url = new URL(request.url);
     if (request.method !== 'POST') return new Response('Method not allowed', { status: 405 });
+    if (url.pathname === '/receipt-ocr') {
+      const body = await request.json();
+      const result = await reserveReceiptOcr(this.ctx.storage, body?.imageHash);
+      return Response.json({ remaining: result.remaining }, { status: result.status });
+    }
     if (url.pathname === '/clear') {
       await this.ctx.storage.delete('window');
       return Response.json({ ok: true });

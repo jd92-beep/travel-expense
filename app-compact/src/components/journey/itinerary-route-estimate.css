@@ -1,0 +1,122 @@
+/* All supplemental content lives in the card lane, never in the time or rail lane. */
+.itinerary-route-estimate {
+  display:grid;
+  container-type:inline-size;
+  gap:8px;
+  margin:4px 0 10px var(--timeline-card-inset);
+  min-width:0;
+  padding:8px 10px 10px;
+  color:var(--journey-ink);
+  background:color-mix(in srgb,var(--journey-tint) 48%,var(--journey-surface));
+  border-block:1px solid var(--journey-rule);
+  font-size:.8125rem;
+  line-height:1.45;
+}
+.itinerary-route-estimate__title {
+  display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 6px;
+  margin:0; font-size:.8rem; font-weight:650; overflow-wrap:anywhere;
+}
+.itinerary-route-estimate__title span { min-width:0; }
+.itinerary-route-estimate__title span:nth-child(2) { color:var(--journey-muted); }
+.itinerary-route-estimate__modes { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
+.itinerary-route-estimate__tile {
+  display:grid; grid-template-columns:minmax(0,1fr) 24px; min-width:0;
+  background:var(--journey-surface); border:1px solid var(--journey-rule); border-radius:var(--st-btn-radius,8px);
+}
+.itinerary-route-estimate__tile:not(:has(.itinerary-route-estimate__attribution)) { grid-template-columns:minmax(0,1fr); }
+html:root[data-app-theme] .journey-shell .itinerary-route-estimate__mode {
+  display:flex; flex-direction:column; align-items:flex-start; justify-content:center; gap:2px;
+  min-width:0; min-height:48px; padding:5px;
+  color:var(--journey-ink); text-decoration:none; overflow-wrap:anywhere;
+  border-radius:var(--st-btn-radius,8px);
+}
+.itinerary-route-estimate__mode span { display:flex; align-items:center; gap:3px; font-size:.75rem; font-weight:600; white-space:nowrap; }
+.itinerary-route-estimate__mode svg { flex:none; color:var(--journey-accent); }
+.itinerary-route-estimate__mode strong { font-size:.9rem; line-height:1.3; font-variant-numeric:tabular-nums; }
+.itinerary-route-estimate__mode small,.itinerary-route-estimate__notice {
+  font-size:.75rem; line-height:1.45; color:var(--journey-muted);
+}
+html:root[data-app-theme] .journey-shell .itinerary-route-estimate__attribution {
+  display:grid; align-self:stretch; place-items:center; min-height:44px; width:24px;
+  color:var(--journey-ink); border-inline-start:1px solid var(--journey-rule);
+  border-start-end-radius:var(--st-btn-radius,8px); border-end-end-radius:var(--st-btn-radius,8px);
+}
+html:root[data-app-theme] .journey-shell .itinerary-route-estimate__tile :is(a:hover,a:focus-visible) { background:var(--journey-tint); }
+.itinerary-route-estimate :is(a,button):focus-visible { outline:2px solid var(--journey-accent); outline-offset:2px; }
+.itinerary-route-consent {
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
+  gap:4px 12px; padding:4px 14px; border-bottom:1px solid var(--journey-rule);
+  color:var(--journey-ink); font-size:.875rem;
+}
+html:root[data-app-theme] .journey-shell .itinerary-route-consent button {
+  min-height:44px; padding:6px 10px; margin:0; width:auto; white-space:nowrap; font-size:.8125rem;
+}
+html:root[data-app-theme] .journey-shell .itinerary-route-consent button[aria-pressed='true'] {
+  background:var(--journey-tint); border-color:var(--journey-accent); color:var(--journey-ink);
+}
+html:root[data-app-theme] .journey-shell .timeline-day .schedule-preview-live {
+  min-width:44px; padding-inline:10px; background:var(--journey-surface);
+  border:1px solid var(--journey-rule); border-radius:var(--st-btn-radius,8px);
+  color:var(--journey-ink); font:600 .8125rem/1.2 var(--journey-font);
+}
+html:root[data-app-theme] .journey-shell .timeline-day .schedule-preview-live[aria-pressed='true'] {
+  background:var(--journey-tint);
+}
+html:root[data-app-theme] .journey-shell .planner-stop-group .timeline-title-row {
+  display:flex; flex-wrap:wrap; align-items:center; column-gap:8px; row-gap:3px;
+}
+html:root[data-app-theme] .journey-shell .planner-stop-group .timeline-title {
+  display:inline-flex; min-width:0; width:auto; align-items:center; padding-block:3px;
+  min-height:28px; overflow-wrap:anywhere; line-height:1.35;
+}
+html:root[data-app-theme] .journey-shell .planner-stop-group .timeline-title-row .timeline-now {
+  margin:0; align-self:center; font-style:normal; font-variant-numeric:tabular-nums;
+}
+html:root[data-app-theme] .journey-shell .planner-stop-group .timeline-main > small {
+  margin-block-start:4px; overflow-wrap:anywhere; font-size:.8125rem !important;
+}
+html:root[data-app-theme] .journey-shell .planner-stop-group .timeline-route-actions .mini {
+  min-height:44px;
+}
+html:root[data-app-theme] .journey-shell .planner-stop-group .timeline-route-actions .mini::before { inset:0; }
+html:root[data-app-theme] .journey-shell .planner-stop-group [data-reminder] .schedule-stop-card {
+  background:var(--journey-surface); border-style:dashed; outline:0;
+  grid-template:'icon main actions' auto / 16px minmax(0,1fr) auto;
+  align-items:center; gap:2px 6px; padding-block:2px;
+}
+.schedule-node-reminder { pointer-events:none; }
+html:root[data-app-theme] .journey-shell .schedule-node-reminder .schedule-stop-node {
+  width:19px; height:19px; background:var(--journey-surface);
+  border:1px solid var(--journey-rule); color:var(--journey-muted);
+}
+html:root[data-app-theme] .journey-shell .timeline-day-head .timeline-day-title { min-width:0; }
+html:root[data-app-theme] .journey-shell .timeline-day-head .timeline-day-title :is(h2,p,small) { overflow-wrap:anywhere; }
+html:root[data-app-theme] .journey-shell .timeline-day-head .timeline-day-status { flex-shrink:0; }
+@container (max-width:205px) {
+  .itinerary-route-estimate__modes { grid-template-columns:minmax(0,1fr); }
+  html:root[data-app-theme] .journey-shell .itinerary-route-estimate__mode {
+    flex-direction:row; justify-content:space-between; align-items:center; gap:6px;
+  }
+  .itinerary-route-estimate__mode strong { white-space:normal; }
+}
+
+
+/* The older standalone timeline painted its own decorative line and halo.
+   The measured ScheduleRail is authoritative on this itinerary screen. */
+html:root[data-app-theme] .journey-shell .planner-stop-group .timeline-event::before,
+html:root[data-app-theme] .journey-shell .planner-stop-group .timeline-event::after { content:none; }
+html:root[data-app-theme] .journey-shell .planner-stop-group .timeline-event {
+  backdrop-filter:none; -webkit-backdrop-filter:none;
+}
+
+html:root[data-app-theme] .journey-shell .planner-stop-group [data-reminder] .timeline-route-actions {
+  align-self:center; margin:0; padding:0; border:0; justify-self:end;
+}
+html:root[data-app-theme] .journey-shell .planner-stop-group [data-reminder] .timeline-route-actions :is(.action-sheet,.mini) { margin:0; }
+html:root[data-app-theme] .journey-shell .planner-stop-group [data-reminder] .timeline-route-actions .mini {
+  min-width:44px; justify-content:center; padding-inline:4px !important;
+}
+
+html:root[data-app-theme] .journey-shell .planner-stop-group .timeline-event[data-reminder] {
+  min-height:0 !important;
+}

@@ -37,5 +37,14 @@ export function stripSensitiveState<T extends Partial<AppState>>(state: T): T {
       return { ...trip, sharing: { ...sharing, invites: sharing.invites.map(({ token: _token, ...rest }) => rest) } };
     });
   }
+  // Signed photo URLs are short-lived bearer capabilities. Keep them in memory only;
+  // the account-bound cloud pull renews access from supabasePhotoPath after reload.
+  if (Array.isArray(sanitized.receipts)) {
+    sanitized.receipts = sanitized.receipts.map((receipt) => {
+      if (!receipt.photoUrl || !/^https?:\/\/[^/]+\/storage\/v1\/object\/sign\//i.test(receipt.photoUrl)) return receipt;
+      const { photoUrl: _photoUrl, ...rest } = receipt;
+      return rest;
+    });
+  }
   return sanitized as T;
 }

@@ -281,6 +281,7 @@ for (const [location, callback] of [
     await page.getByRole('button', { name: '使用 Google 帳號登入' }).click();
     await expect.poll(() => requests.length).toBe(1);
     expect(requests[0].get('provider')).toBe('google');
+    expect(requests[0].get('scopes')).toBeNull(); // No additional Drive/Gmail authorization.
     const redirect = process.env.VITE_COMPACT_PUBLIC_URL || APP_ORIGIN + callback;
     expect(requests[0].get('redirect_to')).toBe(new URL(redirect).toString());
   });

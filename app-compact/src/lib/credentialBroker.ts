@@ -149,6 +149,88 @@ export const {currentAiSession,personalTask,generateTripPostcard,prepareGoogleAi
   async () => (await getSupabaseClient()?.auth.getSession())?.data.session ?? null, brokerUrl, parseBrokerResponse,
 );
 
+export async function googleReceiptOcr(
+  state: Pick<AppState, 'credentialBrokerUrl'>,
+  accountId: string,
+  image: string,
+  signal: AbortSignal,
+): Promise<{ text: string; remaining: number }> {
+  const token = accountId ? await currentSupabaseAccessToken(accountId) : '';
+  if (!token) throw Object.assign(new Error('請登入後再用 Google OCR。'), { status: 401 });
+  if (signal.aborted) throw signal.reason;
+  const response = await fetch(brokerUrl(state) + '/receipt-ocr', {
+    method: 'POST', cache: 'no-store', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal,
+    headers: { 'Content-Type': 'application/json', [SUPABASE_AUTH_HEADER]: 'Bearer ' + token },
+    body: JSON.stringify({ image }),
+  });
+  const data = await parseBrokerResponse<{ text: string; remaining: number }>(response);
+  if (signal.aborted) throw signal.reason;
+  if (!await currentSupabaseAccessToken(accountId)) {
+    throw Object.assign(new Error('帳戶已切換，已清除 OCR 結果。'), { status: 401 });
+  }
+  if (typeof data.text !== 'string' || !Number.isInteger(data.remaining) || data.remaining < 0 || data.remaining > 199) {
+    throw new Error('OCR 回覆格式有誤。');
+  }
+  return data;
+}
+
+export async function googleReceiptPlaceMatch(
+  state: Pick<AppState, 'credentialBrokerUrl'>,
+  accountId: string,
+  query: { merchant: string; locality: string },
+  signal: AbortSignal,
+): Promise<string | null> {
+  const token = accountId ? await currentSupabaseAccessToken(accountId) : '';
+  const authError = () => Object.assign(new Error('Maps account changed'), { status: 401 });
+  if (!token) throw authError();
+  signal.throwIfAborted();
+  const response = await fetch(brokerUrl(state) + '/receipt-place-match', {
+    method: 'POST', cache: 'no-store', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal,
+    headers: { 'Content-Type': 'application/json', [SUPABASE_AUTH_HEADER]: 'Bearer ' + token },
+    body: JSON.stringify({ merchant: query.merchant, locality: query.locality }),
+  });
+  const result = await parseBrokerResponse<{ placeId: unknown }>(response);
+  signal.throwIfAborted();
+  if (!await currentSupabaseAccessToken(accountId)) throw authError();
+  if (result.placeId === null) return null;
+  if (typeof result.placeId !== 'string' || !/^[A-Za-z0-9_-]{3,512}$/.test(result.placeId)) throw new Error('Invalid Maps result');
+  return result.placeId;
+}
+
+export type ItineraryRouteEstimate = {seconds:number;sourceUrl:string|null};
+export async function googleItineraryRouteTimes(
+  state: Pick<AppState,'credentialBrokerUrl'>, accountId:string,
+  query:{origin:string;destination:string;departureTime?:string}, signal:AbortSignal,
+) {
+  const token = accountId ? await currentSupabaseAccessToken(accountId) : '';
+  const stale = () => Object.assign(new Error('Maps account changed'),{status:401});
+  if (!token) throw stale();
+  signal.throwIfAborted();
+  const response=await fetch(brokerUrl(state)+'/itinerary-route-times',{
+    method:'POST',cache:'no-store',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal,
+    headers:{'Content-Type':'application/json',[SUPABASE_AUTH_HEADER]:'Bearer '+token},body:JSON.stringify(query),
+  });
+  const data=await parseBrokerResponse<{drive:unknown;transit:unknown}>(response);
+  signal.throwIfAborted();
+  if (!await currentSupabaseAccessToken(accountId)) throw stale();
+  signal.throwIfAborted();
+  const estimate=(value:unknown):ItineraryRouteEstimate|null=>{
+    if (value===null) return null;
+    const item=value as Partial<ItineraryRouteEstimate>|undefined;
+    if (!item || !Number.isInteger(item.seconds) || item.seconds!<0 || item.seconds!>604800) throw new Error('Invalid Maps duration');
+    let sourceUrl:string|null=null;
+    if (typeof item.sourceUrl==='string') {
+      try {
+        const url=new URL(item.sourceUrl);
+        if (url.protocol==='https:' && !url.port && !url.username && !url.password &&
+            (['maps.google.com','maps.app.goo.gl'].includes(url.hostname) || url.hostname==='www.google.com' && /^\/maps(?:\/|$)/.test(url.pathname))) sourceUrl=url.href;
+      } catch {/* link fallback */}
+    }
+    return {seconds:item.seconds!,sourceUrl};
+  };
+  return {drive:estimate(data.drive),transit:estimate(data.transit)};
+}
+
 async function brokerNotionFetch<T>(
   state: Pick<AppState, 'credentialBrokerUrl' | 'credentialSession' | 'credentialSessionExpiresAt'>,
   path: string,

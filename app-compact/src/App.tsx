@@ -122,8 +122,11 @@ export function App() {
   const stateRef = useRef(state);
   stateRef.current = state;
   const scanTripId = activeTrip(state).id;
-  const scanScopeRef = useRef({ tripId: scanTripId });
-  if (scanScopeRef.current.tripId !== scanTripId) scanScopeRef.current = { tripId: scanTripId };
+  const cloudAccountId = effectiveSupabaseSession?.user?.id || '';
+  const scanScopeRef = useRef({ storageScope, tripId: scanTripId });
+  if (scanScopeRef.current.storageScope !== storageScope || scanScopeRef.current.tripId !== scanTripId) {
+    scanScopeRef.current = { storageScope, tripId: scanTripId };
+  }
   const scanScope = scanScopeRef.current;
 
   // Client-side invite options the RPC does not own: `createAccountingPerson` adds the invitee
@@ -639,7 +642,8 @@ export function App() {
               {safeTab === 'dashboard' && <Dashboard selectedDate={selectedPlannerDate} onSelectDate={selectPlannerDate} key={`${storageScope}:${scanTripId}`} state={state} setState={setState} updateState={updateState} onOpen={setEditing} onTab={changeTab} onPlanner={(view) => { setPlannerView(view); changeTab('timeline'); }} onManual={() => setEditing(null)} isWizardOpen={isNewTripWizardOpen} setIsWizardOpen={setIsNewTripWizardOpen} />}
               {safeTab === 'scan' && (
                 <Scan
-                  key={scanTripId}
+                  key={JSON.stringify([storageScope, scanTripId])}
+                  cloudAccountId={cloudAccountId}
                   state={state}
                   updateState={updateState}
                   onManual={() => setEditing(null)}
@@ -652,7 +656,7 @@ export function App() {
                   setBatch={acceptScanBatch}
                 />
               )}
-              {safeTab === 'timeline' && <Timeline selectedDate={selectedPlannerDate} onSelectDate={selectPlannerDate} key={`${storageScope}:${scanTripId}`} state={state} setState={setState} onOpen={setEditing} scope={storageScope} plannerView={plannerView} onPlannerView={setPlannerView} onExpenses={openItineraryExpenses} syncState={syncEngine.engineState} onSettings={section => { setSettingsSection(section); changeTab('settings'); }} toolsOpen={tripToolsOpen} onCloseTools={() => setTripToolsOpen(false)} />}
+              {safeTab === 'timeline' && <Timeline selectedDate={selectedPlannerDate} onSelectDate={selectPlannerDate} key={`${storageScope}:${scanTripId}`} state={state} setState={setState} scope={storageScope} plannerView={plannerView} onPlannerView={setPlannerView} onExpenses={openItineraryExpenses} syncState={syncEngine.engineState} onSettings={section => { setSettingsSection(section); changeTab('settings'); }} toolsOpen={tripToolsOpen} onCloseTools={() => setTripToolsOpen(false)} />}
               {safeTab === 'history' && (
                 <History
                   state={state}

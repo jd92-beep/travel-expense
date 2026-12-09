@@ -7,6 +7,7 @@ import { canBePrivateReceipt, getItinerary, getPersons, safePhotoUrl, todayForRe
 import { activeTrip } from '../domain/trip/normalize';
 import type { AppState, CategoryId, PaymentId, Receipt, ReceiptLineItem, SplitMode } from '../lib/types';
 import { ReceiptPhotoModal } from './ReceiptPhotoModal';
+import { ReceiptPlaceMatch } from './ReceiptPlaceMatch';
 import { GradientButton } from './ui/gradient-button';
 import { SegmentedControl } from './ui';
 import { formatRate, knownLiveRate, settingsFixedRate } from '../lib/rateMode';
@@ -201,7 +202,7 @@ export function ReceiptEditor({
   };
   const [draft, setDraft] = useState<Receipt>(createDraft);
   // Keep the typed amount intact until validation succeeds, including decimal separators.
-  const [totalInput, setTotalInput] = useState<string>(() => (receipt?.total != null ? String(receipt.total) : ''));
+  const [totalInput, setTotalInput] = useState<string>(() => (receipt?.total != null && Number.isFinite(receipt.total) ? String(receipt.total) : ''));
   const [rateInput, setRateInput] = useState(() => receipt?.exchangeRate != null ? String(receipt.exchangeRate) : '');
   const parsedTotal = validAmount(totalInput);
   const amountError = amountTouched && parsedTotal == null
@@ -220,7 +221,7 @@ export function ReceiptEditor({
     setShowDeleteConfirm(false);
     const nextDraft = createDraft();
     setDraft(nextDraft);
-    setTotalInput(receipt?.total != null ? String(receipt.total) : '');
+    setTotalInput(receipt?.total != null && Number.isFinite(receipt.total) ? String(receipt.total) : '');
     setRateInput(receipt?.exchangeRate != null ? String(receipt.exchangeRate) : '');
     setAmountTouched(false);
     setDateTouched(false);
@@ -411,6 +412,14 @@ export function ReceiptEditor({
         <label>店名 / 項目
           <input data-modal-initial-focus value={draft.store} onChange={(e) => set('store', e.target.value)} disabled={readOnly} />
         </label>
+        {import.meta.env.VITE_GOOGLE_MAPS_MCP === '1' && !readOnly && currentUserId && (
+          <ReceiptPlaceMatch
+            key={JSON.stringify([currentUserId, activeTrip(state).id, draft.id, draft.store])}
+            state={state}
+            accountId={currentUserId}
+            merchant={draft.store.trim()}
+          />
+        )}
         <div className="form-grid form-grid--pair">
           <label>日期
             <input ref={dateRef} aria-label="日期" type="date" value={draft.date} aria-required="true" aria-invalid={!!dateError} aria-describedby={dateError ? 'receipt-date-error' : undefined} onChange={(e) => set('date', e.target.value)} disabled={readOnly} />

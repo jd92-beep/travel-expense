@@ -26,18 +26,23 @@ export function ScheduleRail({ children, cursor, label, isToday, isOutsideTrip, 
     const rail = root.current;
     if (!rail) return;
     const rows = [...rail.querySelectorAll<HTMLElement>('.planner-stop-group')];
-    const node = rows[0]?.querySelector<HTMLElement>('.schedule-stop-node');
-    if (!node) return;
+    const nodes = rows.map(row => row.querySelector<HTMLElement>('.schedule-stop-node'));
+    if (!nodes[0] || nodes.some(node => !node)) return;
     function measure() {
-      if (!rail || !node) return;
-      const box = node.getBoundingClientRect();
-      const left = box.left + box.width / 2 - rail.getBoundingClientRect().left - rail.clientLeft;
-      const rowOffsets = rows.map(row => row.offsetTop);
-      offsets.current = rowOffsets;
+      if (!rail || !nodes[0]) return;
+      const bounds = rail.getBoundingClientRect();
+      const first = nodes[0].getBoundingClientRect();
+      const left = first.left + first.width / 2 - bounds.left - rail.clientLeft;
+      // A travel band sits before the destination article, so group.offsetTop is not its node.
+      const centers = nodes.map(node => {
+        const box = node!.getBoundingClientRect();
+        return box.top + box.height / 2 - bounds.top - rail.clientTop;
+      });
+      offsets.current = centers;
       rail.style.setProperty('--rail-left', left + 'px');
-      rail.style.setProperty('--axis-start', rowOffsets[0] + 'px');
-      rail.style.setProperty('--axis-height', (rowOffsets[rowOffsets.length - 1] - rowOffsets[0]) + 'px');
-      paintProgress(rail, rowOffsets, cursorRef.current);
+      rail.style.setProperty('--axis-start', centers[0] + 'px');
+      rail.style.setProperty('--axis-height', (centers[centers.length - 1] - centers[0]) + 'px');
+      paintProgress(rail, centers, cursorRef.current);
     }
     measure();
     const observer = new ResizeObserver(measure);

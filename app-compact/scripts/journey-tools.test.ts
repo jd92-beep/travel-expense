@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { AI_CHECKLIST_GROUP, aiChecklistItems, calendarInstant, calendarTime, checklistStorageKey, defaultChecklist, itineraryLeg, pocketChecklist, reconcileChecklist, itineraryCalendar, mergeChecklist, parseChecklist, routeDirections } from '../src/lib/journeyTools.ts';
+import { AI_CHECKLIST_GROUP, aiChecklistItems, calendarInstant, calendarTime, checklistStorageKey, defaultChecklist, itineraryLeg, itineraryRouteLegs, itineraryRouteLink, pocketChecklist, reconcileChecklist, itineraryCalendar, mergeChecklist, parseChecklist, routeDirections } from '../src/lib/journeyTools.ts';
 import { dayAxisMinute, flightRoute, isFlightSpot } from '../src/lib/plannerLayout.ts';
 import type { ItineraryDay } from '../src/lib/types.ts';
 
@@ -111,3 +111,30 @@ for (const [mode,key] of [['driving','driving'],['transit','transit'],['walking'
 }
 const optionalDay = {...days[0],spots:[...days[0].spots,{name:'有時間先去道頓堀',type:'other' as const,time:'15:30'}]};
 assert.doesNotMatch(itineraryCalendar('sample',[optionalDay]),/道頓堀/);
+
+
+const routeDay:ItineraryDay={day:1,date:'2027-01-09',region:'東京',timezone:'JST',spots:[
+  {type:'sightseeing',name:'上野公園',time:'08:00',timeEnd:'09:00'},
+  {type:'other',name:'自由活動',time:'09:15'},
+  {type:'sightseeing',name:'提醒：記得去食嘢',time:'09:20',address:'錯誤匯入嘅地址'},
+  {type:'sightseeing',name:'買水',time:'09:25',note:'只係提醒，唔係景點'},
+  {type:'transport',name:'京成電鐵',time:'09:30'},
+  {type:'sightseeing',name:'雷門',time:'11:00'},
+  {type:'flight',name:'CX500 航班',time:'12:00'},
+  {type:'sightseeing',name:'鰂魚涌公園',time:'18:00',address:'香港鰂魚涌'},
+]};
+const routingPairs=itineraryRouteLegs(routeDay,routeDay.spots,Date.parse('2027-01-07T01:00:00Z'));
+assert.deepEqual([...routingPairs.keys()],[5], 'skip generic, reminder and rail labels even when a reminder was imported as a sight; do not bridge a flight');
+const tokyoLeg=routingPairs.get(5)!;
+assert.equal(tokyoLeg.departureTime,'2027-01-09T00:00:00.000Z');
+assert.deepEqual([tokyoLeg.origin,tokyoLeg.destination],['上野公園, 東京','雷門, 東京']);
+const direct=new URL(itineraryRouteLink(tokyoLeg.origin,tokyoLeg.destination,'transit'));
+assert.equal(direct.origin,'https://www.google.com');
+assert.equal(direct.searchParams.get('travelmode'),'transit');
+assert.equal(direct.searchParams.get('origin'),tokyoLeg.origin);
+assert.equal(itineraryRouteLegs(routeDay,routeDay.spots,Date.parse('2027-01-10T01:00:00Z' )).get(5)?.departureTime,undefined);
+
+const dinnerLegs=itineraryRouteLegs(routeDay,[routeDay.spots[0],
+  {type:'food',name:'晚餐：銀座久兵衛',time:'19:00'},
+  {type:'sightseeing',name:'提醒：去食甜品',time:'20:00'}],Date.parse('2027-01-07T01:00:00Z'));
+assert.deepEqual([...dinnerLegs.keys()],[1], 'keep a named restaurant while excluding a food reminder');

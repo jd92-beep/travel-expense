@@ -1,15 +1,13 @@
-import { itineraryLeg } from '../lib/journeyTools';
+import { itineraryLeg, itineraryReminder, itineraryRouteLegs } from '../lib/journeyTools';
+import { ItineraryRouteEstimate } from '../components/journey/ItineraryRouteEstimate';
 import { createPortal } from 'react-dom';
 import type { CSSProperties, Dispatch, FormEvent, SetStateAction } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeftRight, ArrowDownUp, CalendarDays, Check, Home, MapPin, PencilLine, Plus, ReceiptText, RotateCcw, Trash2, Settings } from 'lucide-react';
+import { ArrowLeftRight, ArrowDownUp, CalendarDays, Check, Bell, Home, MapPin, PencilLine, Plus, RotateCcw, Trash2, Settings } from 'lucide-react';
 import { ActionSheet, GlassCard, StatusPill, Toast } from '../components/ui';
-import { applyItineraryEdit, categoryById, compareSpotsByTime, fmt, getItinerary, getReceiptHkdAmount, getReceiptTripAmount, getResolvedTripCurrency, getScheduleSpots, mapsUrl, safeExternalUrl, setItineraryOverride, swapItineraryDays, todayForReceipts } from '../lib/domain';
-import { activeTrip, scopedReceiptsForTrip } from '../domain/trip/normalize';
-import { currencyPrefix } from '../lib/currency';
-import type { SyncEngineState, AppState, ItineraryDay, ItinerarySpot, Receipt } from '../lib/types';
-import { ReceiptRow } from './Dashboard';
-import { ReceiptPhotoModal } from '../components/ReceiptPhotoModal';
+import { applyItineraryEdit, categoryById, compareSpotsByTime, getItinerary, getScheduleSpots, mapsUrl, safeExternalUrl, setItineraryOverride, swapItineraryDays, todayForReceipts } from '../lib/domain';
+import { activeTrip } from '../domain/trip/normalize';
+import type { SyncEngineState, AppState, ItineraryDay, ItinerarySpot } from '../lib/types';
 import { VisualIcon } from '../components/VisualIcon';
 import { categoryIconId } from '../lib/iconManifest';
 import { useModalOpenClass } from '../lib/useModalOpenClass';
@@ -45,12 +43,11 @@ type TimelineLiveContext = {
   nextLabel: string;
 };
 
-export function Timeline({ state, setState, onOpen, selectedDate, onSelectDate, scope = 'local', plannerView = 'schedule', onPlannerView, onExpenses, syncState, onSettings = () => { location.hash = 'settings'; }, toolsOpen, onCloseTools }: {
+export function Timeline({ state, setState, selectedDate, onSelectDate, scope = 'local', plannerView = 'schedule', onPlannerView, onExpenses, syncState, onSettings = () => { location.hash = 'settings'; }, toolsOpen, onCloseTools }: {
   selectedDate?: string;
   onSelectDate: (date: string) => void;
   state: AppState;
   setState: Dispatch<SetStateAction<AppState>>;
-  onOpen: (receipt: Receipt) => void;
   scope?: string;
   onExpenses?: () => void;
   syncState?: SyncEngineState;
@@ -63,7 +60,7 @@ export function Timeline({ state, setState, onOpen, selectedDate, onSelectDate, 
   // getItinerary normalizes + canonicalizes on every call, so memoize it on the state slices
   // it actually reads (trips / customItinerary / activeTripId / tripDateRange / tripName /
   // tripCurrency). Without this the per-day memo below never hits and every keystroke in the
-  // day editor recomputes spots + receipt scans for every day.
+  // day editor recomputes itinerary spots for every day.
   const itinerary = useMemo(
     () => getItinerary(state),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -74,19 +71,18 @@ export function Timeline({ state, setState, onOpen, selectedDate, onSelectDate, 
   const today = todayForReceipts(state, itinerary);
   const [calendarJump, setCalendarJump] = useState(0);
   const [showAllDays, setShowAllDays] = useState(false);
+  const [routeDate, setRouteDate] = useState('');
+  const routePilot = import.meta.env.VITE_GOOGLE_MAPS_MCP_ROUTES === '1';
+  const routeAccount = scope.startsWith('supabase:') ? scope.slice('supabase:'.length) : '';
   const selectedDay = itinerary.find(day => day.date === selectedDate) || itinerary.find(day => day.date === today) || itinerary[0];
   const [selectedPlace, setSelectedPlace] = useState('');
   const [dayDirection, setDayDirection] = useState(1);
   const selectDay = (date: string) => { setDayDirection(date >= (selectedDay?.date || '') ? 1 : -1); onSelectDate(date); setSelectedPlace(''); setShowAllDays(false); };
   const jumpToDay = (date: string) => { selectDay(date); if (plannerView === 'calendar') setCalendarJump(value => value + 1); };
   const selectPlace = (day: ItineraryDay, spot: ItinerarySpot, index: number) => { if (day.date !== selectedDay?.date) selectDay(day.date); setSelectedPlace(placeIdentity(spot, index)); };
-  const resolvedTripCurrency = getResolvedTripCurrency(state, activeTrip(state));
-  const tripPrefix = currencyPrefix(resolvedTripCurrency);
   const [preview,setPreview] = useState<{day:string; at:number} | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [editing, setEditing] = useState<{ date: string; idx: number; original: ItinerarySpot; draft?: boolean } | null>(null);
-  const [dayReceipts, setDayReceipts] = useState<string | null>(null);
-  const [viewPhoto, setViewPhoto] = useState<Receipt | null>(null);
   const [dayEdit, setDayEdit] = useState<{ date: string; day: number; region: string; spots: ItinerarySpot[] } | null>(null);
   const [swapSource, setSwapSource] = useState<string | null>(null);
   const [swapConfirm, setSwapConfirm] = useState<{ sourceDate: string; targetDate: string } | null>(null);
@@ -94,39 +90,14 @@ export function Timeline({ state, setState, onOpen, selectedDate, onSelectDate, 
   // Viewers of a shared trip can't push trip changes — they keep the local override layer.
   const canEditItinerary = activeTrip(state).sharing?.role !== 'viewer';
   const tripWindow = useMemo(() => timelineTripWindow(itinerary), [itinerary]);
-  // Shared by the per-day loop and the orphan-receipts block so neither redoes the
-  // trip-scoped receipt filter per day.
-  const tripReceipts = useMemo(
-    () => scopedReceiptsForTrip(state, activeTrip(state)),
-    [state.receipts, state.trips, state.activeTripId],
-  );
-
-  // Precompute schedule spots / per-day receipts / day totals once per itinerary day. Deps cover
-  // everything getScheduleSpots/getReceiptTripAmount read from state: the memoized itinerary,
-  // the trip-scoped receipts, itinerary overrides, which trip is active (trips + activeTripId,
-  // since scopedReceiptsForTrip's hasMultipleTrips check depends on state.trips.length too), the
-  // exchange-rate slices used for trip-currency totals. Rail metrics depend on the 60s nowTick
-  // instead, so they live in a separate cheap memo below — otherwise every minute tick re-ran
-  // the per-day receipt scans and currency conversion for the whole trip.
-  const perDayBase = useMemo(() => {
-    const receiptsByDate = new Map<string, Receipt[]>();
-    for (const receipt of tripReceipts) {
-      const sameDay = receiptsByDate.get(receipt.date);
-      if (sameDay) sameDay.push(receipt);
-      else receiptsByDate.set(receipt.date, [receipt]);
-    }
-    return itinerary.map((day) => {
-      const dayReceiptsAll = receiptsByDate.get(day.date) || [];
-      const spots = getScheduleSpots(state, day, dayReceiptsAll);
-      // All of the day's receipts — including the ones backing lodging/transport spots —
-      // so the headline day-spend figure matches what was actually spent that day
-      // (converted to the trip currency).
-      const tripTotal = dayReceiptsAll.reduce((sum, r) => sum + getReceiptTripAmount(r, state, resolvedTripCurrency), 0);
-      const hkdTotal = dayReceiptsAll.reduce((sum, r) => sum + getReceiptHkdAmount(r, state), 0);
-      return { day, spots, starts: spots.map(spot => stopStartMs(day, spot)), dayReceipts: dayReceiptsAll, tripTotal, hkdTotal };
-    });
+  // This tab plans stops; expenses stay in the ledger. In particular, a lodging
+  // or transport receipt must not replace a planned stop or become a Maps waypoint.
+  const perDayBase = useMemo(() => itinerary.map(day => {
+    const spots = getScheduleSpots(state, day, []);
+    return {day, spots, starts:spots.map(spot => stopStartMs(day,spot))};
+    // getScheduleSpots uses the day and overrides when receipt input is explicit.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [itinerary, tripReceipts, state.receipts, state.itineraryOverrides, state.trips, state.activeTripId, state.rateTable, state.rate, resolvedTripCurrency]);
+  }), [itinerary,state.itineraryOverrides]);
   const perDayTimeline = useMemo(() => {
     return perDayBase.map(entry => {
       const timed = entry.starts.filter((time): time is number => time !== null);
@@ -146,9 +117,7 @@ export function Timeline({ state, setState, onOpen, selectedDate, onSelectDate, 
     return map;
   }, [perDayTimeline]);
 
-  const activeDay = dayReceipts ? itinerary.find((day) => day.date === dayReceipts) : null;
-  const activeDayEntry = activeDay ? perDayTimelineByDate.get(activeDay.date) : undefined;
-  const hasOpenModal = Boolean(editing || activeDay || viewPhoto || dayEdit || swapSource || swapConfirm);
+  const hasOpenModal = Boolean(editing || dayEdit || swapSource || swapConfirm);
   const travelAtlasStyle = { '--travel-ai-atlas': `url(${travelAiAtlas})` } as CSSProperties;
   const liveContext = timelineLiveContext(itinerary, nowTick, tripWindow, perDayTimelineByDate);
   useEffect(() => {
@@ -179,7 +148,6 @@ export function Timeline({ state, setState, onOpen, selectedDate, onSelectDate, 
 
   // Only the top sheet owns keyboard handling; closing a detail must preserve its day draft.
   const editingContainerRef = useModalAccessibility(Boolean(editing), () => handleCloseSpotEditor());
-  const dayReceiptsContainerRef = useModalAccessibility(Boolean(activeDay && !viewPhoto), () => setDayReceipts(null));
   const dayEditContainerRef = useModalAccessibility(Boolean(dayEdit && !editing), () => handleCloseDayEditor());
   const swapSourceContainerRef = useModalAccessibility(Boolean(swapSource && !swapConfirm), () => setSwapSource(null));
   const swapConfirmContainerRef = useModalAccessibility(Boolean(swapConfirm), () => setSwapConfirm(null));
@@ -409,13 +377,17 @@ export function Timeline({ state, setState, onOpen, selectedDate, onSelectDate, 
       <JourneyPlanner pocket={pocket} days={itinerary} schedule={perDayBase} calendarJump={calendarJump} selectedPlace={selectedPlace} onSelectPlace={selectPlace} state={state} setState={setState} scope={scope} view={plannerView} onViewChange={view => onPlannerView?.(view)} selectedDay={selectedDay} onSelectDay={jumpToDay} onEditSpot={(date, idx, original) => setEditing({ date, idx, original })} scheduleActions={<div className="journey-day-view-options"><button className="journey-text-action" type="button" aria-pressed={showAllDays} onClick={() => setShowAllDays(value => !value)}>{showAllDays ? '只看選定日子' : '顯示全部日子'}</button>{itinerary.some(day => day.date === today) && <button className="journey-text-action" type="button" onClick={() => selectDay(today)}>回到今日</button>}</div>} />
       {plannerView === 'schedule' && !itinerary.length && <div className="journey-empty"><CalendarDays size={32} /><h2>未有每日行程</h2><p>匯入旅行安排，開始規劃每日路線。</p><a className="primary" href="#settings">去設定匯入行程</a></div>}
 
-      {plannerView === 'schedule' && perDayTimeline.filter(entry => showAllDays || entry.day.date === selectedDay?.date).map(({ day, spots, dayReceipts: daySpend, tripTotal, hkdTotal, rail, cursor,min,max,at,previewing }) => {
+      {plannerView === 'schedule' && perDayTimeline.filter(entry => showAllDays || entry.day.date === selectedDay?.date).map(({ day, spots, rail, cursor,min,max,at,previewing }) => {
         const dayDate = new Date(`${day.date}T00:00:00`);
         const dayDateValid = !Number.isNaN(dayDate.getTime());
         const dayDateNumber = dayDateValid ? String(dayDate.getDate()) : String(day.day);
         const dayMonth = dayDateValid ? `${dayDate.getMonth() + 1}月` : '';
         const dayWeekday = dayDateValid ? zhWeekdayShortFmt.format(dayDate) : '';
         const sliderTime = Math.min(max, Math.max(min, at));
+        const routeLegs=itineraryRouteLegs(day,spots,nowTick);
+        const firstStop=spots.findIndex(spot=>!itineraryReminder(spot));
+        const displayedSelection=selectedPlace || (firstStop >= 0 ? placeIdentity(spots[firstStop],firstStop) : '');
+        const routeEnabled = routePilot && routeDate === day.date && selectedDay?.date === day.date;
         return (
         <div key={day.date} className="timeline-day-reveal planner-day-enter" tabIndex={pocket ? 0 : undefined} role={pocket ? 'region' : undefined} aria-label={pocket ? `第 ${day.day} 天時間軸` : undefined}>
         <GlassCard className={`timeline-day ${day.date === today ? 'today' : ''}`} data-date={day.date}>
@@ -430,7 +402,7 @@ export function Timeline({ state, setState, onOpen, selectedDate, onSelectDate, 
               <div>
                 <p className="eyebrow timeline-day-date-primary">{day.date}</p>
                 <h2>{day.region}</h2>
-                {day.timezone && <small className="schedule-zone">當地時間 · {day.timezone}</small>}
+                {day.timezone && <small className="schedule-zone" title={day.timezone}>當地時間</small>}
                 {day.highlight && day.highlight !== day.region && <p>{day.highlight}</p>}
                 {day.note && <p className="schedule-day-note">{day.note}</p>}
                 {(stay => stay && <p className="muted timeline-lodging"><Home size={13} /> 今晚住：{stay}</p>)(day.lodging?.name || [...spots].reverse().find(s => s.type === 'lodging')?.name)}
@@ -438,7 +410,6 @@ export function Timeline({ state, setState, onOpen, selectedDate, onSelectDate, 
             </div>
             <div className="timeline-day-status">
               {day.date === today && <StatusPill tone="danger">今日</StatusPill>}
-              <span>{spots.length} 個點</span>
               {canEditItinerary && (
                 <span className="timeline-day-tools">
                   <button type="button" className="icon-btn" aria-label={`編輯 Day ${day.day} 行程`} title="編輯呢日行程" onClick={() => openDayEditor(day)}><PencilLine size={15} /></button>
@@ -451,20 +422,29 @@ export function Timeline({ state, setState, onOpen, selectedDate, onSelectDate, 
             <label htmlFor={'preview-'+day.date}>預覽時間 <output>{previewing ? rail.label : '實時'}</output></label>
             <input id={'preview-'+day.date} type="range" min={min} max={max} step={60000} value={sliderTime}
               aria-valuetext={rail.label} onChange={event=>setPreview({day:day.date,at:Number(event.target.value)})}/>
-            <button type="button" aria-pressed={!previewing} onClick={()=>setPreview(null)}>實時</button>
+            <button className="schedule-preview-live" type="button" aria-pressed={!previewing} onClick={()=>setPreview(null)}>實時</button>
           </div>}
+          {routePilot && routeAccount && routeLegs.size && selectedDay?.date === day.date ? <div className="itinerary-route-consent">
+            <strong>車程估算</strong>
+            <button className="secondary" type="button" aria-pressed={routeEnabled} onClick={()=>{
+              if (routeEnabled) setRouteDate('');
+              else if (window.confirm('開啟車程估算？本日可見路段嘅起點、終點同出發時間會送到 Google Maps。只建議用於公開地點。')) setRouteDate(day.date);
+            }} aria-label={routeEnabled?'關閉本日車程估算':'開啟本日車程估算'}>{routeEnabled?'關閉估算':'開啟估算'}</button>
+          </div> : null}
           <ScheduleRail stops={spots} cursor={cursor} {...rail}>
             {spots.map((spot, idx) => {
               const progress = timelineProgress(day, nowPartsForZone(at, normalizeTimelineTimezone(day.timezone)), spots, idx);
               const stateLabel = timelineStateLabel(progress);
+              const reminder = itineraryReminder(spot);
               const category = categoryById(spot.type);
               const startTime = clockLabel(spot.time);
               const finishTime = endLabel(spot, day.date, day.timezone);
               const duration = spotDuration(spot, day);
               const gap = freeMinutes(day, spot, spots[idx + 1]);
               const stableKey = spotStableKey(day.date, spot, idx);
+              const routeLeg = routeLegs.get(idx);
               return (
-              <div className="planner-stop-group" data-timed={!!startTime} style={{ '--station-color': `var(--rail-color-${idx % 4 + 1})` } as CSSProperties} key={stableKey}><article className={`timeline-event ${progress}${(selectedPlace || placeIdentity(spots[0], 0)) === placeIdentity(spot, idx) && day.date === selectedDay?.date ? ' is-selected' : ''}`} data-category={spot.type} data-spot-key={stableKey} key={stableKey} onClick={pocket ? event => {
+              <div className="planner-stop-group" data-timed={!!startTime} style={{ '--station-color': `var(--rail-color-${idx % 4 + 1})` } as CSSProperties} key={stableKey}>{routeLeg && <ItineraryRouteEstimate leg={routeLeg} enabled={routeEnabled} accountId={routeAccount} brokerUrl={state.credentialBrokerUrl} />}<article className={`timeline-event ${progress}${displayedSelection === placeIdentity(spot, idx) && day.date === selectedDay?.date && !reminder ? ' is-selected' : ''}`} data-category={spot.type} data-reminder={reminder || undefined} data-spot-key={stableKey} key={stableKey} onClick={pocket && !reminder ? event => {
                 if (!(event.target as HTMLElement).closest('button, a')) selectPlace(day, spot, idx);
               } : undefined} onDoubleClick={pocket && canEditItinerary && spot._spotIdx >= 0 ? event => {
                 if (!(event.target as HTMLElement).closest('.timeline-route-actions')) setEditing({ date: day.date, idx: spot._spotIdx, original: spot });
@@ -472,81 +452,51 @@ export function Timeline({ state, setState, onOpen, selectedDate, onSelectDate, 
                 <div className="timeline-time">
                   <span><time dateTime={startTime && !startTime.startsWith('翌日') ? spot.time : undefined}>{startTime || '待定'}</time></span>
                 </div>
+                {reminder ? <span className="schedule-node-hit schedule-node-reminder" aria-hidden="true"><span className="schedule-stop-node"><Bell size={11}/></span></span> :
                 <button className="schedule-node-hit" type="button" aria-label={`選取站點：${spot.name}`}
-                  aria-pressed={day.date === selectedDay?.date && (selectedPlace || placeIdentity(spots[0], 0)) === placeIdentity(spot, idx)}
+                  aria-pressed={day.date === selectedDay?.date && displayedSelection === placeIdentity(spot, idx)}
                   onClick={() => selectPlace(day, spot, idx)}>
                   <span className="schedule-stop-node" aria-hidden="true">{progress === 'is-passed' && <Check size={11} strokeWidth={2.8} />}</span>
-                </button>
+                </button>}
                 <div className="schedule-stop-card">
-                <VisualIcon id={categoryIconId(spot.type)} label={category.name} className="cat timeline-cat" />
+                {reminder ? <Bell className="cat timeline-cat" size={16} aria-hidden="true"/> : <VisualIcon id={categoryIconId(spot.type)} label={category.name} className="cat timeline-cat" />}
                 <strong className="timeline-main">
-                  {pocket && <span className="pocket-category">{spot.type === 'sightseeing' ? '景點' : category.name}</span>}
+                  {pocket && <span className="pocket-category">{reminder ? '提醒' : spot.type === 'sightseeing' ? '景點' : category.name}</span>}
                   <span className="timeline-title-row">
-                    <button type="button" className="timeline-title planner-select-place" aria-label={`在行程地圖查看 ${spot.name}`} aria-pressed={day.date === selectedDay?.date && (selectedPlace || placeIdentity(spots[0], 0)) === placeIdentity(spot, idx)} onClick={() => selectPlace(day, spot, idx)}>{spot.name}</button>
+                    {reminder ? <span className="timeline-title">{spot.name}</span> : <button type="button" className="timeline-title planner-select-place" aria-label={`在行程地圖查看 ${spot.name}`} aria-pressed={day.date === selectedDay?.date && displayedSelection === placeIdentity(spot, idx)} onClick={() => selectPlace(day, spot, idx)}>{spot.name}</button>}
                     <em className={`timeline-now timeline-state-${progress}`}>{stateLabel}</em>
                   </span>
                   {(finishTime || spot.timezone && spot.timezone !== day.timezone) && <small className="schedule-time-detail">
                     {[spot.timezone && spot.timezone !== day.timezone ? spot.timezone : '', finishTime ? `${spot.type === 'flight' ? '抵達' : '至'} ${finishTime}${spot.endTimezone && spot.endTimezone !== (spot.timezone || day.timezone) ? ' ' + spot.endTimezone : ''}` : '', duration !== null ? durationLabel(duration) : ''].filter(Boolean).join(' · ')}
                   </small>}
                   {spot.note && <small>{spot.note}</small>}
-                  {spot.address && <small>{spot.address}</small>}
+                  {!reminder && spot.address && <small>{spot.address}</small>}
                 </strong>
-                <div className="timeline-route-actions" aria-label={`Route actions for ${spot.name}`}>
+                {(!reminder || spot._spotIdx >= 0) && <div className="timeline-route-actions" aria-label={`Route actions for ${spot.name}`}>
                 <ActionSheet>
-                  <a
+                  {!reminder && <a
                     className="secondary mini"
                     href={safeExternalUrl(spot.mapUrl, mapsUrl(spot.name, spot.address))}
                     target="_blank"
                     rel="noopener noreferrer"
                   >
                     <MapPin size={14} /> 地圖
-                  </a>
-                {spot.receiptId ? (
-                  <button className="secondary mini" type="button" onClick={() => {
-                    const receipt = state.receipts.find((r) => r.id === spot.receiptId);
-                    if (receipt) onOpen(receipt);
-                  }}><ReceiptText size={14} /> 紀錄</button>
-                ) : spot._spotIdx >= 0 && (
+                  </a>}
+                {spot._spotIdx >= 0 && (
                   <button className="secondary mini" type="button" onClick={() => setEditing({ date: day.date, idx: spot._spotIdx, original: spot })}><PencilLine size={14} /> 編輯</button>
                 )}
                 </ActionSheet>
-                </div>
+                </div>}
                 </div>
               </article>
-              {spot.type === 'transport' && ((leg) => leg && <div className="planner-between-stops"><a href={leg.href} target="_blank" rel="noopener noreferrer">{leg.origin} → {leg.destination} · 查看車程</a></div>)(itineraryLeg(spots,idx))}
+              {spot.type === 'transport' && !routeLeg && ((leg) => leg && <div className="planner-between-stops"><a href={leg.href} target="_blank" rel="noopener noreferrer">{leg.origin} → {leg.destination} · 查看車程</a></div>)(itineraryLeg(spots,idx))}
               {gap !== null && <div className="planner-between-stops"><span />{durationLabel(gap)} 空檔 · 可安排交通或休息</div>}
               </div>
             );})}
           </ScheduleRail>
-          <button className="secondary full-width timeline-loose-receipts" type="button" onClick={() => setDayReceipts(day.date)}>
-            <span className="timeline-loose-icon"><ReceiptText size={16} /></span>
-            <span className="timeline-loose-copy">
-              <strong>{daySpend.length} 筆消費</strong>
-            </span>
-            <span className="timeline-loose-total">
-              {tripPrefix}{fmt(tripTotal)}
-              <small>HK$ {fmt(hkdTotal)}</small>
-            </span>
-          </button>
         </GlassCard>
         </div>
       );})}
-      {(() => {
-        if (plannerView !== 'schedule') return null;
-        // Receipts dated outside every itinerary day used to silently vanish from this tab.
-        const dayDates = new Set(itinerary.map((d) => d.date));
-        const orphans = tripReceipts.filter((r) => r.date && !dayDates.has(r.date));
-        if (!orphans.length) return null;
-        return (
-          <GlassCard className="timeline-day">
-            <div className="section-head timeline-day-head">
-              <div className="timeline-day-title"><h2>行程日期以外</h2></div>
-              <div className="timeline-day-status"><span>{orphans.length} 筆</span></div>
-            </div>
-            {orphans.map((r) => <ReceiptRow key={r.id} state={state} receipt={r} onOpen={onOpen} onViewPhoto={setViewPhoto} />)}
-          </GlassCard>
-        );
-      })()}
       {pocket && (plannerView === 'calendar' || plannerView === 'schedule') && <footer className="pocket-legend">
         <span>景點</span><span>餐飲</span><span>住宿</span><span>交通／航班</span>
         <small>{canEditItinerary ? '單擊預覽・雙擊編輯' : '單擊預覽'}</small>
@@ -602,20 +552,6 @@ export function Timeline({ state, setState, onOpen, selectedDate, onSelectDate, 
             </div>
           </div>
         </form>
-      </div>
-    )}
-    {activeDay && (
-      <div ref={dayReceiptsContainerRef} className="modal-backdrop" role="dialog" aria-modal="true" aria-label="當日消費" onClick={() => setDayReceipts(null)}>
-        <div className="modal sheet timeline-receipt-sheet" onClick={(event) => event.stopPropagation()}>
-          <div className="modal-head">
-            <div>
-              <h2>{activeDay.date} 消費</h2>
-              <p className="muted">{activeDayEntry?.dayReceipts.length ?? 0} 筆 · {tripPrefix}{fmt(activeDayEntry?.tripTotal ?? 0)} · HK$ {fmt(activeDayEntry?.hkdTotal ?? 0)}</p>
-            </div>
-            <button type="button" className="icon-btn" aria-label="關閉當日消費" onClick={() => setDayReceipts(null)}>×</button>
-          </div>
-          {activeDayEntry?.dayReceipts.length ? activeDayEntry.dayReceipts.map((r) => <ReceiptRow key={r.id} state={state} receipt={r} onOpen={receipt => { setDayReceipts(null); onOpen(receipt); }} onViewPhoto={setViewPhoto} />) : <p className="empty">呢日未有消費。</p>}
-        </div>
       </div>
     )}
     {dayEdit && (
@@ -702,7 +638,6 @@ export function Timeline({ state, setState, onOpen, selectedDate, onSelectDate, 
         </div>
       );
     })()}
-    {viewPhoto && <ReceiptPhotoModal receipt={viewPhoto} onClose={() => setViewPhoto(null)} />}
     </>, document.body)}
   </>
   );
@@ -903,5 +838,3 @@ function datePartsForZone(nowMs: number, timezone: string): { date: string; minu
     return null;
   }
 }
-
-// ReceiptPhotoModal removed - imported from shared components instead

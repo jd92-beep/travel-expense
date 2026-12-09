@@ -249,7 +249,7 @@ html:root[data-app-theme] .journey-shell .journey-planner-tabs button[aria-press
 .planner-grid-scroll { overflow-anchor: none; }
 
 .planner-sync-status small { color: var(--journey-ink); }
-html:root[data-app-style='japan_ukiyoe'][data-app-theme] .journey-shell .timeline-screen .timeline-day .timeline-day-head .timeline-day-title .timeline-day-date-primary { color: inherit !important; }
+html:root[data-app-style='japan_ukiyoe'][data-app-theme] .journey-shell .timeline-screen .timeline-day .timeline-day-head .timeline-day-title :is(p,small,span) { color:inherit !important; }
 html:root[data-app-style='kawaii_sticker'][data-app-theme][data-color-scheme] .journey-shell :is(.timeline-day-title h2, .planner-panel-heading h3, .journey-check-group h3) {
   color: color-mix(in srgb, var(--journey-accent) 60%, var(--journey-ink)) !important;
 }
@@ -258,7 +258,9 @@ html:root[data-app-style='kawaii_sticker'][data-app-theme][data-color-scheme] .j
    with wrapped notes/actions; its length does not imply a travel duration. */
 html:root[data-app-theme] .journey-shell .timeline-rail {
   --time-width: 44px;
-  --axis-x: calc(var(--time-width) + 22px);
+  --timeline-node-width: 36px;
+  --timeline-card-inset: calc(var(--time-width) + var(--timeline-node-width) + 4px);
+  --axis-x: calc(var(--time-width) + var(--timeline-node-width) / 2);
   --node-y: 23px;
   gap: 0;
 }
@@ -266,7 +268,7 @@ html:root[data-app-theme] .journey-shell .timeline-rail::before,
 html:root[data-app-theme] .journey-shell .timeline-rail::after { display: none; }
 .planner-stop-group { position: relative; padding-bottom: 10px; }
 html:root[data-app-theme] .journey-shell .planner-stop-group .timeline-event {
-  display: grid !important; grid-template: 'time node card' auto / var(--time-width) 44px minmax(0,1fr) !important;
+  display: grid !important; grid-template: 'time node card' auto / var(--time-width) var(--timeline-node-width) minmax(0,1fr) !important;
   margin: 0 !important; padding: 0 !important; gap: 0 !important; border: 0 !important;
   background: transparent !important; outline: 0; overflow: visible !important; content-visibility: visible;
 }
@@ -301,7 +303,7 @@ html:root[data-app-theme] .journey-shell .planner-stop-group .timeline-time span
   --clock-size: 24px;
   position: absolute; z-index: 3; pointer-events: none;
   margin: calc(var(--clock-size) * -.5) 0 0 calc(var(--clock-size) * -.5);
-  top: calc(var(--node-y) + var(--rail-start)); transform: translateY(var(--rail-distance));
+  top: var(--rail-start); transform: translateY(var(--rail-distance));
   width: var(--clock-size); height: var(--clock-size); border-radius: 50%; border: 2px solid var(--journey-surface);
   background: radial-gradient(circle, white 0 25%, transparent 29%), linear-gradient(145deg, var(--rail-color-3), var(--rail-color-4));
   outline: 2px solid color-mix(in srgb, var(--rail-color-4) 70%, var(--journey-ink));
@@ -328,7 +330,7 @@ html:root[data-app-theme] .journey-shell .planner-stop-group .timeline-time span
 .timeline-event.is-selected .schedule-stop-card { outline: 2px solid var(--journey-accent); outline-offset: -1px; }
 .schedule-time-detail, .schedule-zone { color: var(--journey-muted); font-variant-numeric: tabular-nums; }
 .schedule-day-note { white-space: pre-line; }
-.planner-between-stops { margin-left: calc(var(--axis-x) + 14px); }
+.planner-between-stops { margin-inline-start: var(--timeline-card-inset); }
 .planner-grid-scroll { touch-action: pan-x pan-y pinch-zoom; user-select: none; -webkit-user-select: none; scroll-snap-type: none; cursor: grab; }
 .planner-grid-scroll[data-panning='true'], .planner-grid-scroll[data-panning='true'] * { cursor: grabbing; }
 .planner-grid-scroll img { -webkit-user-drag: none; pointer-events: none; }
@@ -447,7 +449,7 @@ html:root[data-app-style='sketch_notebook'][data-app-theme][data-color-scheme] .
   }
 }
 .schedule-spectrum, .schedule-elapsed {
-  position: absolute; pointer-events: none; top: calc(var(--node-y) + var(--axis-start));
+  position: absolute; pointer-events: none; top: var(--axis-start);
   height: var(--axis-height); background-image: var(--rail-gradient);
 }
 .schedule-spectrum {

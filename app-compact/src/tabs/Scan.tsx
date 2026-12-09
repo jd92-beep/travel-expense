@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useId, type ChangeEv
 import { createPortal } from 'react-dom';
 import { StatefulActionButton, Toast } from '../components/ui';
 import { JourneyCover } from '../components/journey/JourneyCover';
+import { GoogleReceiptOcr } from '../components/GoogleReceiptOcr';
 import { RateReference } from '../components/RateReference';
 import { CurrencyCalculator, RateModeSwitch } from '../components/CurrencyTools';
 import { heuristicReceiptFromText, parseTextWithAi, scanReceiptImage } from '../lib/ai';
@@ -91,6 +92,7 @@ export function Scan({
   onImport,
   onPull,
   cloudSyncAvailable = false,
+  cloudAccountId = '',
   state,
   onBusyChange,
   batch,
@@ -102,6 +104,7 @@ export function Scan({
   onImport: (receipts: Receipt[]) => void;
   onPull?: () => Promise<void>;
   cloudSyncAvailable?: boolean;
+  cloudAccountId?: string;
   state: AppState;
   onBusyChange?: (busy: string) => void;
   batch: BatchReceipt[];
@@ -685,6 +688,10 @@ export function Scan({
               <span>手動</span><small>自行填寫紀錄</small>
             </button>
           </nav>
+
+          {import.meta.env.VITE_GOOGLE_RECEIPT_OCR === '1' && (
+            <GoogleReceiptOcr key={trip.id} state={state} tripId={trip.id} accountId={cloudAccountId} onDraft={openDraft} />
+          )}
 
           <button type="button" className="scan-calc-launch" onClick={() => setCalcOpen(true)}>
             <i aria-hidden="true"><Calculator size={22} /></i>

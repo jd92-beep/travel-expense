@@ -13,6 +13,19 @@ const persistenceModule: typeof import('../src/lib/scopedPersistence.ts') =
   await server.ssrLoadModule('/src/lib/scopedPersistence.ts');
 const { createScopedPersistence } = persistenceModule;
 
+const { stripSensitiveState } = await server.ssrLoadModule('/src/lib/sanitizeState.ts');
+const signed = 'https://photo-fixture.supabase.co/storage/v1/object/sign/receipt-photos/synthetic.png?token=synthetic-capability';
+const photoState = { ...DEFAULT_STATE, receipts: [
+  { id: 'signed', store: 'Synthetic', photoUrl: signed, supabasePhotoPath: 'owner/synthetic.png', photoThumb: 'data:image/png;base64,synthetic' },
+  { id: 'local', store: 'Synthetic local', photoUrl: 'data:image/png;base64,synthetic' },
+] };
+const safePhotos = stripSensitiveState(photoState);
+assert.equal(safePhotos.receipts[0].photoUrl, undefined);
+assert.equal(safePhotos.receipts[0].supabasePhotoPath, 'owner/synthetic.png');
+assert.equal(safePhotos.receipts[0].photoThumb, photoState.receipts[0].photoThumb);
+assert.equal(safePhotos.receipts[1].photoUrl, photoState.receipts[1].photoUrl);
+assert.equal(photoState.receipts[0].photoUrl, signed); // In-memory preview remains usable.
+
 function memoryAdapter(initial: unknown = null, failure: 'read' | 'write' | null = null) {
   let value = initial;
   const adapter: SnapshotAdapter = {

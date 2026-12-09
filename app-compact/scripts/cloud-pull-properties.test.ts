@@ -25,7 +25,9 @@ globalThis.fetch = async (input, init) => {
     return Response.json([{ user_id: memberId, display_name: memberName() }]);
   }
   if (table === 'receipt-photos' && request.method === 'POST') {
-    const { paths } = await request.json() as { paths: string[] };
+    const { paths, expiresIn } = await request.json() as { paths: string[]; expiresIn: number };
+    assert.equal(expiresIn, 900);
+    assert.equal(request.headers.get('authorization'), 'Bearer ' + session.access_token);
     return Response.json(paths.map(path => ({ path, signedURL: '/object/sign/' + path })));
   }
   assert.equal(request.method, 'GET');

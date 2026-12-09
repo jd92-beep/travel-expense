@@ -696,11 +696,12 @@ export function hasSupabaseSession(session?: Session | null): session is Session
   return !!session?.user?.id;
 }
 
-export async function currentSupabaseAccessToken(): Promise<string> {
+export async function currentSupabaseAccessToken(expectedUserId?: string): Promise<string> {
   try {
     const raw = localStorage.getItem('travel-expense:supabase-auth:v1');
     if (raw) {
       const parsed = JSON.parse(raw);
+      if (expectedUserId && parsed?.user?.id !== expectedUserId) return '';
       // Skip expired cached tokens so broker/AI calls don't send a stale JWT.
       const expiresAt = Number(parsed?.expires_at || 0) * 1000;
       const stillValid = !expiresAt || expiresAt > Date.now() + 30_000;
@@ -712,7 +713,7 @@ export async function currentSupabaseAccessToken(): Promise<string> {
   const supabase = getSupabaseClient();
   if (!supabase) return '';
   const { data, error } = await supabase.auth.getSession();
-  if (!error && data.session?.access_token) {
+  if (!error && data.session?.access_token && (!expectedUserId || data.session.user?.id === expectedUserId)) {
     return data.session.access_token;
   }
   return '';

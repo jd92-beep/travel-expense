@@ -1,5 +1,12 @@
 # Agent Handover
 
+
+## 2026-12-09 — Compact 0.41.4 local OCR security remediation
+
+- Preserved Mac-only 0.41.3 work; rasterized all OCR images before explicit upload and excluded signed Storage photo links from durable snapshots. Production OCR remains unchanged/off by default; nothing pushed or deployed.
+- Local two-account UI and PostgreSQL RLS fixtures pass, including private photos, edits, reload/switch/logout, anonymous denial and intentional shared-trip behavior. Typecheck/build/security and relevant scanner/broker checks passed. [Evidence, commands and limits](docs/google-receipt-ocr-pilot.md#local-security-remediation-december-9-2026-compact-0414).
+- Read-only production metadata inspection found authenticated receipt UPDATE grant drift. Prepared and locally tested `20261209090000_restore_receipt_rpc_only_writes.sql`; **not applied live**. IAM-private staging bridge still lacks a keyless Broker caller identity path; actual staging project/IAM, real Google login and hosted signed-photo lifecycle remain unverified. Keep release gate closed.
+
 ## 2026-12-02 — Compact 0.37.0 local audit
 
 Reviewed all seven Compact tabs, the seven planner tools and the supplied motion references. The local client and Broker 0.1.2 include navigation, account, receipt, export and sync fixes. See the [audit, recordings and measured results](docs/reviews/2026-12-02-compact-audit.md) and the [historical regression ledger](docs/reviews/2026-12-01-compact-property-coverage.md). Production deployment is outside this audit. Boss chose to retain the legacy direct personal Notion connection and defer its migration to the broker.
@@ -133,6 +140,10 @@ This is the ONLY live to-do list in this file. Everything under "What Was Done",
 "Pending Tasks" / "Bugs Pending Fix" sections further down, are historical snapshots — re-verify
 before acting on them. Every session must reconcile this list: add items you opened, mark items
 you closed with your session number.
+
+- 🟡 **2026-12-09 Compact 0.42.0 Google Maps MCP pilot (local)** — optional receipt-place verification with private Broker key and a single allowlisted resolution tool; off by default. See [Maps pilot runbook](docs/google-maps-mcp-pilot.md). No deployment.
+
+- 🟡 **2026-12-08 Compact 0.41.0 Google receipt OCR pilot** — separate opt-in Scan section, existing receipt review, broker owner guard and monthly reservation, and staging-only Cloud Run bridge. See [pilot runbook](docs/google-receipt-ocr-pilot.md). Nothing deployed or authorized for live OCR.
 
 - 🟡 **2026-12-05 Compact local 0.40.0 polish pass; broker 2026.12.05.1 deployed** — added Egypt (尼羅河) and China (山水水墨) themes, per-theme cover art, weather trip outlook/tips and JMA rain-probability fill, and shorter-field / partial-update AI itinerary prompt guidance. Typecheck, build, security scan, unit tests and the full browser matrix passed locally. Boss approved the broker deploy: **2026.12.05.1** is live as Cloudflare version `4cf6233c-7832-46bd-8efd-2dd9899c3ea2` (health and Netlify CORS confirmed). The first 2026.12.05.1 upload (`53f5d496…`) briefly dropped the `travel-expense-compact.netlify.app` origin until this redeploy. The `deploy-preflight` "source mimo route" check is stale because the broker refactor removed the literal `/mimo/json` string. Client 0.40.0 is pushed to `main`; not tested on a real Honor Magic V5.
 - 🟢 **2026-10-30 Compact local 0.32.1 bug audit complete** — receipt items, batch recovery, trip isolation, portable restore, settings hydration, modal draft/focus protection and cloud cold-pull/revocation/photo recovery repaired. 223 distinct enabled browser cases plus unit/typecheck/build/security/shared-contract checks passed; [evidence and limits](docs/reviews/2026-10-30-compact-bug-audit.md). Local only; live integration follow-ups are not closed.

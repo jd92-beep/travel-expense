@@ -191,6 +191,15 @@ export function spotEndInstant(day: Pick<ItineraryDay, 'date' | 'timezone'>, spo
 export function optionalPlan(spot: ItinerarySpot): boolean {
   return /有時間先|有時間再|時間許可|if time (?:permits|allows)|if there(?:'s| is) time/i.test(spot.name + ' ' + (spot.note || ''));
 }
+// Imported agenda items may call a reminder a sight, even with a guessed address.
+export function itineraryReminder(spot: Pick<ItinerarySpot,'name'|'note'>): boolean {
+  const title=spot.name.normalize('NFKC').trim().replace(/^\p{Extended_Pictographic}\s*/u,'');
+  return /^(?:【\s*|\[\s*)?(?:提醒|備忘|溫馨提示|記得|不要忘記|唔好唔記得|提提自己)/u.test(title) ||
+    /^(?:\[\s*)?(?:reminder\b|remember to\b|don['’]t forget\b|to[ -]?do(?:\b|:))/iu.test(title) ||
+    /(?:只係提醒|只作提醒|僅作提醒|純提醒|唔係景點|不算景點|非景點|reminder[ -]only|not a waypoint)/iu.test(spot.note || '') ||
+    /^(?:去食嘢|食嘢|搵嘢食|去食飯|食飯|吃飯|用餐|去吃飯|休息一下)[。.!！]?$/u.test(title);
+}
+
 function railService(spot: ItinerarySpot): boolean {
   return spot.type === 'transport' && !spot.address && !/機場|駅|車站|巴士站|airport|station/i.test(spot.name)
     && /電鐵|電鉄|列車|鐵路|快綫|express|railway|南海電車|shinkansen/i.test(spot.name);
@@ -221,7 +230,7 @@ export function itineraryCalendar(name: string, days: ItineraryDay[], now = new 
 }
 
 export function routeDirections(spots: ItinerarySpot[]): string | null {
-  const places = spots.filter(spot => spot.name.trim() && !optionalPlan(spot) && !railService(spot)).map(spot => spot.address?.trim() || spot.name.trim());
+  const places = spots.filter(spot => spot.name.trim() && !optionalPlan(spot) && !itineraryReminder(spot) && !railService(spot)).map(spot => spot.address?.trim() || spot.name.trim());
   if (!places.length) return null;
   if (places.length === 1) {
     const url = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(places[0])}`;
@@ -237,10 +246,10 @@ export function routeDirections(spots: ItinerarySpot[]): string | null {
 
 /** A named rail service between two stops is the means of travel, not a waypoint. */
 export function itineraryLeg(spots: ItinerarySpot[], index: number, mode = 'transit') {
-  const before = spots.slice(0,index).reverse().find(s => !railService(s) && !optionalPlan(s));
+  const before = spots.slice(0,index).reverse().find(s => !railService(s) && !optionalPlan(s) && !itineraryReminder(s));
   const current = spots[index];
-  const after = spots.slice(index + 1).find(s => !railService(s) && !optionalPlan(s));
-  if (!current) return null;
+  const after = spots.slice(index + 1).find(s => !railService(s) && !optionalPlan(s) && !itineraryReminder(s));
+  if (!current || itineraryReminder(current)) return null;
   const origin = before || (!railService(current) ? current : undefined);
   const destination = before && !railService(current) ? current : after;
   if (!origin || !destination || origin === destination) return null;
@@ -249,4 +258,52 @@ export function itineraryLeg(spots: ItinerarySpot[], index: number, mode = 'tran
   const params = new URLSearchParams({api:'1',origin:places[0],destination:places[1]});
   if (['driving','transit','walking'].includes(mode)) params.set('travelmode',mode);
   return { origin:origin.name, destination:destination.name, href:'https://www.google.com/maps/dir/?' + params };
+}
+
+
+type TimelineRouteSpot = ItinerarySpot & { receiptId?: string; _spotIdx?: number };
+export type ItineraryRouteLeg = {origin: string; destination: string; originName: string; destinationName: string; departureTime?: string; plannedLabel?: string; tooEarly: boolean};
+export function itineraryRouteLegs(day: ItineraryDay, spots: TimelineRouteSpot[], now: number): Map<number, ItineraryRouteLeg> {
+  const legs = new Map<number, ItineraryRouteLeg>();
+  let previous: {spot: TimelineRouteSpot; query: string} | undefined;
+  const locality = (day.city || day.region || day.country || '').trim();
+  for (let index=0;index<spots.length;index++) {
+    const spot=spots[index];
+    const label=spot.name.trim();
+    if (spot.type==='flight' || spot.type==='transport' && (/航班|flight|起飛|降落/i.test(label) || /\b[A-Z][A-Z0-9]\s?\d{2,4}\b.*(?:→|離港|抵達)/.test(label))) {previous=undefined;continue;}
+    if (!label || spot.receiptId || optionalPlan(spot) || itineraryReminder(spot) || railService(spot) ||
+      (!spot.address?.trim() && (spot.type==='transport' && !/機場|駅|車站|巴士站|airport|station/i.test(label) ||
+        /^(?:自由活動|休息|待定|午餐|早餐|晚餐|交通|返回酒店|自由行|free time|break|lunch|dinner|breakfast)$/iu.test(label)))) continue;
+    const place=spot.address?.trim() || label;
+    // Don't pass a bare chain/name without address or city, internal notes, or URL.
+    if (!spot.address?.trim() && !locality) {previous=undefined;continue;}
+    const query=locality && !place.toLowerCase().includes(locality.toLowerCase()) ? place+', '+locality : place;
+    if (query.length>200 || /[\p{C}\p{Zl}\p{Zp}@]|https?:\/\//iu.test(query)) {previous=undefined;continue;}
+    if (previous && previous.query.toLowerCase()!==query.toLowerCase() &&
+        itineraryRouteLink(previous.query,query,'driving').length<=2048) {
+      const departSpot=previous.spot;
+      let departureTime: string | undefined, plannedLabel: string | undefined, tooEarly=false;
+      if (departSpot.endTimezone || departSpot.timezone || day.timezone) {
+        try {
+          const end=spotEndInstant(day,departSpot);
+          const match=end?.match(/^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z$/);
+          if (match) {
+            const instant=Date.parse(`${match[1]}-${match[2]}-${match[3]}T${match[4]}:${match[5]}:${match[6]}Z`);
+            tooEarly=instant>now+364*86400_000;
+            if (!tooEarly && instant>now+60_000) {
+              departureTime=new Date(instant).toISOString();
+              plannedLabel=`按行程 ${departSpot.timeEnd} 出發（當地時間）`;
+            }
+          }
+        } catch {/* nonexistent local clock: label the current-time estimate instead */}
+      }
+      legs.set(index,{origin:previous.query,destination:query,originName:departSpot.name,destinationName:spot.name,departureTime,plannedLabel,tooEarly});
+    }
+    previous={spot,query};
+  }
+  return legs;
+}
+
+export function itineraryRouteLink(origin: string, destination: string, mode: 'driving' | 'transit') {
+  return 'https://www.google.com/maps/dir/?'+new URLSearchParams({api:'1',origin,destination,travelmode:mode});
 }
