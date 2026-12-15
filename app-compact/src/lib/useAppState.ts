@@ -184,6 +184,23 @@ export function useAppState(syncAvailable = false, storageScope = 'local', userE
   }, [scopeIdentity]);
 
   const persistGenRef = useRef(0);
+  const clearingIdentityRef = useRef<typeof scopeIdentity | null>(null);
+  // A device wipe, unlike normal logout, must discard the pending debounce
+  // *before* deleting the snapshots. Otherwise the pagehide/scope teardown
+  // flush writes private data back. Ignore late renders until auth changes.
+  const setClearingDevice = useCallback((clearing: boolean) => {
+    if (!clearing) {
+      if (clearingIdentityRef.current === scopeIdentity) clearingIdentityRef.current = null;
+      return;
+    }
+    if (scopeIdentityRef.current === scopeIdentity) clearingIdentityRef.current = scopeIdentity;
+    if (pendingPersistRef.current?.scope !== storageScope) return;
+    persistGenRef.current += 1;
+    if (persistTimerRef.current != null) window.clearTimeout(persistTimerRef.current);
+    persistTimerRef.current = null;
+    pendingPersistRef.current = null;
+  }, [scopeIdentity, storageScope]);
+
   const schedulePersist = useCallback((scope: string, email: string | null, next: AppState, delayMs: number) => {
     persistGenRef.current += 1;
     const gen = persistGenRef.current;
@@ -237,9 +254,9 @@ export function useAppState(syncAvailable = false, storageScope = 'local', userE
   }, [storageScope, userEmail]);
 
   useEffect(() => {
-    if (indexedReadyScope !== storageScope) return;
+    if (indexedReadyScope !== storageScope || clearingIdentityRef.current === scopeIdentity) return;
     schedulePersist(storageScope, userEmail, state, PERSIST_DEBOUNCE_MS);
-  }, [indexedReadyScope, state, storageScope, userEmail, schedulePersist]);
+  }, [indexedReadyScope, state, storageScope, userEmail, schedulePersist, scopeIdentity]);
 
   // Reliability net: write immediately when the tab hides, the page unloads, or the storage
   // identity tears down — the debounce must never lose the last keystroke.
@@ -377,6 +394,7 @@ export function useAppState(syncAvailable = false, storageScope = 'local', userE
     deleteReceipt,
     resetLocal,
     flushPersist,
+    setClearingDevice,
     hydratedScope,
     isHydratingScope: hydratedScope !== storageScope,
     isStorageReady: hydratedScope === storageScope && indexedReadyScope === storageScope,

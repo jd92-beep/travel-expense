@@ -62,7 +62,7 @@ export function DiagnosticsPanels({ ctx, syncState, storageScope, brokerReady, n
   }
 
   async function copyQueueReport() {
-    await copyText(buildQueueReportText(), '已複製 sync queue report');
+    await copyText(buildQueueReportText(), '已複製同步報告');
   }
 
   return (

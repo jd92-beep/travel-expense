@@ -48,7 +48,7 @@ for (const [size, mask] of [[2, 2], [5, 13], [7, 72]]) {
       date: mask & (1 << i) ? '' : dates, total: 12.25 + i, currency: 'HKD', category: 'food', payment: 'cash' }));
     await page.route('**/openrouter/json', route => route.fulfill({ json: { ok: true, data: rows } }));
     await page.getByRole('button', { name: 'Email', exact: true }).click();
-    await page.getByPlaceholder('貼 booking confirmation / email 文字').fill('午餐及咖啡收據');
+    await page.getByPlaceholder('貼上預訂確認信').fill('午餐及咖啡收據');
     await page.getByRole('button', { name: '解析文字' }).click();
     const review = page.locator('.batch-item');
     await expect(review).toHaveCount(size);
@@ -110,7 +110,7 @@ test('batch imports stay in selected trip when another trip has the same dates',
   await seed(page, [], { activeTripId: 'entry-osaka', tripName: '大阪 · 隔離測試', trips: [trip('entry-tokyo', '東京 · 記帳測試', false), trip('entry-osaka', '大阪 · 隔離測試', true)] });
   await page.route('**/openrouter/json', route => route.fulfill({ status: 200, json: { ok: true, data: [{ store: '大阪批次午餐', date: '2026-10-20', total: 1000, currency: 'JPY', category: 'food', payment: 'cash' }] } }));
   await page.getByRole('button', { name: 'Email', exact: true }).click();
-  await page.getByPlaceholder('貼 booking confirmation / email 文字').fill('大阪批次午餐收據');
+  await page.getByPlaceholder('貼上預訂確認信').fill('大阪批次午餐收據');
   await page.getByRole('button', { name: '解析文字' }).click();
   await expect(page.locator('.batch-item')).toHaveCount(1);
   await page.getByRole('button', { name: /全部儲存/ }).click();
@@ -125,4 +125,114 @@ test('Scan rate sheet remains in the viewport with normal tab animations', async
   const sheet = page.getByRole('dialog').locator('.modal');
   await expect(sheet).toBeInViewport({ ratio: 1 });
   await page.screenshot({ path: info.outputPath('scan-rate-contained.png'), animations: 'disabled' });
+});
+
+test('large JPEG is decoded once, scrubbed and bounded; late OCR does not replace a manual draft', async ({ page }) => {
+  await seed(page);
+  const bytes = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 3024; canvas.height = 4032;
+    const context = canvas.getContext('2d');
+    context.fillStyle = 'white'; context.fillRect(0, 0, 3024, 4032);
+    context.fillStyle = 'black'; context.font = '104px sans-serif'; context.fillText('Sample 1234', 100, 200);
+    const decode = window.createImageBitmap.bind(window);
+    window.decodeCount = 0;
+    window.draws = [];
+    const draw = CanvasRenderingContext2D.prototype.drawImage;
+    CanvasRenderingContext2D.prototype.drawImage = function (...args) {
+      if (args[0] instanceof ImageBitmap) window.draws.push([this.canvas.width, this.canvas.height]);
+      return draw.apply(this, args);
+    };
+    const encode = HTMLCanvasElement.prototype.toBlob;
+    window.retries = 0;
+    HTMLCanvasElement.prototype.toBlob = function (done, type, quality) {
+      if (type === 'image/jpeg' && (quality === .88 || quality === .7)) {
+        window.retries++;
+        return done(new Blob([new Uint8Array(quality === .88 ? 2500001 : 0)], { type }));
+      }
+      return encode.call(this, done, type, quality);
+    };
+    window.createImageBitmap = (...args) => { ++window.decodeCount; return decode(...args); };
+    return canvas.toDataURL('image/jpeg', .96).split(',')[1];
+  });
+  const raw = Buffer.concat([Buffer.from(bytes, 'base64'), Buffer.from('synthetic-private-trailer')]);
+  let release;
+  const ready = new Promise(resolve => { release = resolve; });
+  const pending = page.waitForRequest('**/openrouter/json');
+  await page.route('**/openrouter/json', async route => {
+    await ready;
+    await route.fulfill({ json: { ok: true, data: { store: '相片午餐', total: 1234, date: '2026-10-20', category: 'food', payment: 'cash' } } });
+  });
+  await page.locator('#scan-camera-input').setInputFiles({ name: 'example.jpg', mimeType: 'image/jpeg', buffer: raw });
+  const { image } = (await pending).postDataJSON();
+  expect(await page.evaluate(() => window.decodeCount)).toBe(1);
+  expect(await page.evaluate(() => window.retries)).toBe(2);
+  expect(await page.evaluate(() => window.draws)).toEqual([[480,640],[1512,2016]]);
+  const raster = Buffer.from(image.base64, 'base64');
+  expect(raster.includes(Buffer.from('synthetic-private-trailer'))).toBe(false);
+  expect(raster.length).toBeLessThan(raw.length);
+  expect(await page.evaluate(async data => {
+    const img = new Image();
+    img.src = 'data:image/jpeg;base64,' + data;
+    await img.decode();
+    return [img.naturalWidth, img.naturalHeight];
+  }, image.base64)).toEqual([1512, 2016]);
+  console.log('Synthetic JPEG bytes, source → OCR:', raw.length, raster.length);
+  const editor = await manual(page);
+  await editor.getByLabel('店名 / 項目').fill('保留手動草稿');
+  release();
+  await expect(page.locator('.global-ocr-floating-badge')).toHaveCount(0);
+  await expect(editor.getByLabel('店名 / 項目')).toHaveValue('保留手動草稿');
+  await editor.getByRole('button', { name: '取消' }).click();
+  await expect(page.getByLabel('店名 / 項目')).toHaveValue('相片午餐');
+  await expect(page.locator('.photo-thumb img')).toHaveJSProperty('naturalWidth', 480);
+});
+
+test('bad image never leaves device and a batch stops at the first quota response', async ({ page }) => {
+  await seed(page);
+  let calls = 0;
+  await page.route('**/openrouter/json', route => {
+    calls++;
+    return route.fulfill({ status: 429, json: { ok: false, error: 'Daily quota exceeded' } });
+  });
+  await page.locator('#scan-camera-input').setInputFiles({ name: 'bad.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('corrupt') });
+  await expect(page.getByLabel('店名 / 項目')).toHaveValue('');
+  expect(calls).toBe(0);
+  await page.getByRole('button', { name: '取消' }).click();
+  await page.getByRole('button', { name: 'Email', exact: true }).click();
+  const data = await page.evaluate(() => document.createElement('canvas').toDataURL('image/png').split(',')[1]);
+  await page.locator('#scan-email-image-input').setInputFiles([1, 2, 3].map(n => ({ name: n + '.png', mimeType: 'image/png', buffer: Buffer.from(data, 'base64') })));
+  await expect(page.locator('.batch-item')).toHaveCount(1);
+  expect(calls).toBe(1);
+  await expect(page.getByText(/尚有 2 張未處理/)).toBeVisible();
+});
+
+test('reloading a shared ledger does not add a third phantom payer', async ({ page }) => {
+  await seed(page, [], { persons: [{ id: 'a', name: '阿晴' }, { id: 'b', name: '明' }], shareRatios: { a: 1, b: 1 } });
+  await page.reload();
+  const editor = await manual(page);
+  await expect(editor.getByLabel('付款人').locator('option')).toHaveText(['阿晴', '明']);
+});
+
+test('the batch keypad changes only its selected receipt and leaves the review open', async ({ page }) => {
+  await seed(page);
+  const rows = ['車費', '早餐'].map(store => ({ store, date: '2026-10-20', total: 125, currency: 'JPY' }));
+  await page.route('**/openrouter/json', route => route.fulfill({ json: { ok: true, data: rows } }));
+  await page.getByRole('button', { name: 'Email', exact: true }).click();
+  await page.getByPlaceholder('貼上預訂確認信').fill('車票及早餐收據');
+  await page.getByRole('button', { name: '解析文字' }).click();
+  const items = page.locator('.batch-item');
+  await expect(items).toHaveCount(2);
+  await items.last().getByRole('button', { name: '批次金額計數機' }).click();
+  await page.keyboard.type('+25=');
+  await expect(items.last().getByLabel('金額', { exact: true })).toHaveValue('125');
+  await page.getByRole('button', { name: '確認填入', exact: true }).click();
+  await expect(items.first().getByLabel('金額', { exact: true })).toHaveValue('125');
+  await expect(items.last().getByLabel('金額', { exact: true })).toHaveValue('150');
+  expect((await saved(page)).receipts).toHaveLength(1); // only the unrelated trip fixture
+  await page.getByRole('button', { name: /全部儲存/ }).click();
+  await expect(items).toHaveCount(0);
+  await expect.poll(async () => (await saved(page)).receipts.find(r => r.store === '⏳ 早餐')).toMatchObject({
+    total: 150, originalAmount: 150, currency: 'JPY', hkdAmount: 7.5, tripId: 'entry-tokyo',
+  });
 });

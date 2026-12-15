@@ -18,7 +18,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
       return (
         <div className="card">
           <h2>呢個頁面暫時出錯</h2>
-          <p className="muted">App 其他資料仍然保留，可以重新載入或切去其他 tab。</p>
+          <p className="muted">其他資料已保留，請重新載入或切換分頁。</p>
           <button className="secondary full-width" type="button" onClick={() => this.setState({ error: null })}>重新嘗試</button>
         </div>
       );

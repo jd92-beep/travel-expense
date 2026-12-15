@@ -220,6 +220,7 @@ export type SupabasePullResult = {
   receipts: Receipt[];
   tombstones: ReceiptTombstone[];
   settings?: Partial<AppState>;
+  photoMetadataAvailable?: boolean;
 };
 
 const rawUrl = String(import.meta.env.VITE_SUPABASE_URL || '').trim();
@@ -279,6 +280,10 @@ function isMissingSharingTableError(error: unknown): boolean {
   return item?.code === '42P01'
     || item?.code === 'PGRST205'
     || /schema cache|does not exist|Could not find the table/i.test(item?.message || '');
+}
+
+function isTripAccessError(error: { code?: string; message?: string }): boolean {
+  return error.code === '42501' || /row-level security|42501|permission denied/i.test(error.message || '');
 }
 
 // Optional sharing/legacy tables may be absent on older schemas — treat 42P01 as empty.
@@ -562,7 +567,7 @@ function rowToTrip(row: SupabaseTripRow, state: AppState, sharing?: TripSharingS
     homeCurrency: row.home_currency || 'HKD',
     currencies: Array.from(new Set([row.home_currency || 'HKD', tripCurrency])),
     timezones: Array.isArray(row.timezones) && row.timezones.length ? row.timezones : current?.timezones || ['Asia/Tokyo'],
-    budget: Number(row.budget_amount || current?.budget || 0),
+    budget: Number(row.budget_amount ?? current?.budget ?? 0),
     active: state.activeTripId ? appId === state.activeTripId : !!current?.active,
     archived: !!row.archived,
     itinerary,
@@ -1001,9 +1006,7 @@ export async function pushSupabaseSettings(session: Session, state: AppState): P
   );
   if (error) throw error;
   // Mirror party/split data to the trip-scoped table for shared-trip members.
-  await upsertSupabaseAccountingPeople(supabase, state, activeTrip(state)).catch((err) => {
-    console.warn('[supabase] accounting people sync failed:', err instanceof Error ? err.message : String(err));
-  });
+  await upsertSupabaseAccountingPeople(supabase, state, activeTrip(state));
 }
 
 async function findTripUuid(supabase: SupabaseClient, userId: string, trip: TripProfile): Promise<string> {
@@ -1065,7 +1068,8 @@ export async function upsertSupabaseTrip(session: Session, state: AppState, trip
     endDate,
     itinerary: trip.itinerary || [],
     fallbackItinerary: [
-      ...(state.customItinerary || []),
+      // customItinerary is the active trip's compatibility mirror only.
+      ...(activeTrip(state).id === trip.id ? state.customItinerary || [] : []),
       ...(isNagoya ? ITINERARY : []),
     ],
     fallbackCurrency: trip.currencies?.find((currency) => currency !== (trip.homeCurrency || 'HKD')) || state.tripCurrency || 'JPY',
@@ -1109,8 +1113,8 @@ export async function upsertSupabaseTrip(session: Session, state: AppState, trip
     .eq('id', id)
     .maybeSingle());
   if (contractLookup.error && !isMissingItineraryContractError(contractLookup.error)) {
-    if (/row-level security|42501|permission denied/i.test(contractLookup.error.message || '')) {
-      throw new Error(`旅程「${trip.name || ''}」存取權失效：你唔係呢個旅程嘅成員。請旅程擁有者重新邀請你，接受後先可以同步。`);
+    if (isTripAccessError(contractLookup.error)) {
+      throw new Error(`旅程「${trip.name || ''}」存取權失效。接受擁有者嘅新邀請後即可同步。`);
     }
     throw contractLookup.error;
   }
@@ -1149,7 +1153,7 @@ export async function upsertSupabaseTrip(session: Session, state: AppState, trip
       }));
       if (rpcResult.error) {
         if (/row-level security|42501|permission denied/i.test(rpcResult.error.message || '')) {
-          throw new Error(`旅程「${trip.name || ''}」存取權失效：你唔係呢個旅程嘅成員。請旅程擁有者重新邀請你，接受後先可以同步。`);
+          throw new Error(`旅程「${trip.name || ''}」存取權失效。接受擁有者嘅新邀請後即可同步。`);
         }
         throw rpcResult.error;
       }
@@ -1249,8 +1253,10 @@ export async function upsertSupabaseTrip(session: Session, state: AppState, trip
     // the owner path on someone else's trip) surfaces as an RLS violation. Raw Postgres
     // wording ("new row violates row-level security policy") reads as gibberish in the sync
     // banner and — worse — looks retryable. Translate it into an actionable, permanent error.
-    const isRlsError = /row-level security|42501|permission denied/i.test(error.message || '');
-    if (isRlsError && !explicitSharedTrip) {
+    // A timeout, schema error or version conflict is not a revoked trip. Preserve
+    // the real error so the queue does not block all of this trip's siblings.
+    if (!isTripAccessError(error)) throw error;
+    if (!explicitSharedTrip) {
       // Contested identity: this id/legacy-source collides with a row owned by ANOTHER
       // account (real-world case: the trip was created while a different account's session
       // was logged in during device setup). The local client has no sharing metadata saying
@@ -1284,6 +1290,7 @@ export async function upsertSupabaseTrip(session: Session, state: AppState, trip
         .upsert(rehomeRow, { onConflict: 'id' })
         .select('*')
         .single());
+      if (rehome.error && !isTripAccessError(rehome.error)) throw rehome.error;
       if (!rehome.error) {
         rehomedTripIds.set(`${userId}:${activeRow.id}`, newId);
         id = newId;
@@ -1292,7 +1299,7 @@ export async function upsertSupabaseTrip(session: Session, state: AppState, trip
       }
     }
     if (error) {
-      const accessError = new Error(`旅程「${trip.name || ''}」存取權失效：你唔係呢個旅程嘅成員。請旅程擁有者重新邀請你，接受後先可以同步。`);
+      const accessError = new Error(`旅程「${trip.name || ''}」存取權失效。接受擁有者嘅新邀請後即可同步。`);
       (accessError as Error & { backendError?: string }).backendError = error.message || '';
       throw accessError;
     }
@@ -1328,6 +1335,11 @@ export async function upsertSupabaseTrip(session: Session, state: AppState, trip
 export async function upsertSupabaseReceipt(session: Session, state: AppState, receipt: Receipt): Promise<Receipt> {
   const supabase = getSupabaseClient(session);
   if (!supabase) return receipt;
+  // The current receipt RPC clamps negatives to zero. Never acknowledge a
+  // corrupted refund, or overwrite the local signed amount with its response.
+  if ([receipt.total, receipt.originalAmount, receipt.hkdAmount].some((amount) => Number(amount) < 0)) {
+    throw new Error('雲端暫不支援負數退款，已保留本機金額，未有上載。');
+  }
   const trip = receipt.tripId ? state.trips?.find((candidate) => candidate.id === receipt.tripId) : activeTrip(state);
   if (!trip) throw new Error('Receipt trip is unavailable; select or restore its original trip before syncing');
   await ensureSupabaseProfile(session);
@@ -1397,9 +1409,11 @@ export async function uploadReceiptPhoto(
 ): Promise<{ storagePath: string; publicUrl: string }> {
   const supabase = getSupabaseClient(session);
   if (!supabase) throw new Error('Supabase not configured');
-  const bin = atob(base64.includes(',') ? base64.split(',')[1] : base64);
-  // Guard against an oversized payload (e.g. a raw uncompressed photo when compression failed)
-  // that could stall or crash the tab during upload.
+  const encoded = base64.slice(base64.indexOf(',') + 1);
+  // Bound allocation before decoding a full-resolution photo.
+  if (encoded.length > 8_000_000) throw new Error('Receipt photo too large to upload');
+  const bin = atob(encoded);
+  if (!bin.length) throw new Error('Receipt photo is empty');
   if (bin.length > 6_000_000) throw new Error('Receipt photo too large to upload');
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
@@ -1415,21 +1429,21 @@ export async function uploadReceiptPhoto(
   const storagePath = existingPath && existingPath.startsWith(`${session.user.id}/`)
     ? existingPath
     : `${session.user.id}/${receiptId}-${suffix}.jpg`;
-  const { error: uploadError } = await supabase.storage
+  const { error: uploadError } = await withTimeout(supabase.storage
     .from('receipt-photos')
-    .upload(storagePath, file, { upsert: true, contentType: mime });
+    .upload(storagePath, file, { upsert: true, contentType: mime }));
   if (uploadError) throw uploadError;
-  const { error: metadataError } = await supabase.from('receipt_photos').upsert(
+  const { error: metadataError } = await withTimeout(supabase.from('receipt_photos').upsert(
     { receipt_id: receiptId, owner_id: session.user.id, storage_bucket: 'receipt-photos', storage_path: storagePath, mime_type: mime, file_size: bytes.length },
     { onConflict: 'receipt_id' },
-  );
+  ));
   if (metadataError) throw metadataError;
-  // Private storage checks the receipt metadata before signing a download.
-  const { data: urlData, error: signedUrlError } = await supabase.storage
+  // Metadata and bytes are durable. A temporary preview signing outage must
+  // not create another object or rewrite the receipt. The next pull re-signs.
+  const preview = await withTimeout(supabase.storage
     .from('receipt-photos')
-    .createSignedUrl(storagePath, RECEIPT_PHOTO_SIGNED_URL_TTL_SECONDS);
-  if (signedUrlError) throw signedUrlError;
-  return { storagePath, publicUrl: urlData.signedUrl };
+    .createSignedUrl(storagePath, RECEIPT_PHOTO_SIGNED_URL_TTL_SECONDS)).catch(() => null);
+  return { storagePath, publicUrl: preview?.data?.signedUrl || '' };
 }
 
 function rowToMirrorJob(row: Record<string, unknown>): MirrorJob {
@@ -1661,16 +1675,22 @@ export async function pullSupabaseData(session: Session, state: AppState): Promi
   const receiptIds = activeReceiptRows.map((row) => row.id).filter(Boolean);
   const photoMap = new Map<string, string>();
   const signedPhotoUrlByPath = new Map<string, string>();
+  let photoMetadataAvailable = true;
   if (receiptIds.length) {
     // Keep each PostgREST GET below common proxy URL limits, even on a multi-year ledger.
     // Batch sequentially so a large account cannot flood Storage or the database.
     for (let offset = 0; offset < receiptIds.length; offset += 100) {
       const batch = receiptIds.slice(offset, offset + 100);
-      const photoRows = await selectAllPagedOptionalMissingTable<{ receipt_id: string; storage_path: string }>(
+      const photoRows = await selectAllPaged<{ receipt_id: string; storage_path: string }>(
         (from, to) => supabase.from('receipt_photos').select('receipt_id,storage_path')
           .in('receipt_id', batch).order('receipt_id', { ascending: true }).range(from, to),
         'receipt_photos',
-      );
+      ).catch((error) => {
+        if (!isMissingSharingTableError(error)) throw error;
+        photoMetadataAvailable = false;
+        return [];
+      });
+      if (!photoMetadataAvailable) break;
       for (const row of photoRows) {
         if (row.receipt_id && row.storage_path) photoMap.set(row.receipt_id, row.storage_path);
       }
@@ -1690,10 +1710,10 @@ export async function pullSupabaseData(session: Session, state: AppState): Promi
             signedPhotoUrlByPath.set(signedRow.path, signedRow.signedUrl);
           }
         }
-      } catch (signedUrlError) {
+      } catch {
         // Receipt data remains usable if Storage is temporarily unavailable.
         // The next cloud pull refreshes the short-lived URLs.
-        console.warn('[Supabase] receipt photo signed URL refresh failed:', signedUrlError);
+        console.warn('[Supabase] receipt photo signed URL refresh failed');
       }
     }
   }
@@ -1743,6 +1763,7 @@ export async function pullSupabaseData(session: Session, state: AppState): Promi
       }
     }
   }
+  if (!photoMetadataAvailable) return { trips, receipts, tombstones, settings, photoMetadataAvailable: false };
   return { trips, receipts, tombstones, settings };
 }
 

@@ -151,14 +151,8 @@ for (const [profileIndex, theme] of profiles.entries()) {
       const name = '旅程 ' + day + ' 站 ' + index;
       const start = hourText(8 + next(10)), end = i === 0 ? '' : hourText(19 + next(4));
       await page.getByRole('group', { name: '選擇行程日子' }).getByRole('button', { name: new RegExp('^Day ' + day + ' ·') }).click();
-      const currency = tripCurrencies[profileIndex][1];
-      const amount = currency + (100 + day);
-      await expect(page.locator('.timeline-loose-total')).toContainText(amount);
-      await page.locator('.timeline-loose-receipts').click();
-      const expenses = page.getByRole('dialog', { name: '當日消費' });
-      await expect(expenses).toContainText(amount);
-      await expect(expenses).toContainText('HK$ ' + (day + 1));
-      await page.keyboard.press('Escape');
+      // Expenses belong to the ledger, never to the planned stops or map.
+      await expect(page.locator('.timeline-day')).not.toContainText('測試餐點');
       const edit = page.getByLabel('Route actions for ' + name, { exact: true }).getByRole('button', { name: '編輯' });
       await edit.click();
       const sheet = page.getByRole('dialog', { name: '編輯行程點' });
@@ -170,6 +164,14 @@ for (const [profileIndex, theme] of profiles.entries()) {
       await expect(sheet.getByLabel('開始時間')).toHaveValue(start);
       await expect(sheet.getByLabel('結束時間')).toHaveValue(end);
       await page.keyboard.press('Escape');
+    }
+    await openTab(page, '紀錄');
+    for (const day of [1, 2, 3]) {
+      const group = page.locator('.history-expandable-group').filter({ hasText: '2026年12月' + day + '日' });
+      const row = group.locator('.history-ledger-amount');
+      await expect(row).toContainText(tripCurrencies[profileIndex][1] + (100 + day));
+      await expect(row).toContainText('HKD $' + (day + 1));
+      await expect(group.locator('.history-day-subtotal')).toContainText(tripCurrencies[profileIndex][0] + ' ' + (100 + day));
     }
   });
 

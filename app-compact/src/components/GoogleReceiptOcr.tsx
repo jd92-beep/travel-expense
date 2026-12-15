@@ -1,6 +1,6 @@
 import { ArrowUpRight, Camera, ChevronDown, Cloud, ImagePlus, ScanText, ShieldCheck } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { fileToBase64 } from '../lib/ai';
+import { imagePayload, prepareGoogleImage, OCR_MAX_BYTES as maxSize } from '../lib/receiptImage';
 import { googleReceiptOcr } from '../lib/credentialBroker';
 import { googleOcrDraft } from '../lib/googleReceiptOcr';
 import type { AppState, Receipt } from '../lib/types';
@@ -8,43 +8,8 @@ import { useTripTheme } from '../theme/tripTheme';
 import { OcrThemeDecoration, ocrThemeStyle } from './ocrThemeDecoration';
 import '../styles/google-receipt-ocr.css';
 
-const maxSize = 2_500_000;
-const maxSourceSize = 24_000_000;
 const acceptedType = /^(image\/jpeg|image\/png)$/;
 
-async function prepareImage(file: File): Promise<File> {
-  if (file.size > maxSourceSize) throw new Error('Source image too large');
-  const bitmap = await createImageBitmap(file);
-  const canvas = document.createElement('canvas');
-  try {
-    const context = canvas.getContext('2d');
-    if (!context) throw new Error('Canvas unavailable');
-    // Re-rasterize even small inputs: never forward original EXIF/GPS or text chunks.
-    if (file.size <= maxSize && bitmap.width <= 2600 && bitmap.height <= 2600) {
-      canvas.width = bitmap.width;
-      canvas.height = bitmap.height;
-      context.drawImage(bitmap, 0, 0);
-      const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
-      if (png && png.size <= maxSize) return new File([png], 'receipt.png', { type: 'image/png' });
-    }
-    for (const [edge, quality] of [[2600, 0.88], [2200, 0.8], [1600, 0.72]]) {
-      const scale = Math.min(1, edge / Math.max(bitmap.width, bitmap.height));
-      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-      context.fillStyle = '#fff';
-      context.fillRect(0, 0, canvas.width, canvas.height);
-      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      const jpeg = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
-      if (jpeg && jpeg.type === 'image/jpeg' && jpeg.size <= maxSize) {
-        return new File([jpeg], 'receipt.jpg', { type: jpeg.type });
-      }
-    }
-    throw new Error('Image could not fit');
-  } finally {
-    bitmap.close();
-    canvas.width = canvas.height = 0;
-  }
-}
 export function GoogleReceiptOcr({ state, tripId, accountId, onDraft }: {
   state: AppState;
   tripId: string;
@@ -89,18 +54,18 @@ export function GoogleReceiptOcr({ state, tripId, accountId, onDraft }: {
     setText('');
     setStatus('');
     if (!acceptedType.test(selected.type) || selected.size < 1) {
-      setStatus('請揀 JPG 或 PNG；暫時未支援 HEIC。');
+      setStatus('暫不支援 HEIC，請揀 JPG 或 PNG。');
       return;
     }
     if (selected.size > maxSize) setStatus('正喺裝置縮細張相，未有上傳…');
     try {
-      const ready = await prepareImage(selected);
+      const ready = await prepareGoogleImage(selected);
       if (selection !== selectionRef.current) return;
       setCompressed(selected.size > maxSize);
       setFile(ready);
       setStatus('');
     } catch {
-      if (selection === selectionRef.current) setStatus('未能處理呢張相。請用相簿縮細、裁剪或另存 JPG，再試一次。');
+      if (selection === selectionRef.current) setStatus('請縮細、裁剪或另存 JPG 再試。');
     }
   }
 
@@ -115,7 +80,7 @@ export function GoogleReceiptOcr({ state, tripId, accountId, onDraft }: {
     const timeout = setTimeout(() => request.abort(), 25_000);
     setBusy(true); setStatus('Google OCR 讀緊收據…'); setText('');
     try {
-      const { base64 } = await fileToBase64(file);
+      const { base64 } = await imagePayload(file);
       const result = await googleReceiptOcr(state, accountId, base64, request.signal);
       if (request.signal.aborted) return;
       setText(result.text);
@@ -125,11 +90,11 @@ export function GoogleReceiptOcr({ state, tripId, accountId, onDraft }: {
     } catch (error) {
       if (!request.signal.aborted) {
         const code = (error as { status?: number }).status;
-        setStatus(code === 429 ? '今月 Google OCR 用量已滿，仲可以手動記帳。'
-          : code === 409 ? '今月已送過呢張相，唔會重複扣用量。'
+        setStatus(code === 429 ? 'Google OCR 本月用量已滿，請手動記帳。'
+          : code === 409 ? '今月已讀過呢張相，唔會重複扣用量。'
           : code === 403 ? '呢個帳戶未開通 Google OCR。'
           : code === 401 ? '請重新登入先用 Google OCR。'
-          : 'Google OCR 暫時未能使用，冇自動重試或轉用其他模型。');
+          : 'Google OCR 暫不可用，未重試或轉用其他模型。');
       }
     } finally {
       clearTimeout(timeout);
@@ -156,7 +121,7 @@ export function GoogleReceiptOcr({ state, tripId, accountId, onDraft }: {
       <div className="google-ocr-card__body">
         <div className="google-ocr-card__intro">
           <strong>加入收據相</strong>
-          <small>單張 JPG 或 PNG · 先喺裝置移除相片附加資料</small>
+          <small>單張 JPG 或 PNG</small>
         </div>
         <div className="google-ocr-card__sources">
           <button type="button" className="google-ocr-card__source" disabled={busy} onClick={() => cameraRef.current?.click()}>
@@ -182,7 +147,7 @@ export function GoogleReceiptOcr({ state, tripId, accountId, onDraft }: {
         )}
         <p className="google-ocr-card__privacy">
           <ShieldCheck size={17} aria-hidden="true" />
-          <span>揀相同預覽唔會上傳。相片會先重新製作，移除 GPS 等附加資料；撳「送去 Google 讀取」先會傳送相片內容。</span>
+          <span>預覽不會上傳。撳「送去 Google 讀取」先會傳送已移除 GPS 等附加資料嘅相片。</span>
         </p>
         <button className="google-ocr-card__send" type="button" disabled={!file || busy || !!text} onClick={() => void recognize()}>
           <Cloud size={18} aria-hidden="true" />{busy ? 'Google 讀取中…' : '送去 Google 讀取'}

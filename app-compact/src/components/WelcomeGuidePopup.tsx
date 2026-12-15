@@ -70,8 +70,8 @@ const fieldInputStyle: CSSProperties = {
 };
 
 const stepperBtnStyle = (disabled: boolean): CSSProperties => ({
-  width: '34px',
-  height: '34px',
+  width: '44px',
+  height: '44px',
   display: 'grid',
   placeItems: 'center',
   border: '1px solid color-mix(in srgb, var(--theme-status-info, #1E4D6B) 20%, transparent)',
@@ -107,7 +107,7 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
   // Every exit path (Escape, backdrop, skip button) must share the same first-run guard —
   // a bare onDismiss on the backdrop used to skip the "未建立旅程就離開？" confirm.
   const guardedDismiss = () => {
-    if (!hasExistingTripsRef.current && !window.confirm('未建立旅程就離開？之後可以喺設定重新開啟指南。')) return;
+    if (!hasExistingTripsRef.current && !window.confirm('離開建立流程？可到設定再開指南。')) return;
     onDismissRef.current();
   };
   useEffect(() => {
@@ -195,13 +195,13 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
         if (detected && (TRIP_CURRENCY_OPTIONS as string[]).includes(detected)) setCurrency(detected);
       } else {
         const warningMsg = (result && result.warnings && result.warnings.join(' | ')) || '';
-        throw new Error(warningMsg || 'AI 智能解析未能提取任何日程景點 — 請檢查你貼入嘅文字係咪包含行程細節，再試一次。');
+        throw new Error(warningMsg || '未搵到行程，請補上日期同地點。');
       }
     } catch (err) {
       console.error('[WelcomeGuide] AI parse failed:', err);
       const errorMsg = err instanceof Error ? err.message : String(err);
       // Keep the user's pasted text intact — only surface the error in the banner.
-      setError(`${errorMsg}｜可以檢查網絡連線後再試，或者改用「手動輸入旅行細節」分頁建立旅程。`);
+      setError(`${errorMsg}｜請檢查網絡或改用手動輸入。`);
     } finally {
       setBusy(false);
     }
@@ -350,8 +350,6 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
     }
   }
 
-  // The welcome-guide-* classes carry no CSS rules; they are kept as stable selectors for the
-  // welcome-guide smoke test (tests/welcome-guide-smoke.spec.cjs).
   return (
     <div className="modal-backdrop welcome-guide-backdrop" style={{ display: 'grid', placeItems: 'center', background: 'rgba(23, 18, 12, 0.6)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', zIndex: 1500 }} onClick={guardedDismiss}>
       <div
@@ -366,20 +364,20 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
       >
 
         {/* Header */}
-        <div style={{ textAlign: 'center', marginBottom: '24px' }}>
-          <div style={{ display: 'inline-grid', placeItems: 'center', width: '56px', height: '56px', borderRadius: '18px', background: 'var(--theme-accent, var(--theme-accent, #CC2929))', color: 'var(--theme-on-accent, white)', marginBottom: '14px', boxShadow: '0 8px 20px color-mix(in srgb, var(--theme-accent, #CC2929) 25%, transparent)' }}>
+        <div style={{ textAlign: 'center', marginBottom: '16px' }}>
+          <div style={{ display: 'inline-grid', placeItems: 'center', width: '46px', height: '46px', borderRadius: '14px', background: 'var(--theme-accent, var(--theme-accent, #CC2929))', color: 'var(--theme-on-accent, white)', marginBottom: '14px', boxShadow: '0 8px 20px color-mix(in srgb, var(--theme-accent, #CC2929) 25%, transparent)' }}>
             <Compass size={28} className="spin-once" />
           </div>
-          <h1 style={{ margin: '0 0 6px 0', fontSize: '24px', fontWeight: 900, color: 'var(--theme-text, var(--theme-text, #2A1E12))' }}>
+          <h1 style={{ margin: '0 0 6px 0', fontSize: 'clamp(20px, 6vw, 24px)', fontWeight: 800, color: 'var(--theme-text, var(--theme-text, #2A1E12))' }}>
             {hasExistingTrips ? '建立另一個旅程 📓' : '歡迎嚟到 Travel Ledger！'}
           </h1>
           <p style={{ margin: 0, fontSize: '13px', color: 'var(--theme-muted, #6B7280)', fontWeight: 600 }}>
             {hasExistingTrips
-              ? '儲存後會新增一個旅程，唔會影響你現有嘅旅程。'
-              : '第一步：建立你嘅旅程記帳簿 — 貼上行程畀 AI 分析，或者手動輸入資料。'}
+              ? '新增旅程不影響現有旅程。'
+              : '貼上行程交畀 AI 整理，或手動輸入。'}
           </p>
-          <p style={{ margin: '8px 0 0 0', fontSize: '11px', color: 'var(--theme-muted, #9CA3AF)', fontWeight: 600 }}>
-            所有資料只屬於你嘅帳號，唔會公開；想邀請旅伴，之後随时可以喺 設定 → 旅程共享 補發。
+          <p style={{ margin: '8px 0 0 0', fontSize: '12px', color: 'var(--theme-muted, #9CA3AF)', fontWeight: 600 }}>
+            旅程預設不公開。
           </p>
         </div>
 
@@ -435,7 +433,7 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
 
         {/* Error alert */}
         {error && (
-          <div style={{ display: 'flex', gap: '8px', padding: '12px 16px', background: '#FDF0F0', border: '1px solid #E8B8B8', borderRadius: '12px', color: 'var(--theme-status-danger, #A83030)', fontSize: '12px', fontWeight: 700, marginBottom: '16px' }}>
+          <div style={{ display: 'flex', gap: '8px', padding: '12px 16px', background: 'color-mix(in srgb, var(--theme-status-danger, #A83030) 7%, var(--theme-card, white))', border: '1px solid var(--theme-border)', borderRadius: '12px', color: 'var(--theme-status-danger, #A83030)', fontSize: '12px', fontWeight: 700, marginBottom: '16px' }}>
             <Info size={16} style={{ flexShrink: 0 }} />
             <span>{error}</span>
           </div>
@@ -445,10 +443,10 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
             <div style={{ minWidth: 0 }}>
               <strong style={{ display: 'block', fontSize: '13px', color: 'var(--theme-status-info, #1E4D6B)', fontWeight: 900 }}>旅伴與分帳比例</strong>
-              <span style={{ fontSize: '11px', color: 'var(--theme-muted, #6B7280)', fontWeight: 700 }}>共同支出會按百分比自動計算，最後一位自動填。預設均分。</span>
+              <span style={{ fontSize: '12px', color: 'var(--theme-muted, #6B7280)', fontWeight: 700 }}>預設均分，最後一位自動補足百分比。</span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span style={{ fontSize: '11px', color: 'var(--theme-muted, #6B7280)', fontWeight: 800 }}>人數</span>
+              <span style={{ fontSize: '12px', color: 'var(--theme-muted, #6B7280)', fontWeight: 800 }}>人數</span>
               <button
                 type="button"
                 aria-label="減少人數"
@@ -475,7 +473,7 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
               const isLast = idx === guidePersons.length - 1 && guidePersons.length > 1;
               return (
               <div key={idx} style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 88px', gap: '8px', alignItems: 'end' }}>
-                <label style={{ display: 'grid', gap: '4px', fontSize: '11px', color: 'var(--theme-muted, #6B7280)', fontWeight: 800, minWidth: 0 }}>
+                <label style={{ display: 'grid', gap: '4px', fontSize: '12px', color: 'var(--theme-muted, #6B7280)', fontWeight: 800, minWidth: 0 }}>
                   {idx === 0 ? '你嘅顯示名稱' : `旅伴 ${idx + 1} 名稱`}
                   <input
                     value={person.name}
@@ -485,7 +483,7 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
                     style={fieldInputStyle}
                   />
                 </label>
-                <label style={{ display: 'grid', gap: '4px', fontSize: '11px', color: 'var(--theme-muted, #6B7280)', fontWeight: 800 }}>
+                <label style={{ display: 'grid', gap: '4px', fontSize: '12px', color: 'var(--theme-muted, #6B7280)', fontWeight: 800 }}>
                   {isLast ? '分帳 %（自動）' : '分帳 %'}
                   <input
                     value={guidePercents[idx] ?? 0}
@@ -510,11 +508,11 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
                 <Users size={15} />
                 分享呢個旅程
               </strong>
-              <span style={{ fontSize: '11px', color: 'var(--theme-muted, #6B7280)', fontWeight: 700 }}>邀請同行者登入後加入同一本共享記帳簿；而家唔填都可以，之後喺 設定 → 旅程共享 補發。</span>
+              <span style={{ fontSize: '12px', color: 'var(--theme-muted, #6B7280)', fontWeight: 700 }}>可稍後到「設定 → 旅程共享」邀請旅伴。</span>
             </div>
-            <span style={{ padding: '5px 9px', borderRadius: '999px', background: 'var(--theme-card, white)', border: '1px solid color-mix(in srgb, var(--theme-status-success, #2D6E48) 14%, transparent)', color: 'var(--theme-status-success, #2D6E48)', fontSize: '11px', fontWeight: 900, whiteSpace: 'nowrap', flexShrink: 0 }}>{sharingInvites.length} 個邀請</span>
+            <span style={{ padding: '5px 9px', borderRadius: '999px', background: 'var(--theme-card, white)', border: '1px solid color-mix(in srgb, var(--theme-status-success, #2D6E48) 14%, transparent)', color: 'var(--theme-status-success, #2D6E48)', fontSize: '12px', fontWeight: 900, whiteSpace: 'nowrap', flexShrink: 0 }}>{sharingInvites.length} 個邀請</span>
           </div>
-          <label style={{ display: 'grid', gap: '4px', fontSize: '11px', color: 'var(--theme-muted, #6B7280)', fontWeight: 800 }}>
+          <label style={{ display: 'grid', gap: '4px', fontSize: '12px', color: 'var(--theme-muted, #6B7280)', fontWeight: 800 }}>
             Email
             <input
               value={inviteEmail}
@@ -529,7 +527,7 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
             />
           </label>
           <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: '8px' }}>
-            <label style={{ display: 'grid', gap: '4px', fontSize: '11px', color: 'var(--theme-muted, #6B7280)', fontWeight: 800, minWidth: 0 }}>
+            <label style={{ display: 'grid', gap: '4px', fontSize: '12px', color: 'var(--theme-muted, #6B7280)', fontWeight: 800, minWidth: 0 }}>
               顯示名稱
               <input
                 value={inviteName}
@@ -540,7 +538,7 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
                 style={fieldInputStyle}
               />
             </label>
-            <label style={{ display: 'grid', gap: '4px', fontSize: '11px', color: 'var(--theme-muted, #6B7280)', fontWeight: 800, minWidth: 0 }}>
+            <label style={{ display: 'grid', gap: '4px', fontSize: '12px', color: 'var(--theme-muted, #6B7280)', fontWeight: 800, minWidth: 0 }}>
               權限角色
               <select
                 aria-label="邀請角色"
@@ -594,10 +592,10 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
         <div aria-label="First-run personalization" style={{ display: 'grid', gap: '12px', padding: '14px', background: 'color-mix(in srgb, var(--theme-accent, #CC2929) 4.5%, transparent)', border: '1px solid color-mix(in srgb, var(--theme-accent, #CC2929) 12%, transparent)', borderRadius: '16px', marginBottom: '18px' }}>
           <div>
             <strong style={{ display: 'block', fontSize: '13px', color: 'var(--theme-status-danger, #A83030)', fontWeight: 900 }}>個人化旅行偏好</strong>
-            <span style={{ fontSize: '11px', color: 'var(--theme-muted, #6B7280)', fontWeight: 700 }}>用嚟設定旅程風格、預設天氣提醒同出發城市；不會保存任何 API key。</span>
+            <span style={{ fontSize: '12px', color: 'var(--theme-muted, #6B7280)', fontWeight: 700 }}>用於旅程風格、天氣提醒同出發城市，不儲存金鑰。</span>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '10px' }}>
-            <label style={{ display: 'grid', gap: '4px', fontSize: '11px', color: 'var(--theme-muted, #6B7280)', fontWeight: 800 }}>
+            <label style={{ display: 'grid', gap: '4px', fontSize: '12px', color: 'var(--theme-muted, #6B7280)', fontWeight: 800 }}>
               旅行風格
               <select
                 aria-label="旅行風格"
@@ -608,7 +606,7 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
                 {TRIP_STYLE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
               </select>
             </label>
-            <label style={{ display: 'grid', gap: '4px', fontSize: '11px', color: 'var(--theme-muted, #6B7280)', fontWeight: 800 }}>
+            <label style={{ display: 'grid', gap: '4px', fontSize: '12px', color: 'var(--theme-muted, #6B7280)', fontWeight: 800 }}>
               出發城市
               <input
                 aria-label="Home city"
@@ -621,7 +619,7 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
             </label>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '10px' }}>
-            <label style={{ display: 'grid', gap: '4px', fontSize: '11px', color: 'var(--theme-muted, #6B7280)', fontWeight: 800 }}>
+            <label style={{ display: 'grid', gap: '4px', fontSize: '12px', color: 'var(--theme-muted, #6B7280)', fontWeight: 800 }}>
               天氣偏好
               <select
                 aria-label="天氣偏好"
@@ -632,7 +630,7 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
                 {WEATHER_PREFERENCE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
               </select>
             </label>
-            <label style={{ display: 'grid', gap: '4px', fontSize: '11px', color: 'var(--theme-muted, #6B7280)', fontWeight: 800 }}>
+            <label style={{ display: 'grid', gap: '4px', fontSize: '12px', color: 'var(--theme-muted, #6B7280)', fontWeight: 800 }}>
               當地貨幣
               <select
                 aria-label="偏好貨幣"
@@ -654,16 +652,17 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
             {!aiDraft ? (
               <div style={{ display: 'grid', gap: '12px' }}>
                 <p style={{ margin: 0, fontSize: '12px', color: 'var(--theme-muted, #6B7280)', lineHeight: 1.5 }}>
-                  複製並貼上你嘅機票、酒店訂單確認郵件，或者整份行程。AI 會整理每日時間、地點、住宿、清單同旅程小測驗；有列明嘅預算亦會帶入。
+                  貼上機票、酒店確認信或行程表，AI 會整理每日安排同預算。
                 </p>
                 <textarea
+                  aria-label="行程及預訂原文"
+                  rows={4}
                   value={tripText}
                   onChange={(e) => setTripText(e.target.value)}
-                  placeholder="例如：5月20號飛名古屋玩6日，住大和酒店，預算10萬日元，行程包含白川鄉同立山黑部..."
+                  placeholder="例：5 月 20 日出發，名古屋 6 日，預算 10 萬日圓。"
                   disabled={busy}
                   style={{
                     width: '100%',
-                    minHeight: '220px',
                     padding: '12px',
                     border: '1px solid var(--theme-border, rgba(139, 115, 85, 0.25))',
                     borderRadius: '12px',
@@ -724,31 +723,31 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
                 {/* Analyzed details card */}
                 <div style={{ display: 'grid', gap: '10px', padding: '16px', background: 'var(--theme-card, white)', border: '1px solid var(--theme-border, rgba(139, 115, 85, 0.15))', borderRadius: '16px' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid color-mix(in srgb, var(--theme-text, #8B7355) 6%, transparent)', paddingBottom: '8px' }}>
-                    <span style={{ fontSize: '11px', color: 'var(--theme-muted, #9CA3AF)', fontWeight: 800 }}>旅程名稱</span>
+                    <span style={{ fontSize: '12px', color: 'var(--theme-muted, #9CA3AF)', fontWeight: 800 }}>旅程名稱</span>
                     <strong style={{ fontSize: '13px', color: 'var(--theme-text, #2A1E12)' }}>{aiDraft.name}</strong>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid color-mix(in srgb, var(--theme-text, #8B7355) 6%, transparent)', paddingBottom: '8px' }}>
-                    <span style={{ fontSize: '11px', color: 'var(--theme-muted, #9CA3AF)', fontWeight: 800 }}>目的地</span>
+                    <span style={{ fontSize: '12px', color: 'var(--theme-muted, #9CA3AF)', fontWeight: 800 }}>目的地</span>
                     <span style={{ fontSize: '13px', color: 'var(--theme-text, #2A1E12)', fontWeight: 700 }}>{aiDraft.destinationSummary}</span>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid color-mix(in srgb, var(--theme-text, #8B7355) 6%, transparent)', paddingBottom: '8px' }}>
-                    <span style={{ fontSize: '11px', color: 'var(--theme-muted, #9CA3AF)', fontWeight: 800 }}>日期區間</span>
+                    <span style={{ fontSize: '12px', color: 'var(--theme-muted, #9CA3AF)', fontWeight: 800 }}>日期區間</span>
                     <span style={{ fontSize: '12px', color: 'var(--theme-text, #2A1E12)', fontWeight: 700 }}>📅 {aiDraft.startDate} 至 {aiDraft.endDate} ({aiDraft.itinerary?.length || 1} 天)</span>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid color-mix(in srgb, var(--theme-text, #8B7355) 6%, transparent)', paddingBottom: '8px' }}>
-                    <span style={{ fontSize: '11px', color: 'var(--theme-muted, #9CA3AF)', fontWeight: 800 }}>預算與幣別</span>
+                    <span style={{ fontSize: '12px', color: 'var(--theme-muted, #9CA3AF)', fontWeight: 800 }}>預算與幣別</span>
                     <span style={{ fontSize: '13px', color: 'var(--theme-accent, #CC2929)', fontWeight: 900 }}>💰 {aiDraft.budget?.toLocaleString()} {aiDraft.intelligence?.primaryCurrency || aiDraft.currencies?.find((c) => c !== 'HKD') || 'JPY'}</span>
                   </div>
                   {(aiDraft.itinerary?.length ?? 0) > 0 && (
                     <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span style={{ fontSize: '11px', color: 'var(--theme-muted, #9CA3AF)', fontWeight: 800 }}>行程景點</span>
+                      <span style={{ fontSize: '12px', color: 'var(--theme-muted, #9CA3AF)', fontWeight: 800 }}>行程景點</span>
                       <span style={{ fontSize: '12px', color: 'var(--theme-text, #2A1E12)', fontWeight: 700 }}>📍 {aiDraft.itinerary!.reduce((sum, day) => sum + (day.spots?.length || 0), 0)} 個景點 / {aiDraft.itinerary!.filter(day => day.lodging?.name).length} 酒店 · AI 額外用品建議 {aiChecklistItems(tripPacking(aiDraft.itinerary)).length} 項 · {itineraryQuestions(aiDraft.itinerary).length} 道題目</span>
                     </div>
                   )}
                 </div>
 
                 {aiChanges.length > 0 && (
-                  <div style={{ fontSize: '11px', color: 'var(--theme-muted, #6B7280)', paddingInline: '4px' }}>
+                  <div style={{ fontSize: '12px', color: 'var(--theme-muted, #6B7280)', paddingInline: '4px' }}>
                     <strong>🔍 智能行程安排：</strong>
                     <ul style={{ margin: '4px 0 0 0', paddingLeft: '16px' }}>
                       {aiChanges.map((change, idx) => <li key={idx}>{change}</li>)}

@@ -60,7 +60,7 @@
 
 喺 **設定 → AI 模型選擇**，先打開工作類別，再打開 provider 揀模型。類別標題直接顯示目前模型。
 
-- 圖片、語音文字、Email 同行程預設全部使用 DeepSeek V4.1 Flash 1017。
+- 圖片、語音文字、Email 同行程預設全部使用 DeepSeek V4.1 Flash 1214。
 - Qwen3.7 Flash 仍可手動選擇，亦可按工作類別選用 Ling 3.2 Flash 等免費模型。
 - 每次只用預設或指定模型；錯誤會顯示。`429`、quota、daily-limit 會立即停止。
 - 連線測試用指定模型、冇 fallback，最多八個 output tokens；Muse Contributor 必須用 16 個。正常工作使用獨立輸出預算。

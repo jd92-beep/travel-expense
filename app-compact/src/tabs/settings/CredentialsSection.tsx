@@ -77,7 +77,7 @@ export function CredentialsSection({ ctx, brokerReady, personalNotionStatus, set
         });
         if (cloudSyncAvailable) clearCredentialSession();
         return cloudSyncAvailable
-          ? 'Broker session 已連上；今次 Supabase session 可使用 AI，並可同步 mirror 到 Notion。'
+          ? '已連線，可使用 AI 同 Notion 備份。'
           : 'Broker session 已連上。';
       });
     } finally {
@@ -119,27 +119,27 @@ export function CredentialsSection({ ctx, brokerReady, personalNotionStatus, set
   function friendlyNotionConnectError(error: unknown): string {
     const message = redactedError(error);
     if (/credential test failed/i.test(message)) {
-      return 'Notion 拒絕咗呢個組合：請檢查 (1) secret 係咪正確嘅 integration token；(2) 個 database 有冇喺 Connections 邀請咗個 integration。';
+      return 'Notion 拒絕連線，請核對金鑰同資料庫連線權限。';
     }
-    if (/token missing/i.test(message)) return '未收到 secret：請重新貼上你嘅 Notion integration secret。';
-    if (/database id missing/i.test(message)) return '未收到 database：請貼上 Notion database 網址或 ID。';
-    if (/未連線|network|failed to fetch|timeout/i.test(message)) return '暫時連唔到 Credential Broker 或網絡不穩，請檢查網絡後再試。';
+    if (/token missing/i.test(message)) return '請重新貼上 Notion 整合金鑰。';
+    if (/database id missing/i.test(message)) return '請貼上 Notion 資料庫網址或 ID。';
+    if (/未連線|network|failed to fetch|timeout/i.test(message)) return '暫時未能連線，請檢查網絡再試。';
     return message;
   }
 
   async function connectPersonalNotion() {
     if (!cloudSyncAvailable) {
-      setStatus('請先登入 Supabase，先可以綁定你自己嘅 Notion notebook。');
+      setStatus('請先登入雲端再連接 Notion。');
       return;
     }
     const secret = personalNotionToken.trim();
     const databaseId = extractNotionDatabaseId(personalNotionDb);
     if (!secret) {
-      setStatus('請輸入你自己嘅 Notion integration secret。');
+      setStatus('請輸入個人 Notion 整合金鑰。');
       return;
     }
     if (!databaseId) {
-      setStatus('個 database 資料睇落唔正確：可以貼成條 Notion database 網址，系統會自動抽出 ID。');
+      setStatus('資料庫 ID 無效，請貼上完整 Notion 網址。');
       return;
     }
     try {
@@ -153,7 +153,7 @@ export function CredentialsSection({ ctx, brokerReady, personalNotionStatus, set
         setPersonalNotionStatus(result);
         applyPersonalNotionConnection(result.databaseId || databaseId, result.status === 'connected');
         return result.status === 'connected'
-          ? 'Personal Notion 已安全連接；之後新嘅記帳會自動同步 Supabase 同鏡像到你嘅 Notion。'
+          ? '已連接 Notion，新紀錄會自動備份。'
           : `Personal Notion 狀態：${result.status}`;
       });
     } finally {
@@ -182,13 +182,13 @@ export function CredentialsSection({ ctx, brokerReady, personalNotionStatus, set
       const result = await disconnectPersonalNotionIntegration(state);
       setPersonalNotionStatus(result);
       applyPersonalNotionConnection('', false);
-      return '已斷開 Personal Notion mirror；Supabase 資料仍會保留。';
+      return '已中斷 Notion 備份，雲端資料不變。';
     });
   }
 
   function requireBroker(label: string, allowCloudSync = false) {
     if (brokerReady || hasDirectNotionToken() || (allowCloudSync && cloudSyncAvailable)) return true;
-    setStatus(`${label} 已安全暫停：Credential Broker session 未連線；未送出任何 provider key/token。`);
+    setStatus(`${label} 連線中斷，未傳送金鑰或憑證。`);
     return false;
   }
 
@@ -206,7 +206,7 @@ export function CredentialsSection({ ctx, brokerReady, personalNotionStatus, set
         </span>
       )}
     >
-      <p className="muted">連接你自己嘅 Notion database 之後，新嘅記帳會自動同步 Supabase，同時鏡像一份落你嘅 Notion（可選備份）。連接狀態睇上面嘅 Notion 鏡像指示。</p>
+      <p className="muted">連接後，新紀錄會同時備份到你嘅 Notion。</p>
       {cloudSyncAvailable && (
         <div className="rotation-box">
           <div className="section-head">
@@ -215,7 +215,7 @@ export function CredentialsSection({ ctx, brokerReady, personalNotionStatus, set
               {personalNotionStatus?.status === 'connected' ? '已連接' : '未連接'}
             </span>
           </div>
-          <p className="muted">1）喺 notion.so/my-integrations 建立 integration，複製個 secret；2）喺你嘅 Notion database 右上角「⋯」→ Connections 邀請返個 integration；3）貼資料落嚟按連接。Secret 只會送去 Credential Broker 加密保存，唔會留喺部機。</p>
+          <p className="muted">到 notion.so/my-integrations 建立整合並複製金鑰。在資料庫「⋯ → Connections」加入整合，再貼上資料。金鑰只由 Credential Broker 加密保存。</p>
           <label>Notion database
             <input value={personalNotionDb} onChange={(e) => setPersonalNotionDb(e.target.value)} placeholder="Database 網址或 ID" />
           </label>
@@ -236,7 +236,7 @@ export function CredentialsSection({ ctx, brokerReady, personalNotionStatus, set
               {confirmDisconnectNotion ? '確認中斷？' : '中斷連接'}
             </button>
           </div>
-          <p className="muted">中斷後會停止寫新紀錄入你嘅 Notion；已經寫入嘅內容會保留，Supabase 資料唔受影響。</p>
+          <p className="muted">中斷後停止備份，現有 Notion 同雲端資料不變。</p>
         </div>
       )}
       {!brokerReady && !cloudSyncAvailable && (

@@ -1,3 +1,4 @@
+import { calculatorResult } from './calculator';
 import type { AppState, ExchangeRateEntry } from './types';
 
 export const SUPPORTED_CURRENCIES = [
@@ -137,6 +138,24 @@ export function hkdToCurrency(amountHkd: number, currency: string, state: AppSta
   return value * perHkdForCurrency(state, code);
 }
 
+// Use the keypad's exact decimal arithmetic even on half-cent boundaries. Tiny rates
+// can stringify in exponential notation, which the keypad intentionally rejects.
+function decimalOperand(value: number) {
+  const text = String(value);
+  return text.includes('e') ? value.toLocaleString('en-US', { useGrouping: false, maximumSignificantDigits: 21 }) : text;
+}
+
+export function receiptHkd(amount: number, perHkd: number, storedHkd?: number): number {
+  // Historical snapshots were rounded to whole HKD. Keep those values on reload;
+  // only a new amount/rate, a missing snapshot or a stale pin needs recalculation.
+  if (storedHkd && storedHkd === Math.round(amount / perHkd)) return storedHkd;
+  return Number(calculatorResult(`${decimalOperand(amount)}÷${decimalOperand(perHkd)}`, 2) ?? NaN);
+}
+
+export function receiptForeign(hkdAmount: number, perHkd: number): number {
+  return Number(calculatorResult(`${decimalOperand(hkdAmount)}×${decimalOperand(perHkd)}`, 2) ?? NaN);
+}
+
 export function rateTableFromSnapshot(snapshot: CurrencySnapshot): Record<string, ExchangeRateEntry> {
   const now = Number(snapshot.fetchedAt) || Date.now();
   return Object.fromEntries(
@@ -165,6 +184,12 @@ export function appRatePatchFromSnapshot(snapshot: CurrencySnapshot): Partial<Ap
 export function currencyPrefix(currency: string): string {
   const code = String(currency || '').toUpperCase();
   return CURRENCY_PREFIX[code] || `${code} `;
+}
+
+// Show entered cents even for currencies whose ISO cash unit is a whole number.
+const receiptFormatter = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
+export function formatReceiptAmount(amount: number | string | undefined): string {
+  return receiptFormatter.format(Number(amount) || 0);
 }
 
 // Reuse per-currency formatters for receipt lists; ISO 4217 minor units preserve HKD cents.

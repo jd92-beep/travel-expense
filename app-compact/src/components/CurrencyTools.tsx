@@ -1,12 +1,16 @@
-import { ArrowUpDown, CheckCircle2, Delete, LoaderCircle, RefreshCw, X } from 'lucide-react';
+import { ArrowUpDown, CheckCircle2, LoaderCircle, RefreshCw, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { SegmentedControl } from './ui';
+import { CalculatorKeys, calculatorShortcut } from './AmountCalculator';
+import { calculatorResult, evaluateExpression, pressCalculatorKey } from '../lib/calculator';
+import { ExchangeLots, exchangeRateText } from './ExchangeLots';
+import { rememberedRate, rememberRatePatch } from '../lib/exchangeLots';
 import { RateReference } from './RateReference';
-import { currencyPrefix, fetchLiveCurrencySnapshot, loadCurrencySnapshot, perHkdForCurrency, usableSnapshot, type CurrencySnapshot } from '../lib/currency';
+import { currencyPrefix, receiptForeign, receiptHkd, fetchLiveCurrencySnapshot, loadCurrencySnapshot, perHkdForCurrency, usableSnapshot, type CurrencySnapshot } from '../lib/currency';
 import { confirmLiveRate, fixedRatePatch, formatRate, isValidFixedRate, knownLiveRate, rateCurrency, settingsFixedRate } from '../lib/rateMode';
 import { redactedError } from '../lib/credentialBroker';
-import type { AppState } from '../lib/types';
+import type { AppState, ExchangeLot } from '../lib/types';
 import { useModalOpenClass } from '../lib/useModalOpenClass';
 
 type RateBasis = 'live' | 'fixed';
@@ -19,7 +23,7 @@ export function RateModeSwitch({ state, updateState }: { state: AppState; update
   const code = rateCurrency(state);
   const confirmedMode: RateBasis = state.rateMode === 'fixed' ? 'fixed' : 'live';
   const [draftMode, setDraftMode] = useState<RateBasis>(confirmedMode);
-  const [draftRate, setDraftRate] = useState(() => rateInputValue(settingsFixedRate(state, code) ?? knownLiveRate(state, code)));
+  const [draftRate, setDraftRate] = useState(() => rateInputValue(settingsFixedRate(state, code) ?? rememberedRate(state, code) ?? knownLiveRate(state, code)));
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const mountedRef = useRef(true);
@@ -32,7 +36,7 @@ export function RateModeSwitch({ state, updateState }: { state: AppState; update
     setBusy(false);
     setMessage(null);
     setDraftMode(confirmedMode);
-    setDraftRate(rateInputValue(settingsFixedRate(stateRef.current, code) ?? knownLiveRate(stateRef.current, code)));
+    setDraftRate(rateInputValue(settingsFixedRate(stateRef.current, code) ?? rememberedRate(stateRef.current, code) ?? knownLiveRate(stateRef.current, code)));
   }, [state.activeTripId, code]);
   useEffect(() => { setDraftMode(confirmedMode); }, [confirmedMode]);
 
@@ -48,7 +52,7 @@ export function RateModeSwitch({ state, updateState }: { state: AppState; update
     try {
       const live = await confirmLiveRate(code);
       if (!isCurrent()) return;
-      updateState(live.patch);
+      updateState({ ...live.patch, ...rememberRatePatch(stateRef.current, code) });
       setMessage({ tone: 'ok', text: `已轉用即時匯率：1 HKD = ${formatRate(live.rate)} ${code}` });
     } catch (error) {
       if (!isCurrent()) return;
@@ -59,16 +63,16 @@ export function RateModeSwitch({ state, updateState }: { state: AppState; update
     }
   }
 
-  function saveFixed() {
-    const rate = parseRateInput(draftRate);
+  function saveFixed(rate = parseRateInput(draftRate), lots?: ExchangeLot[]) {
     if (!isValidFixedRate(rate)) {
       setMessage({ tone: 'error', text: '固定匯率必須大於 0，並且不超過 1,000,000。' });
       return;
     }
     requestRef.current += 1;
     setBusy(false);
-    updateState(fixedRatePatch(stateRef.current, code, rate));
-    setMessage({ tone: 'ok', text: `已採用固定匯率：1 HKD = ${formatRate(rate)} ${code}` });
+    updateState({ ...fixedRatePatch(stateRef.current, code, rate), ...rememberRatePatch(stateRef.current, code, rate, lots) });
+    if (lots) setDraftRate(exchangeRateText(rate));
+    setMessage({ tone: 'ok', text: `已採用固定匯率：1 HKD = ${lots ? exchangeRateText(rate) : formatRate(rate)} ${code}` });
   }
 
   return (
@@ -77,14 +81,17 @@ export function RateModeSwitch({ state, updateState }: { state: AppState; update
         options={[{ value: 'live', label: '即時匯率' }, { value: 'fixed', label: '固定匯率' }]}
         onChange={(mode) => { if (mode === 'live') void chooseLive(); else { requestRef.current += 1; setBusy(false); setDraftMode('fixed'); setMessage(null); } }} />
       {draftMode === 'fixed' ? (
-        <div className="rate-mode-fixed">
-          <label>
-            <span>1 HKD =</span>
-            <input aria-label={`固定匯率（1 HKD = ${code}）`} type="text" inputMode="decimal" readOnly={code === 'HKD'} value={draftRate} onChange={(e) => { setDraftRate(e.target.value); setMessage(null); }} />
-            <b>{code}</b>
-          </label>
-          <button className="primary" type="button" onClick={saveFixed}><CheckCircle2 size={16} aria-hidden="true" />{confirmedMode === 'fixed' ? '更新' : '採用'}</button>
-        </div>
+        <ExchangeLots key={`${state.activeTripId}:${code}`} state={state} code={code}
+          onApply={saveFixed} onToggle={() => setMessage(null)}>
+          <div className="rate-mode-fixed">
+            <label>
+              <span>1 HKD =</span>
+              <input aria-label={`固定匯率（1 HKD = ${code}）`} type="text" inputMode="decimal" readOnly={code === 'HKD'} value={draftRate} onChange={(e) => { setDraftRate(e.target.value); setMessage(null); }} />
+              <b>{code}</b>
+            </label>
+            <button className="primary" type="button" onClick={() => saveFixed()}><CheckCircle2 size={16} aria-hidden="true" />{confirmedMode === 'fixed' ? '更新' : '採用'}</button>
+          </div>
+        </ExchangeLots>
       ) : (
         <p className="rate-mode-live" role={busy ? 'status' : undefined}>{busy ? <><LoaderCircle size={14} className="spin" aria-hidden="true" /> 取得即時匯率…</> : <>1 HKD = <b>{formatRate(perHkdForCurrency(state, code))}</b> {code} · 已確認記帳匯率</>}</p>
       )}
@@ -100,42 +107,11 @@ function parseRateInput(value: string): number {
 
 const rateInputValue = (rate: number | undefined) => (rate && Number.isFinite(rate) ? String(rate) : '');
 
-const OPERATORS = ['+', '−', '×', '÷'] as const;
-type Operator = typeof OPERATORS[number];
-const isOperator = (token: string): token is Operator => (OPERATORS as readonly string[]).includes(token);
-
-// Left-to-right evaluation with × ÷ before + −; a trailing operator is ignored while typing.
-export function evaluateExpression(expression: string): number {
-  const tokens = expression.match(/(\d+\.?\d*|\.\d+|[+−×÷])/g) || [];
-  if (tokens.join('') !== expression) return Number.NaN;
-  if (tokens[0] === '−') tokens.splice(0, 2, String(-Number(tokens[1])));
-  while (tokens.length && isOperator(tokens[tokens.length - 1])) tokens.pop();
-  if (!tokens.length) return 0;
-  const terms: number[] = [];
-  const signs: Operator[] = [];
-  let current = Number(tokens[0]);
-  for (let i = 1; i < tokens.length; i += 2) {
-    const op = tokens[i] as Operator;
-    const next = Number(tokens[i + 1]);
-    if (op === '×') current *= next;
-    else if (op === '÷') current = next === 0 ? Number.NaN : current / next;
-    else { terms.push(current); signs.push(op); current = next; }
-  }
-  terms.push(current);
-  return terms.slice(1).reduce((sum, term, index) => (signs[index] === '+' ? sum + term : sum - term), terms[0]);
-}
-
-const KEYS: Array<{ key: string; label?: string; className?: string }> = [
-  { key: 'C', className: 'is-fn' }, { key: '⌫', className: 'is-fn' }, { key: '÷', className: 'is-op' }, { key: '×', className: 'is-op' },
-  { key: '7' }, { key: '8' }, { key: '9' }, { key: '−', className: 'is-op' },
-  { key: '4' }, { key: '5' }, { key: '6' }, { key: '+', className: 'is-op' },
-  { key: '1' }, { key: '2' }, { key: '3' }, { key: '=', className: 'is-eq' },
-  { key: '0', className: 'is-zero' }, { key: '.' },
-];
+export { evaluateExpression };
 
 export function CurrencyCalculator({ state, onClose }: { state: AppState; onClose: () => void }) {
   const code = rateCurrency(state);
-  const settingsFixed = settingsFixedRate(state, code);
+  const settingsFixed = settingsFixedRate(state, code) ?? rememberedRate(state, code);
   const [basis, setBasis] = useState<RateBasis>(state.rateMode === 'fixed' ? 'fixed' : 'live');
   const [liveRate, setLiveRate] = useState(() => knownLiveRate(state, code));
   const [liveSnapshot, setLiveSnapshot] = useState<CurrencySnapshot | null>(() => usableSnapshot(loadCurrencySnapshot()));
@@ -152,7 +128,7 @@ export function CurrencyCalculator({ state, onClose }: { state: AppState; onClos
   const fixedRate = settingsFixed ?? parseRateInput(customFixed);
   const rate = basis === 'live' ? liveRate : (isValidFixedRate(fixedRate) ? fixedRate : undefined);
   const input = useMemo(() => evaluateExpression(expression), [expression]);
-  const result = rate && Number.isFinite(input) ? (toHkd ? input / rate : input * rate) : Number.NaN;
+  const result = rate && Number.isFinite(input) ? (toHkd ? receiptHkd : receiptForeign)(input, rate) : Number.NaN;
   const fromCode = toHkd ? code : 'HKD';
   const resultCode = toHkd ? 'HKD' : code;
 
@@ -179,30 +155,14 @@ export function CurrencyCalculator({ state, onClose }: { state: AppState; onClos
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [basis]);
 
+  const freshResult = useRef(false);
   function press(key: string) {
-    setExpression((current) => {
-      if (key === 'C') return '';
-      if (key === '⌫') return current.slice(0, -1);
-      if (key === '=') {
-        const value = evaluateExpression(current);
-        return Number.isFinite(value)
-          ? value.toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: 4 }).replace('-', '−')
-          : current;
-      }
-      const last = current.slice(-1);
-      if (isOperator(key)) {
-        if (!current) return key === '−' ? '' : current;
-        return isOperator(last) ? current.slice(0, -1) + key : current + key;
-      }
-      const lastNumber = current.split(/[+−×÷]/).pop() || '';
-      if (key === '.') return lastNumber.includes('.') ? current : current + (lastNumber ? '.' : '0.');
-      if (lastNumber.replace('.', '').length >= 12) return current;
-      return lastNumber === '0' ? current.slice(0, -1) + key : current + key;
-    });
+    const replace = freshResult.current && /^[0-9.]$/.test(key);
+    freshResult.current = key === '=' && calculatorResult(expression) != null;
+    setExpression(current => pressCalculatorKey(replace ? '' : current, key));
   }
 
   useEffect(() => {
-    const map: Record<string, string> = { '*': '×', x: '×', '/': '÷', '-': '−', '+': '+', Enter: '=', '=': '=', Backspace: '⌫', Delete: 'C' };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') { event.preventDefault(); onClose(); return; }
       if (event.key === 'Tab') {
@@ -218,13 +178,14 @@ export function CurrencyCalculator({ state, onClose }: { state: AppState; onClos
       const target = event.target as HTMLElement | null;
       if (target?.tagName === 'INPUT') return;
       // Let focused rate tabs, disclosure controls and links use native Enter activation.
-      if (event.key === 'Enter' && target?.closest('[role="tab"], a, summary')) return;
-      const key = /^[0-9.]$/.test(event.key) ? event.key : map[event.key];
+      if (event.key === 'Enter' && target?.closest('[role="tab"], a, summary, .calc-swap, .calc-rate-refresh, .icon-btn')) return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const key = calculatorShortcut(event.key);
       if (key) { event.preventDefault(); press(key); }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [onClose, expression]);
 
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
@@ -237,10 +198,7 @@ export function CurrencyCalculator({ state, onClose }: { state: AppState; onClos
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="calc-title" onClick={onClose}>
       <div ref={dialogRef} className="modal sheet calc-modal" onClick={(event) => event.stopPropagation()}>
         <div className="modal-head">
-          <div>
-            <h2 id="calc-title">貨幣計數機</h2>
-            <p className="muted">輸入{fromCode === 'HKD' ? '港幣' : ` ${code} `}金額，即時換算。</p>
-          </div>
+          <h2 id="calc-title">貨幣計數機</h2>
           <button className="icon-btn" type="button" aria-label="關閉" onClick={onClose}><X size={18} /></button>
         </div>
 
@@ -277,18 +235,12 @@ export function CurrencyCalculator({ state, onClose }: { state: AppState; onClos
             <ArrowUpDown size={18} aria-hidden="true" />
           </button>
           <div className="calc-line is-result">
-            <span>{resultCode}</span>
+            {resultCode !== 'HKD' && <span>{resultCode}</span>}
             <strong>{Number.isFinite(result) ? `${currencyPrefix(resultCode).trim()} ${result.toLocaleString('en-US', { maximumFractionDigits: 2 })}` : '—'}</strong>
           </div>
         </div>
 
-        <div className="calc-keys" role="group" aria-label="計數機按鍵">
-          {KEYS.map(({ key, className }) => (
-            <button key={key} type="button" className={`calc-key ${className || ''}`} onClick={() => press(key)} aria-label={key === '⌫' ? '刪除一位' : key === 'C' ? '清除' : undefined}>
-              {key === '⌫' ? <Delete size={20} aria-hidden="true" /> : key}
-            </button>
-          ))}
-        </div>
+        <CalculatorKeys press={press} />
         <RateReference state={state} currency={code} fixed={basis === 'fixed'} snapshot={liveSnapshot} />
       </div>
     </div>,

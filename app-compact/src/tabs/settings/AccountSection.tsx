@@ -25,7 +25,7 @@ export function AccountSection({ ctx, updatePassword, onSignOut, onSignOutClick,
     setStatus('');
     try {
       await updatePassword(newPasswordInput);
-      setStatus('成功喺雲端為你嘅帳號設定密碼！以後喺新裝置可以直接用呢個密碼登入 🔑');
+      setStatus('已設定密碼，新裝置亦可使用。');
       setNewPasswordInput('');
     } catch (err) {
       setStatus(`設定密碼失敗：${redactedError(err)}`);
@@ -42,9 +42,6 @@ export function AccountSection({ ctx, updatePassword, onSignOut, onSignOutClick,
       await onClearDeviceData();
       await onSignOut();
       setShowClearDeviceConfirm(false);
-      // In-memory state still holds the wiped data and the persistence effect would write it
-      // straight back — reload so the wipe actually sticks (same pattern as delete-account).
-      setTimeout(() => { window.location.reload(); }, 300);
     } catch (err) {
       setStatus(`清除裝置資料失敗：${redactedError(err)}`);
     } finally {
@@ -175,10 +172,10 @@ export function AccountSection({ ctx, updatePassword, onSignOut, onSignOutClick,
           </div>
           <h2>清除此裝置資料？</h2>
           <p>
-            會清除此帳號喺本機嘅快取資料、裝置信任同 IndexedDB snapshot，然後登出 Supabase。
+            將登出並清除呢個帳戶嘅本機資料同裝置信任。
           </p>
           <p className="muted">
-            雲端 Supabase / Notion 資料不會刪除；下次登入會重新由雲端同步。
+            雲端同 Notion 資料會保留，下次登入可再同步。
           </p>
           <div className="modal-actions">
             <button className="secondary" type="button" disabled={!!busy} onClick={() => setShowClearDeviceConfirm(false)}>
@@ -210,13 +207,13 @@ export function AccountSection({ ctx, updatePassword, onSignOut, onSignOutClick,
           </div>
           <h2>⚠️ 永久刪除帳戶及資料？</h2>
           <p style={{ color: '#dc2626', fontWeight: 600 }}>
-            呢個操作係絕對無得撤銷嘅！
+            刪除後無法復原。
           </p>
           <p>
-            如果確認，你嘅 Supabase 帳號、所有個人設定、未共享嘅私有旅程以及相關消費紀錄都會被徹底刪除。
+            將永久刪除帳戶、個人設定、私人旅程同相關開支。
           </p>
           <p className="muted" style={{ fontSize: '12px' }}>
-            💡 對於同其他人共享緊嘅旅程，相關嘅 Supabase 同 Notion 數據將會被保留，等其他成員仲可以繼續存取 shared trip 資訊。
+            共享旅程嘅雲端同 Notion 資料會保留，其他成員仍可存取。
           </p>
           {deleteAccountError && (
             <p style={{ color: '#dc2626', fontWeight: 600, fontSize: '13px', background: 'rgba(220,38,38,0.08)', padding: '8px 12px', borderRadius: '8px', marginTop: '8px' }}>
@@ -225,7 +222,7 @@ export function AccountSection({ ctx, updatePassword, onSignOut, onSignOutClick,
           )}
           <div style={{ marginTop: '12px', width: '100%' }}>
             <label style={{ display: 'grid', gap: '4px', fontSize: '12px', fontWeight: 800, color: '#374151', textAlign: 'left' }}>
-              請輸入你嘅 Email 帳號以確認刪除:
+              輸入帳戶電郵確認刪除：
               <input
                 type="text"
                 value={deleteConfirmEmailInput}

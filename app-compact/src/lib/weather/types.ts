@@ -1,3 +1,5 @@
+import { normalizeZone } from '../../domain/trip/context';
+
 export interface WeatherCoord {
   label: string;
   lat: number;
@@ -35,6 +37,13 @@ export interface WeatherSource {
 export interface WeatherHour extends WeatherReading {
   /** Wall-clock time at the destination. Never the device's timezone. */
   time: string;
+  /** Native feeds include the instant, so repeated hours at a DST change are distinct. */
+  startsAt?: number;
+}
+
+export function liveWeatherHour(hours: WeatherHour[], local: string, now: number): WeatherHour | undefined {
+  return hours.find(hour => hour.time.slice(0, 13) === local.slice(0, 13)
+    && (hour.startsAt == null || (now >= hour.startsAt && now - hour.startsAt < 3_600_000)));
 }
 
 export interface WeatherObservation extends WeatherReading {
@@ -58,8 +67,12 @@ export interface WeatherDay {
 }
 
 export interface WeatherBulletin {
+  /** Keep usable readings after a 429, but don't start supplementary queries. */
+  rateLimited?: boolean;
   observation?: WeatherObservation;
   daily?: WeatherDay;
+  /** Open-Meteo local wall times, never attributed to an official daily bulletin. */
+  daylight?: { sunrise: string; sunset: string; estimated?: boolean };
   hourly: WeatherHour[];
   hourlySource?: WeatherSource;
   timezone?: string;
@@ -82,24 +95,36 @@ export function weatherNumber(value: unknown, min = -Infinity, max = Infinity): 
   return Number.isFinite(n) && n >= min && n <= max ? n : undefined;
 }
 
+const zoneFormatters = new Map<string, Intl.DateTimeFormat>();
 export function weatherTimezone(zone?: string): string {
-  const aliases: Record<string, string> = { JST: 'Asia/Tokyo', HKT: 'Asia/Hong_Kong', KST: 'Asia/Seoul', SGT: 'Asia/Singapore', UTC: 'UTC' };
-  const candidate = aliases[zone || ''] || zone || '';
+  const candidate = normalizeZone(zone) || 'UTC';
+  if (zoneFormatters.has(candidate)) return candidate;
   try {
-    if (candidate) new Intl.DateTimeFormat('en', { timeZone: candidate }).format(0);
-    return candidate || 'UTC';
-  } catch { return 'UTC'; }
+    const formatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone: candidate, year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    });
+    if (zoneFormatters.size >= 64) zoneFormatters.delete(zoneFormatters.keys().next().value!);
+    zoneFormatters.set(candidate, formatter);
+    return candidate;
+  } catch { return weatherTimezone('UTC'); }
 }
 
 export function weatherLocalTime(at: string | number, timezone: string): string {
   const date = new Date(at);
   if (!Number.isFinite(date.getTime())) return '';
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: weatherTimezone(timezone), year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  }).formatToParts(date);
+  const parts = zoneFormatters.get(weatherTimezone(timezone))!.formatToParts(date);
   const p = (type: string) => parts.find((part) => part.type === type)?.value || '';
   return `${p('year')}-${p('month')}-${p('day')}T${p('hour')}:${p('minute')}`;
+}
+
+export function forecastTime(time: unknown, date: string): time is string {
+  return typeof time === 'string' && time.startsWith(date + 'T') && /^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d$/.test(time);
+}
+
+export function isWeatherNight(time: string, daylight?: WeatherBulletin['daylight']): boolean | undefined {
+  if (!daylight) return undefined;
+  return time < daylight.sunrise || time >= daylight.sunset;
 }
 
 export function weatherLabel(code?: number): string {

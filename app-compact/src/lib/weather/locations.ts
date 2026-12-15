@@ -1,11 +1,12 @@
 import type { ItineraryDay } from '../types';
 import { countryHintFor, GEO_DICTIONARY, geoDistanceKm } from '../geo';
+import { itineraryReminder } from '../journeyTools';
 import { weatherRequest } from './http';
-import { weatherNumber, weatherTimezone, type WeatherCoord } from './types';
+import { weatherLocalTime, weatherNumber, weatherTimezone, type WeatherCoord } from './types';
 
 const COUNTRY_ALIASES: Record<string, string[]> = {
-  JP: ['Japan', '日本', 'JPN'], HK: ['Hong Kong', '香港', 'Hong Kong SAR'],
-  KR: ['South Korea', 'Korea', 'Republic of Korea', '韓國', '韩国'],
+  JP: ['Japan', '日本', 'JPN'], HK: ['Hong Kong', '香港', 'Hong Kong SAR', 'HKG'],
+  KR: ['South Korea', 'Korea', 'Republic of Korea', '韓國', '韩国', 'KOR'],
   TW: ['Taiwan', '台灣', '臺灣', '台湾'], SG: ['Singapore', '新加坡', '星加坡'],
   US: ['United States', 'United States of America', 'USA', 'U.S.', '美國', '美国'],
   CA: ['Canada', '加拿大'], GB: ['United Kingdom', 'UK', 'England', 'Scotland', 'Wales', '英國', '英国'],
@@ -16,11 +17,13 @@ const COUNTRY_ALIASES: Record<string, string[]> = {
   VN: ['Vietnam', '越南'], PH: ['Philippines', '菲律賓'], IT: ['Italy', '意大利', '義大利'],
   ES: ['Spain', '西班牙'], PT: ['Portugal', '葡萄牙'], NL: ['Netherlands', '荷蘭'],
   CH: ['Switzerland', '瑞士'], AT: ['Austria', '奧地利'], BE: ['Belgium', '比利時'],
+  EG: ['Egypt', '埃及'], IN: ['India', '印度'], MX: ['Mexico', '墨西哥'], BR: ['Brazil', '巴西'],
+  MO: ['Macao', 'Macau', '澳門', '澳门'], ID: ['Indonesia', '印尼', '印度尼西亞'],
 };
 
 export function weatherCountryCode(value?: string): string | undefined {
   const text = String(value || '').trim().toLowerCase();
-  if (!text) return undefined;
+  if (!text || text === 'eu') return undefined;
   if (/^[a-z]{2}$/.test(text)) return text === 'uk' ? 'GB' : text.toUpperCase();
   return Object.entries(COUNTRY_ALIASES).find(([, names]) => names.some((name) => name.toLowerCase() === text))?.[0];
 }
@@ -28,6 +31,10 @@ export function weatherCountryCode(value?: string): string | undefined {
 const ZONE_COUNTRY: Record<string, string> = {
   'Asia/Tokyo': 'JP', 'Asia/Seoul': 'KR', 'Asia/Hong_Kong': 'HK', 'Asia/Taipei': 'TW',
   'Asia/Singapore': 'SG', 'Europe/London': 'GB', 'Europe/Oslo': 'NO',
+  'Asia/Shanghai': 'CN', 'Asia/Macau': 'MO', 'Asia/Bangkok': 'TH', 'Asia/Kolkata': 'IN',
+  'Asia/Ho_Chi_Minh': 'VN', 'Asia/Kuala_Lumpur': 'MY', 'Asia/Manila': 'PH', 'Africa/Cairo': 'EG',
+  'America/New_York': 'US', 'America/Los_Angeles': 'US', 'America/Chicago': 'US', 'America/Denver': 'US',
+  'America/Vancouver': 'CA', 'America/Toronto': 'CA', 'America/Montreal': 'CA',
 };
 
 type KnownPlace = WeatherCoord & { aliases: string[] };
@@ -61,7 +68,19 @@ export function validWeatherCoord(coord: Pick<WeatherCoord, 'lat' | 'lon'>): boo
 }
 
 export function weatherLocationKey(coord: WeatherCoord): string {
-  return `${coord.countryCode || ''}:${coord.lat}:${coord.lon}:${coord.timezone || ''}`;
+  if (coord.missing) return `missing:${coord.countryCode || ''}:${coord.label}`;
+  const prefix = coord.origin === 'device-location' ? 'device:' : '';
+  return `${prefix}${coord.countryCode || ''}:${coord.lat}:${coord.lon}:${coord.timezone || ''}`;
+}
+
+/** A trip can cross midnight or the date line between two itinerary days. */
+export function weatherDaysToday(days: ItineraryDay[], now: number, fallbackZone: string): ItineraryDay[] {
+  const today = new Map<string, string>();
+  return days.filter((day) => {
+    const zone = day.timezone || fallbackZone;
+    if (!today.has(zone)) today.set(zone, weatherLocalTime(now, zone).slice(0, 10));
+    return day.date === today.get(zone);
+  });
 }
 
 function nearestKnown(coord: WeatherCoord): KnownPlace | undefined {
@@ -70,7 +89,8 @@ function nearestKnown(coord: WeatherCoord): KnownPlace | undefined {
 }
 
 export function coordsForDay(day: ItineraryDay, limit = Infinity): WeatherCoord[] {
-  const countryCode = weatherCountryCode(day.country) || (!day.country ? ZONE_COUNTRY[day.timezone || ''] : undefined);
+  const countryCode = weatherCountryCode(day.country) || (!day.country ? ZONE_COUNTRY[weatherTimezone(day.timezone)] : undefined);
+  const spots = (day.spots || []).filter((spot) => !itineraryReminder(spot));
   const coords: WeatherCoord[] = [];
   const add = (coord: WeatherCoord) => {
     const existing = coords.find((other) => other.countryCode === coord.countryCode && geoDistanceKm(other, coord) < 12);
@@ -78,24 +98,29 @@ export function coordsForDay(day: ItineraryDay, limit = Infinity): WeatherCoord[
       existing.spotNames = [...new Set([...(existing.spotNames || []), ...(coord.spotNames || [])])];
     } else coords.push(coord);
   };
-  for (const spot of day.spots || []) {
+  for (const spot of spots) {
     if (spot.lat == null || spot.lon == null || !validWeatherCoord({ lat: spot.lat, lon: spot.lon })) continue;
-    const coord: WeatherCoord = { label: spot.name, lat: spot.lat, lon: spot.lon, countryCode, timezone: spot.timezone || day.timezone, origin: 'spot-coordinate', spotNames: [spot.name] };
+    // A cross-border day may have a different country/time zone at each stop.
+    const timezone = spot.timezone || day.timezone;
+    const spotCountry = spot.timezone && weatherTimezone(spot.timezone) !== weatherTimezone(day.timezone)
+      ? ZONE_COUNTRY[weatherTimezone(spot.timezone)] : countryCode;
+    const coord: WeatherCoord = { label: spot.name, lat: spot.lat, lon: spot.lon, countryCode: spotCountry, timezone, origin: 'spot-coordinate', spotNames: [spot.name] };
     const known = nearestKnown(coord);
     // Keep the real coordinate. Snapping mountain/coastal spots to a city gives misleading weather.
-    add({ ...coord, label: known?.label || spot.name, countryCode: countryCode || known?.countryCode, timezone: known?.timezone || coord.timezone });
+    add({ ...coord, label: known?.label || spot.name, countryCode: spotCountry || known?.countryCode, timezone: known?.timezone || coord.timezone });
   }
-  const hay = [day.city, day.region, ...(day.spots || []).map((spot) => `${spot.name} ${spot.address || ''}`)].filter(Boolean).join(' ').toLowerCase();
+  // 東京都 contains 京都 as a substring, but is not a second destination.
+  const hay = [day.city, day.region, ...spots.map((spot) => `${spot.name} ${spot.address || ''}`)].filter(Boolean).join(' ').replace(/東京都/g, '東京').toLowerCase();
   for (const place of PLACES) {
-    if (countryCode && place.countryCode !== countryCode) continue;
+    if ((day.country && !countryCode) || (countryCode && place.countryCode !== countryCode)) continue;
     if (!place.aliases.some((alias) => hay.includes(alias.toLowerCase()))) continue;
     if (coords.some((coord) => geoDistanceKm(coord, place) < 25)) continue;
     add({ label: place.label, lat: place.lat, lon: place.lon, timezone: place.timezone, countryCode: place.countryCode, origin: 'known-region' });
   }
   if (!coords.length) {
-    const hint = countryHintFor(day);
+    const hint = countryHintFor({ country: day.country, timezone: weatherTimezone(day.timezone) });
     for (const entry of GEO_DICTIONARY) {
-      if (hint && entry.geo.country !== hint) continue;
+      if (!hint || entry.geo.country !== hint) continue;
       if (entry.pattern.test(hay)) add({ ...entry.geo, label: entry.geo.city, countryCode: weatherCountryCode(entry.geo.country), timezone: day.timezone, origin: 'known-region' });
     }
   }
@@ -108,22 +133,30 @@ export function coordsForDay(day: ItineraryDay, limit = Infinity): WeatherCoord[
   return coords.length ? coords.slice(0, limit) : [{ label: day.city || day.region || day.country || '未設定地點', lat: NaN, lon: NaN, countryCode, timezone: day.timezone, missing: true, origin: 'missing' }];
 }
 
-export async function resolveCoordsForDay(day: ItineraryDay, limit = Infinity): Promise<WeatherCoord[]> {
+export async function resolveCoordsForDay(day: ItineraryDay, limit = Infinity, force = false): Promise<WeatherCoord[]> {
   const coords = coordsForDay(day, limit);
   if (coords.some((coord) => !coord.missing)) return coords;
   const countryCode = weatherCountryCode(day.country);
-  const queries = [...new Set([day.city, day.region].map((value) => String(value || '').trim()).filter(Boolean))];
+  const queries = [...new Set([day.city, day.region].map((value) => String(value || '').trim())
+    .filter((text) => text.length >= 2 && text.length <= 120 && !/^Day\s*\d+$|[@\p{C}]|https?:\/\//iu.test(text)))];
   for (const query of queries) {
     const params = new URLSearchParams({ name: query, count: '10', language: 'en', format: 'json' });
     if (countryCode) params.set('countryCode', countryCode);
     const json = await weatherRequest<{ results?: Array<{ name?: string; latitude?: number; longitude?: number; timezone?: string; country_code?: string; country?: string }> }>(
-      `https://geocoding-api.open-meteo.com/v1/search?${params}`, { ttl: 24 * 60 * 60_000 },
+      `https://geocoding-api.open-meteo.com/v1/search?${params}`, { ttl: 24 * 60 * 60_000, force },
     );
     const results = Array.isArray(json?.results) ? json.results : [];
     const scoped = results.filter((result) => {
       if (weatherNumber(result.latitude, -90, 90) == null || weatherNumber(result.longitude, -180, 180) == null) return false;
       if (countryCode) return result.country_code?.toUpperCase() === countryCode;
-      if (day.country) return !!result.country && result.country.toLowerCase() === day.country.trim().toLowerCase();
+      if (/^(EU|Europe|歐洲|欧洲)$/i.test(day.country?.trim() || '')) return result.timezone?.startsWith('Europe/');
+      if (day.country) {
+        if (result.country?.toLowerCase() === day.country.trim().toLowerCase()) return true;
+        // GeoNames returns English country names even for a Chinese itinerary.
+        if (typeof Intl.DisplayNames !== 'function' || !/^[a-z]{2}$/i.test(result.country_code || '')) return false;
+        return ['zh-HK', 'zh-TW', 'zh-CN'].some((locale) =>
+          new Intl.DisplayNames([locale], { type: 'region' }).of(result.country_code!) === day.country!.trim());
+      }
       return true;
     });
     // A city query names one destination, not every homonymous city in the response.
@@ -131,7 +164,7 @@ export async function resolveCoordsForDay(day: ItineraryDay, limit = Infinity): 
       const result = scoped[0];
       // Keep the itinerary’s Chinese place name when the geocoder supplies an English display name.
       const label = /[\u3400-\u9fff]/u.test(query) ? query : result.name || query;
-      return [{ label, lat: Number(result.latitude), lon: Number(result.longitude), countryCode: result.country_code?.toUpperCase(), timezone: weatherTimezone(result.timezone), origin: 'city-geocode', query }];
+      return [{ label, lat: Number(result.latitude), lon: Number(result.longitude), countryCode: result.country_code?.toUpperCase(), timezone: weatherTimezone(result.timezone || day.timezone), origin: 'city-geocode', query }];
     }
   }
   return coords;
@@ -140,7 +173,7 @@ export async function resolveCoordsForDay(day: ItineraryDay, limit = Infinity): 
 export function uniqueWeatherLocations(days: ItineraryDay[]): WeatherCoord[] {
   const found = new Map<string, WeatherCoord>();
   for (const day of days) for (const coord of coordsForDay(day)) {
-    const key = coord.missing ? `missing:${coord.countryCode}:${coord.label}` : weatherLocationKey(coord);
+    const key = weatherLocationKey(coord);
     if (!found.has(key)) found.set(key, coord);
   }
   return [...found.values()];

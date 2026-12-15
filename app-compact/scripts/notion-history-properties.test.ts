@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { BOSS_EMAILS, DEFAULT_STATE, isBoss } from '../src/lib/constants';
 import { createTripProfile } from '../src/domain/trip/normalize';
 import { brokerUrl, redactedError } from '../src/lib/credentialBroker';
-import { pushSettingsMeta, pushBackupSnapshot, pullAll } from '../src/lib/notion';
+import { archiveReceipt, pushReceipt, pushSettingsMeta, pushBackupSnapshot, pullAll } from '../src/lib/notion';
 import { canUseNotionMirror, extractNotionDatabaseId } from '../src/lib/notionAccess';
 import { drainSharedTripOutbox } from '../src/lib/sharedTripNotionOutbox';
 import type { Receipt } from '../src/lib/types';
@@ -11,8 +11,9 @@ const trip = createTripProfile({ name: 'Fixture', now: 1 });
 const state = { ...DEFAULT_STATE, activeTripId: trip.id, trips: [trip], notionDb: '1'.repeat(32),
   personalNotionConnected: true, credentialSession: 'local-fixture', credentialSessionExpiresAt: Date.now() + 300_000 };
 const originalFetch = globalThis.fetch;
-const props = { Store: { type: 'title' }, SourceID: { type: 'rich_text' }, TripID: { type: 'rich_text' }, 'Object Type': { type: 'select' }, Note: { type: 'rich_text' } };
+const props = { Store: { type: 'title' }, SourceID: { type: 'rich_text' }, TripID: { type: 'rich_text' }, 'Object Type': { type: 'select' }, Note: { type: 'rich_text' }, 'Photo URL': { type: 'url' } };
 const pages = new Map<string, string>();
+const requests: { path: string; method: string; body?: unknown }[] = [];
 const oldBlocks = new Map<string, string>();
 let latest = '';
 let refuseCodeWrite = false;
@@ -23,6 +24,7 @@ const allowedEndpoint = brokerUrl(state) + '/notion/request';
 globalThis.fetch = async (input, init) => {
   assert.equal(String(input), allowedEndpoint);
   const { path, method, body, databaseId } = JSON.parse(String(init?.body));
+  requests.push({ path, method, body });
   assert.equal(databaseId, state.notionDb);
   const reply = (data: object) => Response.json({ ok: true, data });
   if (path === '/databases/' + state.notionDb) return reply({ properties: props });
@@ -79,7 +81,20 @@ try {
   refusePageLookup = true;
   await assert.rejects(() => pushBackupSnapshot(state, { receipts: [] }), /503|temporary failure/);
   assert.equal(oldBlocks.get('code-__meta_backup__'), oldBackup);
+  const signedPhoto = 'https://fixture.invalid/storage/v1/object/sign/receipt-photos/photo.jpg?token=synthetic';
+  const receipt: Receipt = { id: 'receipt', sourceId: 'source', tripId: trip.id, store: 'Cafe', total: 12,
+    date: trip.startDate, category: 'food', payment: 'cash', photoUrl: signedPhoto };
+  requests.length = 0;
+  await assert.rejects(() => pushReceipt(state, receipt), /503|temporary failure/);
+  await assert.rejects(() => archiveReceipt(state, receipt), /503|temporary failure/);
+  assert.equal(requests.filter(r => r.path === '/pages').length, 0, 'A failed lookup cannot authorize a duplicate page');
   refusePageLookup = false;
+  requests.length = 0;
+  const existing = await pushReceipt(state, { ...receipt, notionPageId: latest });
+  assert.equal(existing.photoUrl, signedPhoto, 'The preview remains available on this device');
+  assert.equal(requests.filter(r => r.method === 'PATCH' && r.path.startsWith('/pages/')).length, 1);
+  assert.ok(!requests.some(r => r.path.startsWith('/blocks/')));
+  assert.ok(!JSON.stringify(requests).includes('token=synthetic'), 'Notion must never receive a signed Supabase URL');
   const longName = '旅'.repeat(148_000);
   await pushSettingsMeta({ ...state, trips: [{ ...trip, name: longName }] });
   assert.equal(JSON.parse(oldBlocks.get('code-__meta_settings__')!).trips[0].name.length, longName.length);

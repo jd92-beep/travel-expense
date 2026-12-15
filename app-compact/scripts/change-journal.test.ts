@@ -117,6 +117,14 @@ assert.equal(restoreJournal(terminal).queue[0].status, 'error');
 const terminalAttempts = terminal[0].attempts;
 const terminalError = terminal[0].error;
 // Same-or-older payload keeps terminal conflict evidence visible.
+terminal[0].payload = { ...terminal[0].payload, conflictVersion: 8 };
+for (const error of ['40001', '版本衝突：雲端已有另一版本', 'Version conflict']) {
+  const failed = [{ ...terminal[0], error }];
+  assert.deepEqual(settleChange(failed, failed[0].id, { kind: 'manual-retry' }).queue, failed);
+}
+const older = enqueueChange(terminal, receipt('terminal', { updatedAt: 5 }));
+assert.equal(older[0].payload?.conflictVersion, 8);
+assert.equal(older[0].payload?.updatedAt, 10);
 const terminalKept = enqueueChange(terminal, receipt('terminal', { updatedAt: 10 }));
 assert.equal(terminalKept[0].attempts, terminalAttempts);
 assert.equal(terminalKept[0].error, terminalError);

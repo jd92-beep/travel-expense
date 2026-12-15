@@ -1,0 +1,350 @@
+.calc-keys { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: clamp(44px, 5.7svh, 48px); gap: 6px; }
+.calc-key {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  border: 1px solid var(--theme-border);
+  border-radius: 12px;
+  background: var(--theme-card);
+  color: var(--theme-text);
+  font: inherit;
+  font-size: 19px;
+  line-height: 1;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: transform 100ms ease, background-color 120ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.calc-key:active { transform: scale(0.95); }
+.calc-key.is-fn { background: var(--theme-surface); color: var(--theme-muted); font-size: 16px; font-weight: 650; }
+.calc-key.is-op { background: color-mix(in srgb, var(--theme-accent) 12%, var(--theme-card)); color: var(--theme-accent); font-size: 20px; font-weight: 650; }
+.calc-key.is-eq { background: var(--theme-accent); border-color: var(--theme-accent); color: var(--theme-on-accent); font-size: 21px; }
+.calc-key:focus-visible { outline: 3px solid var(--theme-focus, var(--theme-accent)); outline-offset: 2px; }
+
+/* Both actions sit below the four capture routes. The optional OCR panel gets its own row. */
+.scan-calculators {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.scan-calculators > :not(button), .scan-calc-launch:last-child { grid-column: 1 / -1; }
+.scan-calculators > button {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 4px;
+  min-height: 60px;
+  padding: 7px 6px;
+  border: 1px solid var(--journey-rule);
+  border-radius: 14px;
+  background: var(--journey-surface);
+  color: var(--journey-ink);
+  font: inherit;
+  line-height: 1.35;
+  cursor: pointer;
+}
+.scan-calculators strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: clamp(14px, 4vw, 16px);
+  font-weight: 650;
+}
+.scan-calc-launch svg { color: var(--journey-accent); }
+.scan-calculators small {
+  font-size: 12px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  color: var(--journey-muted);
+}
+.scan-calculators .scan-amount-launch {
+  color: var(--theme-on-accent);
+  background: var(--theme-accent);
+  border-color: transparent;
+}
+.scan-amount-launch small { color: inherit; }
+.scan-calculators > button:focus-visible,
+.amount-calc-trigger:focus-visible {
+  outline: 3px solid var(--theme-focus, var(--theme-accent));
+  outline-offset: 2px;
+}
+
+/* A single currency / total control keeps the amount immediately below the merchant. */
+.receipt-money > label { margin-bottom: 6px; }
+.receipt-money-row, .calc-field-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+.receipt-editor-sheet .receipt-money-row {
+  padding: 4px;
+  background: var(--theme-card);
+  border: 1px solid var(--theme-border);
+  border-radius: 16px;
+}
+.receipt-money-row:has([aria-invalid="true"]) { border-color: var(--red); }
+.receipt-money-row:has(input:focus) { outline: 2px solid var(--theme-accent); }
+.receipt-editor-sheet .receipt-money-row :is(input, select) {
+  min-width: 0;
+  margin: 0;
+  color: var(--theme-text);
+  border: 0;
+  box-shadow: none;
+  border-radius: 11px;
+}
+.receipt-editor-sheet .receipt-money-row select {
+  width: 82px;
+  flex: none;
+  padding-inline: 8px;
+  background-color: var(--theme-surface);
+  font-weight: 650;
+}
+:root[data-app-theme] .receipt-editor-sheet .receipt-money-row input {
+  flex: 1;
+  text-align: right;
+  padding-inline: 2px 6px !important;
+  background: transparent;
+  font-size: 22px !important;
+  font-weight: 650 !important;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+}
+:root[data-app-theme] .receipt-editor-sheet .receipt-money-row input[data-long="true"] { font-size: 16px !important; }
+.amount-calc-trigger {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 11px;
+  color: var(--theme-accent);
+  background: color-mix(in srgb, var(--theme-accent) 11%, var(--theme-card));
+  cursor: pointer;
+}
+.receipt-money-row .amount-calc-trigger {
+  color: var(--theme-on-accent);
+  background: var(--theme-accent);
+}
+.calc-field-row > :is(label, input) { min-width: 0; flex: 1; }
+.calc-field-row label input { min-width: 0; width: 100%; }
+.calc-field-row:has(label) { align-items: end; }
+.scan-fx-modal .scan-fx-panel { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+.scan-fx-panel .calc-field-row { grid-column: 1 / -1; }
+.scan-fx-panel .amount-calc-trigger { width: 48px; height: 48px; }
+.scan-fx-panel .scan-fx-swap { width: 48px; }
+.receipt-editor-sheet .receipt-item-row { gap: 4px; }
+.receipt-item-row .receipt-item-line { padding-inline: 9px; }
+
+/* Native top layer keeps focus in the keypad, even over a scrolling receipt sheet. */
+dialog.amount-calc-layer {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  min-width: 0;
+  padding: 12px 12px max(12px, env(safe-area-inset-bottom));
+  border: 0;
+  color: var(--theme-text);
+  background: transparent;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  overscroll-behavior: contain;
+  outline: none;
+}
+dialog.amount-calc-layer:not([open]) { display: none; }
+dialog.amount-calc-layer::backdrop { background: rgb(8 21 26 / 48%); }
+.amount-calc-layer .amount-calc-sheet {
+  width: min(100%, 396px);
+  max-height: 100%;
+  padding: 6px clamp(12px, 3.8vw, 16px) 12px;
+  border-radius: 22px;
+  border-color: var(--theme-border);
+  background: var(--theme-card);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.amount-calc-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.modal.amount-calc-sheet .amount-calc-head h2 { margin: 0; font-size: 17px; line-height: 1.3; font-weight: 650; }
+.amount-calc-head .icon-btn {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+}
+.amount-calc-head output {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+  text-align: right;
+  font: 500 14px/1.4 system-ui, sans-serif;
+  color: var(--theme-muted);
+  scrollbar-width: none;
+}
+.amount-calc-head output[data-confirmed="true"] { color: var(--theme-accent); font-weight: 650; }
+.amount-calc-screen {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  color: var(--theme-text);
+  background: color-mix(in srgb, var(--theme-accent) 8%, var(--theme-card));
+  border-radius: 14px;
+  font: 550 14px/1.35 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.amount-readout { min-width: 0; flex: 1; container-type: inline-size; }
+.amount-primary, .amount-secondary {
+  display: flex;
+  align-items: baseline;
+  justify-content: end;
+  gap: 7px;
+}
+.amount-primary span { flex: none; color: var(--theme-accent); font-size: 16px; font-weight: 700; }
+.amount-primary { min-height: clamp(27px, 16.64cqi, 38.4px); align-content: center; }
+.amount-primary strong {
+  font-size: clamp(24px, 7.5vw, 30px);
+  font-size: clamp(20px, 13cqi, 30px);
+  font-weight: 650;
+  line-height: 1.28;
+  overflow-wrap: anywhere;
+  letter-spacing: -.02em;
+}
+.amount-primary strong[data-long="true"] { font-size: 17px; font-size: clamp(15px, 8cqi, 22px); }
+.amount-secondary { margin-top: 2px; color: var(--theme-muted); gap: 5px; }
+.amount-counterpart { min-width: 0; font-size: inherit; overflow-wrap: anywhere; }
+.amount-calc-sheet > p[role="alert"] { margin: 2px; color: var(--red); font-size: 13px; line-height: 1.45; }
+.amount-calc-sheet .calc-keys { margin-top: 6px; }
+.calc-key { padding: 0; touch-action: manipulation; }
+/* Keep numeric strokes legible even with decorative trip fonts. */
+html:root[data-app-theme] .modal .calc-keys .calc-key,
+html:root[data-app-theme] .modal .amount-calc-screen strong,
+html:root[data-app-theme] .modal .receipt-money-row input {
+  font-family: system-ui, sans-serif !important;
+}
+@media (min-width: 640px) {
+  dialog.amount-calc-layer { place-items: center; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(.amount-calc-trigger, .scan-calculators > button) { transition: transform 120ms ease, filter 120ms ease; }
+  :is(.amount-calc-trigger, .scan-calculators > button):active { transform: scale(.965); filter: brightness(.94); }
+  .amount-calc-sheet { animation: calc-enter 170ms ease-out; }
+  @keyframes calc-enter { from { opacity: 0; transform: translateY(14px); } }
+}
+@media (prefers-reduced-motion: reduce) {
+  .calc-key { transition: none; }
+  .calc-key:active { transform: none; filter: brightness(.88); }
+}
+
+/* The receipt keeps its denomination. Switching only changes the entry side. */
+.amount-swap {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--theme-accent);
+  background: var(--theme-card);
+  border: 1px solid var(--theme-border);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.amount-swap:disabled { opacity: .45; }
+.amount-swap:active { background: var(--theme-surface); }
+@media (prefers-reduced-motion: no-preference) {
+  .amount-swap svg { transition: transform .16s ease; }
+  .amount-swap:active svg { transform: translateY(2px) scale(.88); }
+}
+.amount-quote {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 2px;
+  min-height: 36px;
+  color: var(--theme-muted);
+  font-size: 13px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+html:root[data-app-theme] .amount-calc-sheet .amount-quote select {
+  flex: none;
+  width: auto;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 3px;
+  font-size: 13px !important;
+  font-weight: 650;
+  background: transparent !important;
+  color: var(--theme-accent) !important;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.amount-quote select option { background: var(--theme-card); color: var(--theme-text); }
+.amount-quote + [hidden] + .calc-keys { margin-top: 2px; }
+.amount-quote .icon-btn { flex: none; width: 44px; height: 44px; }
+.amount-quote > span:last-of-type { margin-left: auto; text-align: right; overflow-wrap: anywhere; }
+.amount-quote b { color: var(--theme-text); }
+.amount-swap:focus-visible, .amount-quote select:focus-visible {
+  outline: 2px solid var(--theme-accent);
+  outline-offset: 2px;
+}
+@media (max-height: 650px) {
+  .amount-calc-layer .amount-calc-sheet { padding-block: 3px 8px; }
+  .amount-calc-screen { padding: 6px 10px; }
+  .amount-calc-sheet .calc-keys { grid-auto-rows: 44px; gap: 5px; }
+  .amount-quote { margin-top: 0; }
+}
+@media (max-height: 560px) {
+  .modal-backdrop:has(> .receipt-editor-sheet) { padding-block: 4px; }
+  .modal.receipt-editor-sheet { max-height: calc(100dvh - 8px); }
+  .modal.receipt-editor-sheet > :is(.modal-head, .receipt-editor-actions) { padding-block: 4px; }
+}
+
+/* On short phones the fixed dock otherwise sits on top of both launchers.
+   Keep the trip artwork, drop the redundant heading and use a tighter capture area. */
+@media (max-width: 639px) and (max-height: 660px) {
+  html:root[data-app-theme] .journey-shell .scan-page {
+    & .planner-capture-panel .planner-panel-heading { display: none; }
+    & .scan-desk { gap: 8px; }
+    & .planner-scan-cover img { height: clamp(34px, 7svh, 46px); }
+    & .scan-press { padding: 8px !important; }
+    & .scan-stamp-shutter { min-height: 60px; padding: 8px; }
+    & .scan-route { min-height: 62px; gap: 3px; padding-block: 5px; }
+    & .scan-calculators > button { min-height: 56px; padding-block: 5px; }
+  }
+}
+
+/* Keep the receipt heading quieter than the amount, without reducing tap targets. */
+.modal.receipt-editor-sheet #receipt-editor-title {
+  margin: 0;
+  font-size: clamp(18px, 5vw, 20px);
+  font-weight: 650;
+  line-height: 1.35;
+}
+.amount-calc-screen[data-confirmed="true"] {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--theme-accent) 36%, transparent);
+}
+.amount-calc-sheet .calc-key.is-confirm { font-size: 25px; font-weight: 650; line-height: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .amount-calc-sheet .calc-key.is-confirm { animation: calc-confirm .16s ease-out; }
+  @keyframes calc-confirm { from { transform: translateX(-3px); } }
+}

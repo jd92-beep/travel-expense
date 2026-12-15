@@ -53,5 +53,5 @@ export async function confirmLiveRate(code: string): Promise<{ patch: Partial<Ap
 
 export function formatRate(rate: number | undefined): string {
   if (rate == null || !Number.isFinite(rate)) return '—';
-  return rate >= 100 ? rate.toLocaleString('en-US', { maximumFractionDigits: 2 }) : String(Number(rate.toFixed(4)));
+  return rate.toLocaleString('en-US', { maximumFractionDigits: 8, maximumSignificantDigits: 9 });
 }

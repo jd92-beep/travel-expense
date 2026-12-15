@@ -9,6 +9,7 @@ const user = { id: trip.owner_id, display_name: 'Fixture', avatar_url: 'fixture'
 const session = { access_token: 'synthetic-session', user } as unknown as Session;
 let count = 0;
 let photoIds: string[] = [];
+let missingPhotoTable = false;
 let unscopedTrip: string | null | undefined;
 const memberId = ids(9002);
 const memberName = () => '旅伴 ' + count;
@@ -44,6 +45,7 @@ globalThis.fetch = async (input, init) => {
       return Response.json(rows);
     }
     case 'receipt_photos': {
+      if (missingPhotoTable) return Response.json({ code: '42P01', message: 'Missing legacy table' }, { status: 404 });
       const requested = (url.searchParams.get('receipt_id') || '').slice(4, -1).split(',');
       photoIds.push(...requested);
       return Response.json(requested.map(id => ({ receipt_id: id, storage_path: id + '.jpg' })));
@@ -74,6 +76,11 @@ try {
     }
   }
   count = 2;
+  missingPhotoTable = true;
+  const legacy = await pullSupabaseData(session, DEFAULT_STATE);
+  assert.equal(legacy.receipts.length, 2);
+  assert.equal(legacy.photoMetadataAvailable, false, 'An unsupported metadata table cannot prove that uploaded photos disappeared');
+  missingPhotoTable = false;
   for (unscopedTrip of [null, '', 'default', 'dummy', ids(7999)]) {
     const result = await pullSupabaseData(session, DEFAULT_STATE);
     assert.deepEqual(result.receipts.map(r => r.supabaseId), [ids(1)], 'Only rows bound to a known trip enter local state');

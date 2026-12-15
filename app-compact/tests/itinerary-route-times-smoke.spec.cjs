@@ -82,5 +82,19 @@ test(live?'live Itinerary directions and durations':'itinerary shows both estima
   await day.getByRole('button',{name:'關閉本日車程估算'}).click();
   await expect(drive).not.toContainText('分鐘');
   expect(calls).toBe(1);
+  if (!live) {
+    page.once('dialog', dialog=>dialog.accept());
+    await day.getByRole('button',{name:'開啟本日車程估算'}).click();
+    await expect(drive).toContainText('9 分鐘');
+    expect(calls).toBe(2);
+    await day.getByRole('button',{name:'編輯 Day 1 行程'}).click();
+    const editor=page.locator('.timeline-day-editor');
+    await editor.getByLabel('名稱').last().fill('Edited Station');
+    await editor.getByRole('button',{name:'儲存',exact:true}).click();
+    await expect(day.getByRole('button',{name:'開啟本日車程估算'})).toBeVisible();
+    await expect(leg.getByText('Edited Station')).toBeVisible();
+    await expect(drive).not.toContainText('分鐘');
+    expect(calls).toBe(2);
+  }
 });
 }

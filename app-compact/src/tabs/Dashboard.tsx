@@ -21,6 +21,7 @@ import {
 import { ReceiptPhotoModal } from '../components/ReceiptPhotoModal';
 import { VisualIcon } from '../components/VisualIcon';
 import { DashboardWeatherChip } from '../components/DashboardWeatherChip';
+import { itineraryMapQuery, isMapStop } from '../lib/journeyTools';
 import { GlassCard, Reveal, TickerMoney } from '../components/ui';
 import { AnimatedCircularProgressBar } from '../components/ui/animated-circular-progress-bar';
 import { amountToHkd, currencyPrefix, formatCurrencyAmount, hkdToCurrency } from '../lib/currency';
@@ -1103,7 +1104,7 @@ export function Dashboard({
                 : `今日仲可以用 ${dayRemainingPrimary}`}
             </strong>
             <small>
-              {todayTone === 'idle' ? '喺預算總覽設定總預算，就會計到每日預算。'
+              {todayTone === 'idle' ? '設定總預算即可查看每日預算。'
                 : `每日預算 ${dailyBudgetPrimary} · ${dailyBudgetSecondary}${todayTone === 'near' ? ' · 接近上限' : ''}`}
             </small>
           </div>
@@ -1161,17 +1162,17 @@ export function Dashboard({
                   <small>{typeLabel}{day?.city || day?.region ? ` · ${day?.city || day?.region}` : ''}</small>
                 </button>
                 <div className="dashboard-compact-itinerary-actions">
-                  <button
+                  {isMapStop(spot) && <button
                     type="button"
                     aria-label={`開啟 ${spot.name} 地圖`}
                     title="開啟 Google Map"
                     onClick={(e) => {
                       e.stopPropagation();
-                      openMapExternal(spot.mapUrl, spot.name, spot.address);
+                      openMapExternal(spot.mapUrl, itineraryMapQuery(spot, day));
                     }}
                   >
                     <MapPin size={14} /> 地圖
-                  </button>
+                  </button>}
                   {matchedReceipt ? (
                     <button
                       type="button"
@@ -1312,13 +1313,13 @@ export function Dashboard({
                   </p>
                 )}
                 <div className="flex gap-2 mt-2">
-                  <button
+                  {isMapStop(sheet.spot) && <button
                     className="flex-1 bg-slate-100 text-slate-700 font-bold py-2.5 rounded-xl text-xs text-center border border-slate-200/50 hover:bg-slate-200/50 transition-all"
                     type="button"
-                    onClick={() => openMapExternal(sheet.spot.mapUrl, sheet.spot.name, sheet.spot.address)}
+                    onClick={() => openMapExternal(sheet.spot.mapUrl, itineraryMapQuery(sheet.spot, day))}
                   >
                     開地圖
-                  </button>
+                  </button>}
                   <button
                     className="flex-1 bg-[#D94132] text-white font-bold py-2.5 rounded-xl text-xs hover:bg-red-700 transition-all"
                     type="button"
@@ -1378,7 +1379,7 @@ export function Dashboard({
                     />
                   </div>
                   <div className="flex flex-col gap-1">
-                    <label className="text-xs font-bold text-slate-500">目的地 <span className="text-[11px] text-slate-400 font-semibold">(城市或國家名稱，影響天氣與幣種)</span></label>
+                    <label className="text-xs font-bold text-slate-500">目的地 <span className="text-[11px] text-slate-400 font-semibold">（用於天氣同貨幣）</span></label>
                     <input
                       type="text"
                       value={newTripDestination}
@@ -1531,12 +1532,12 @@ export function Dashboard({
               {wizardStep === 4 && (
                 <div className="flex flex-col gap-3.5 animate-slide-in">
                   <div className="flex flex-col gap-1">
-                    <label className="text-xs font-bold text-[#6D5643]">📋 貼上你的行程計劃 (強烈建議)</label>
-                    <p className="text-[11px] text-slate-400 font-semibold -mt-0.5 mb-0.5">可以貼上長篇行程、酒店確認郵件或網上 copy 嘅筆記，AI 會幫你自動整理做 Timeline 同查天氣！</p>
+                    <label className="text-xs font-bold text-[#6D5643]">貼上行程</label>
+                    <p className="text-[11px] text-slate-400 font-semibold -mt-0.5 mb-0.5">貼上行程或酒店確認信，AI 會整理日程同查天氣。</p>
                     <textarea
                       value={newTripDetails}
                       onChange={(e) => setNewTripDetails(e.target.value)}
-                      placeholder={`例如：\n5月20號飛名古屋玩6日\n住 Daiwa Royal Hotel，check-in 15:00\nDay 1: 中部國際機場 → 名古屋城 → 大須商店街\nDay 2: 白川鄉合掌村 → 高山老街 → 飛驒牛午餐\n預算10萬日元...`}
+                      placeholder={`例：5 月 20 日名古屋出發，下午 3 點入住酒店，翌日去白川鄉。`}
                       rows={8}
                       className="w-full px-4 py-2.5 rounded-xl border border-slate-200 focus:border-[#6D5643] bg-slate-50/50 focus:bg-white text-sm focus:outline-none transition-all resize-vertical"
                     />
@@ -1561,13 +1562,13 @@ export function Dashboard({
                   {tripCreateStatus !== 'idle' && (
                     <div className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-800">
                       {tripCreateStatus === 'analyzing'
-                        ? '正在依序嘗試 Trip AI 模型，完成後會自動建立 Timeline、Weather target 同後端同步項目...'
-                        : 'Trip AI 模型梯隊暫時未能產生完整行程，會用目的地建議先建立可用時間線。'}
+                        ? '正在整理行程同天氣資料…'
+                        : 'AI 未能完成行程，先用目的地建議建立日程。'}
                     </div>
                   )}
                   {tripCreateError && (
                     <div className="px-3 py-2 rounded-xl bg-red-50 border border-red-200 text-[11px] font-bold text-red-700">
-                      {tripCreateError}。請稍後再試或到 Settings 換可用模型；為避免繞過用量限制，未有自動使用景點 fallback。
+                      {tripCreateError}。未有改用景點建議，請稍後重試或到設定換模型。
                     </div>
                   )}
                 </div>

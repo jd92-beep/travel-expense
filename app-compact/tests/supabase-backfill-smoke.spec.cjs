@@ -296,14 +296,16 @@ for (const size of [1, 3, 7]) test(`backfill sweeps ${size} additional local rec
   ]);
   expect(JSON.stringify(itineraryRpcCalls[0].p_itinerary)).not.toContain('行程外景點');
   expect(JSON.stringify(itineraryRpcCalls[0].p_itinerary)).toContain('白川鄉 合掌村');
-  const repairedState = await page.evaluate((userId) => {
-    const raw = localStorage.getItem(`boss-japan-tracker:state:supabase:${userId}`);
-    return raw ? JSON.parse(raw) : {};
-  }, userId);
-  const repairedTrip = repairedState.trips.find((trip) => trip.id === 'trip_backfill');
-  expect(repairedTrip.itineraryVersion).toBe(2);
-  expect(repairedTrip._itineraryNeedsRepair).toBe(false);
-  expect((repairedState.syncQueue || []).filter((item) => item.status === 'error' || item.status === 'failed').map(item => item.id)).toEqual(['exhausted']);
+  // Receipt POSTs can finish before React commits the repaired trip to storage.
+  await expect.poll(() => page.evaluate((userId) => {
+    const state = JSON.parse(localStorage.getItem(`boss-japan-tracker:state:supabase:${userId}`) || '{}');
+    const trip = state.trips?.find((item) => item.id === 'trip_backfill');
+    return {
+      version: trip?.itineraryVersion,
+      needsRepair: trip?._itineraryNeedsRepair,
+      failed: (state.syncQueue || []).filter((item) => item.status === 'error' || item.status === 'failed').map(item => item.id),
+    };
+  }, userId)).toEqual({ version: 2, needsRepair: false, failed: ['exhausted'] });
   const stores = receiptPosts.map((row) => row.store);
   expect(stores).toContain('味仙');
   expect(stores).toContain('驛麵通');
@@ -365,6 +367,8 @@ for (const size of [1, 2, 5]) test(`empty cloud pull purges ${size} revoked trip
       autoSync: false,
       activeTripId: 'trip_revoked',
       tripName: 'Revoked Trip',
+      budget: 8765,
+      customItinerary: [{ date: '2026-04-20', day: 1, region: 'Revoked place', spots: [{ name: 'Revoked spot' }] }],
       tripDateRange: { start: '2026-04-20', end: '2026-04-25' },
       trips: [
         {
@@ -375,7 +379,7 @@ for (const size of [1, 2, 5]) test(`empty cloud pull purges ${size} revoked trip
         },
         {
           id: 'trip_local', name: 'Local Trip', destinationSummary: 'Taipei', startDate: '2026-08-01', endDate: '2026-08-02',
-          homeCurrency: 'HKD', currencies: ['HKD', 'TWD'], timezones: ['Asia/Taipei'], version: 1, active: false,
+          homeCurrency: 'HKD', currencies: ['HKD', 'TWD'], timezones: ['Asia/Taipei'], version: 1, active: false, budget: 637,
           itinerary: [], createdAt: now, updatedAt: now,
         },
         ...Array.from({ length: size - 1 }, (_, i) => ({ id: 'revoked_' + i, supabaseId: '33333333-3333-4333-8333-' + String(i + 1).padStart(12, '0'),
@@ -410,6 +414,10 @@ for (const size of [1, 2, 5]) test(`empty cloud pull purges ${size} revoked trip
       tombstones: Object.keys(state.receiptTombstones || {}),
       deletedSources: state.notionDeletedSourceIds || [],
       activeTripId: state.activeTripId,
+      budget: state.budget,
+      tripName: state.tripName,
+      hasRevokedItinerary: JSON.stringify(state.customItinerary || []).includes('Revoked'),
+      names: state.persons?.map(person => person.name),
     };
   }, userId), { timeout: 15_000 }).toEqual({
     trips: ['trip_local'],
@@ -420,6 +428,10 @@ for (const size of [1, 2, 5]) test(`empty cloud pull purges ${size} revoked trip
     tombstones: [],
     deletedSources: [],
     activeTripId: 'trip_local',
+    budget: 637,
+    tripName: 'Local Trip',
+    hasRevokedItinerary: false,
+    names: ['Local'],
   });
   await expect.poll(() => page.evaluate(() => window.purgeNotices)).toContainEqual({ text: expect.stringContaining('（' + size + ' 個）'), hasRetry: false });
 });

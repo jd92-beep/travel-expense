@@ -30,7 +30,7 @@ async function openReview(page) {
   }, itinerary);
   await page.goto(`${origin}/travel-expense/compact/#settings`);
   await page.locator('.accordion-summary', { hasText: 'AI 行程更新' }).click();
-  await page.getByPlaceholder(/下次/).fill('2026-11-02 Seoul Day 1 12:00 Lunch');
+  await page.getByLabel('行程及預訂原文').fill('2026-11-02 Seoul Day 1 12:00 Lunch');
   await page.getByRole('button', { name: '用已選模型分析' }).click();
   const modal = page.getByRole('dialog', { name: '確認 AI 行程更新' });
   await expect(modal).toBeVisible();
@@ -80,6 +80,28 @@ test('trip review keyboard focus stays inside and applying keeps edited details'
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('boss-japan-tracker')).trips.find(trip => trip.active).itinerary[0].spots[0].name)).toBe('Confirmed review change');
 });
 
+test('new stops keep keyboard focus, cannot save an empty name, and clear queues a versioned trip edit', async ({ page }) => {
+  const modal = await openReview(page);
+  await modal.getByRole('button', { name:'新增', exact:true }).click();
+  const name = modal.getByLabel('地點 / 活動').last();
+  await name.fill('');
+  const confirm = modal.getByRole('button', {name:'確認並更新行程'});
+  await expect(confirm).toBeDisabled();
+  await name.pressSequentially('Seoul Tower');
+  await expect(name).toBeFocused();
+  await expect(name).toHaveValue('Seoul Tower');
+  await confirm.click();
+  await expect(modal).toHaveCount(0);
+  page.once('dialog',dialog=>void dialog.accept());
+  await page.getByRole('button',{name:'清除 AI 行程'}).click();
+  await expect.poll(()=>page.evaluate(()=>{
+    const state=JSON.parse(localStorage.getItem('boss-japan-tracker'));
+    const trip=state.trips.find(t=>t.active);
+    return [trip.itinerary.length,trip.version,trip.itineraryVersion,
+      state.syncQueue.some(q=>q.type==='trip' && q.entityId===trip.id && q.payload.updatedAt===trip.updatedAt)];
+  })).toEqual([0,3,3,true]);
+});
+
 for (const reducedMotion of ['reduce', 'no-preference']) {
   test(`trip review stays inside the viewport after opening from scrolled Settings (${reducedMotion})`, async ({ page }, info) => {
     await page.emulateMedia({ reducedMotion });
@@ -88,5 +110,18 @@ for (const reducedMotion of ['reduce', 'no-preference']) {
     await expect(modal.getByRole('button', { name: '關閉行程確認' })).toBeInViewport({ ratio: 1 });
     await expect(modal.getByRole('button', { name: '確認並更新行程' })).toBeInViewport({ ratio: 1 });
     await page.screenshot({ path: info.outputPath('review-contained.png'), animations: 'disabled' });
+    await expect(modal.getByRole('tab', {name:/Day 1/})).toBeInViewport({ratio:1});
+    await modal.locator('.trip-review-notices summary').last().click();
+    const size = reducedMotion === 'reduce' ? {width:320,height:568} : {width:1280,height:800};
+    await page.setViewportSize(size);
+    const tab = modal.getByRole('tab', {name:/Day 1/});
+    await tab.scrollIntoViewIfNeeded();
+    await expect(tab).toBeInViewport({ratio:1});
+    const lastAction = modal.getByRole('button',{name:'刪除',exact:true}).last();
+    await lastAction.scrollIntoViewIfNeeded();
+    await expect(lastAction).toBeInViewport({ratio:1});
+    await expect(modal.getByRole('button', {name:'確認並更新行程'})).toBeInViewport({ratio:1});
+    expect(await modal.locator('.trip-review-body').evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+    await page.screenshot({path:info.outputPath('review-editor.png'),animations:'disabled'});
   });
 }

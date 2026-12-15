@@ -165,7 +165,7 @@ export function Stats({ state, setState, updateState, onTab, onReturnToItinerary
         status={<StatusPill tone={overBudgetDays ? 'warning' : 'ok'}>{overBudgetDays ? `${overBudgetDays} 日超支` : '未超支'}</StatusPill>}
       >
         {trend.length ? <BudgetPaceChart trend={trend} dailyBudget={dailyBudget} dailyAverage={dailyAverage} state={state} /> : null}
-        {trend.length ? <details className="journey-data-details"><summary>查看每日開支數字</summary>{trend.map(([date, total]) => <Bar key={date} label={date} value={total} state={{ ...scopedState, receipts: analysisReceipts }} color={dailyBudget > 0 && total > dailyBudget ? '#C23B5E' : '#2d5a8e'} />)}</details> : <EmptyState title="未有紀錄" description="新增跨日期 receipt 後會形成趨勢。" />}
+        {trend.length ? <details className="journey-data-details"><summary>查看每日開支數字</summary>{trend.map(([date, total]) => <Bar key={date} label={date} value={total} state={{ ...scopedState, receipts: analysisReceipts }} color={dailyBudget > 0 && total > dailyBudget ? '#C23B5E' : '#2d5a8e'} />)}</details> : <EmptyState title="未有紀錄" description="記錄多日開支即可查看趨勢。" />}
       </DataPanel>
 
       <section className="stats-story-grid" aria-label="Budget story cards">
@@ -303,11 +303,11 @@ export function Stats({ state, setState, updateState, onTab, onReturnToItinerary
       </DataPanel>
 
       <DataPanel className="category-panel" icon={<PieChart size={19} />} title="類別" status={<StatusPill tone="neutral">{state.statsIncludeTransportLodging ? '包含大額' : '日常支出'}</StatusPill>}>
-        {catTotals.length ? catTotals.map((c) => <Bar key={c.id} label={c.name} leading={<VisualIcon id={categoryIconId(c.id)} label={c.name} size="sm" />} value={c.total} state={{ ...scopedState, receipts: analysisReceipts }} color={c.color} />) : <EmptyState title="未有紀錄" description="新增 receipt 後會自動顯示類別分佈。" />}
+        {catTotals.length ? catTotals.map((c) => <Bar key={c.id} label={c.name} leading={<VisualIcon id={categoryIconId(c.id)} label={c.name} size="sm" />} value={c.total} state={{ ...scopedState, receipts: analysisReceipts }} color={c.color} />) : <EmptyState title="未有紀錄" description="記帳後會顯示類別分佈。" />}
       </DataPanel>
 
       <DataPanel className="payment-panel" icon={<BarChart3 size={19} />} title="支付方式" status={<StatusPill tone="neutral">{payTotals.length} 種方式</StatusPill>}>
-        {payTotals.length ? payTotals.map((p) => <Bar key={p.id} label={p.name} value={p.total} state={{ ...scopedState, receipts: analysisReceipts }} color={p.color} />) : <EmptyState title="未有紀錄" description="現金、信用卡、PayPay、Suica 會分開統計。" />}
+        {payTotals.length ? payTotals.map((p) => <Bar key={p.id} label={p.name} value={p.total} state={{ ...scopedState, receipts: analysisReceipts }} color={p.color} />) : <EmptyState title="未有紀錄" description="按付款方式統計。" />}
       </DataPanel>
 
       <DataPanel
@@ -336,7 +336,7 @@ export function Stats({ state, setState, updateState, onTab, onReturnToItinerary
       <GlassCard className="stats-controls stats-glass" tone="control">
         <div>
           <h2>統一口徑</h2>
-          <p>此開關同「主頁」及「設定」共用；分帳結算仍計算全部收據，避免漏計真正欠款。</p>
+          <p>同主頁及設定共用。分帳仍計算全部收據。</p>
         </div>
         <div className="stats-toggle-row">
           <label className="check-row inline-check stats-switch">
@@ -482,9 +482,10 @@ function SpendingCompass({ categories, dailyBudget, dailyAverage, state, setStat
           <div className="spending-compass-ring" aria-hidden="true">
             <div className="spending-compass-copy">
               <span>預算使用</span>
-              <strong>{safeBudget > 0 ? <TickerMoney text={shownPercent} /> : shownPercent}</strong>
+              <strong>{safeBudget > 0 ? <TickerMoney text={usedPercent > 9999 ? '>9999%' : usedPercent < -999 ? '<-999%' : shownPercent} /> : shownPercent}</strong>
               <small>{safeBudget > 0 ? (overBudget ? '已超預算' : '已使用') : '未設定預算'}</small>
-              <b><TickerMoney text={fmtValue(activeTotal)} /></b>
+              {/* The exact value remains in the adjacent KPI and accessible summary. */}
+              {fmtValue(activeTotal).length <= 13 && <b><TickerMoney text={fmtValue(activeTotal)} /></b>}
             </div>
           </div>
           <div className="spending-compass-legend" aria-label="預算比例">
@@ -711,7 +712,7 @@ function BudgetPaceChart({ trend, dailyBudget, dailyAverage, state }: { trend: A
         <span><b>{peak ? peak[0] : '-'}</b><small>最高支出日</small></span>
       </div>
       <div className="budget-pace-chart" style={{ '--budget-line': `${budgetLine}%` } as CSSProperties}>
-        <i className="budget-pace-line" aria-hidden="true" />
+        {dailyBudget > 0 && <i className="budget-pace-line" aria-hidden="true" />}
         {trend.map(([date, total], idx) => {
           const over = dailyBudget > 0 && total > dailyBudget;
           const height = Math.max(8, Math.min(100, total / max * 100));

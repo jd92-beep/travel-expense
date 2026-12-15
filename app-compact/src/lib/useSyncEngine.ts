@@ -5,8 +5,9 @@ import { recordClientHeartbeat } from './clientHeartbeat';
 import { archiveSupabaseReceipt, createSharedTripOutboxSupabaseAdapter, hasSupabaseSession, isSupabaseConfigured, pullSupabaseData, pushSupabaseSettings, uploadReceiptPhoto, upsertSupabaseReceipt, upsertSupabaseTrip } from './supabase';
 import { drainSharedTripOutbox } from './sharedTripNotionOutbox';
 import { filterSupersededTripQueue, isReceiptTombstoned, mergePulledData, rawReceiptSourceId, receiptSourceTombstoneKey } from './syncMerge';
-import { enqueueChange, isTransientSyncErrorMessage, settleChange, type JournalOutcome } from './changeJournal';
-import { MAX_SYNC_RETRY_ATTEMPTS } from './constants';
+import { canManuallyRetry, isVersionConflictError, retryFailedChange, enqueueChange, isTransientSyncErrorMessage, settleChange, type JournalOutcome } from './changeJournal';
+import { DEFAULT_STATE, MAX_SYNC_RETRY_ATTEMPTS } from './constants';
+import { switchTrip } from '../domain/trip/normalize';
 import type { AppState, Receipt, SyncEngineState, SyncQueueItem, TripProfile } from './types';
 import type { Session } from '@supabase/supabase-js';
 
@@ -32,10 +33,12 @@ function redactError(error: unknown) {
   } else {
     raw = String(error || 'Sync failed');
   }
-  return raw
+  const code = (error as { code?: string } | null)?.code;
+  return (code === '40001' || code === '42501' ? code + ' ' + raw : String(raw))
     .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [redacted]')
     .replace(/ntn_[A-Za-z0-9._-]+/g, '[redacted-notion-token]')
     .replace(/sk-[A-Za-z0-9._-]+/g, '[redacted-key]')
+    .replace(/([?&](?:token|key|signature)=)[^&\s]+/gi, '$1[redacted]')
     .slice(0, 220);
 }
 
@@ -224,11 +227,12 @@ export function useSyncEngine(
             _photoSyncedToSupabase: localPhotoUnsynced
               ? false
               : (candidate._photoSyncedToSupabase || receipt._photoSyncedToSupabase),
-            supabasePhotoPath: receipt.supabasePhotoPath || candidate.supabasePhotoPath,
+            supabasePhotoPath: localPhotoUnsynced ? candidate.supabasePhotoPath : receipt.supabasePhotoPath || candidate.supabasePhotoPath,
             syncStatus: hasSupabaseSession(capturedSession) || canUseNotionMirror(current, false, (capturedSession as any)?.user?.email || null) ? 'queued' : 'local',
           };
         }
-        const nextSyncStatus = receipt.ledgerSyncStatus === 'notion_pending' || receipt.ledgerSyncStatus === 'queued'
+        const photoPending = hasSupabaseSession(capturedSession) && receipt.photoThumb && !receipt._photoSyncedToSupabase;
+        const nextSyncStatus = photoPending || receipt.ledgerSyncStatus === 'notion_pending' || receipt.ledgerSyncStatus === 'queued'
           ? 'queued'
           : receipt.ledgerSyncStatus === 'notion_failed' || receipt.ledgerSyncStatus === 'conflict'
             ? 'failed'
@@ -237,16 +241,22 @@ export function useSyncEngine(
       }),
       // If a receipt was deleted while this request was in flight, carry its
       // newly-created cloud identity/version to the delete instead of losing it.
-      syncQueue: current.syncQueue?.map((pending) => pending.type === 'delete-receipt' && pending.entityId === receipt.id ? {
-        ...pending,
-        updatedAt: Math.max(Date.now(), pending.updatedAt + 1),
-        payload: { ...pending.payload,
-          supabaseId: receipt.supabaseId || pending.payload?.supabaseId,
-          notionPageId: receipt.notionPageId || pending.payload?.notionPageId,
-          version: receipt.version || pending.payload?.version,
-          syncRevision: receipt.syncRevision || pending.payload?.syncRevision,
-        },
-      } : pending),
+      syncQueue: current.syncQueue?.map((pending) => {
+        if (pending.type === 'receipt' && pending.id === item.id && pending.updatedAt === item.updatedAt && receipt.supabaseId && hasSupabaseSession(capturedSession)) {
+          return { ...pending, payload: { ...pending.payload, cloudSaved: true,
+            supabaseId: receipt.supabaseId, version: receipt.version, updatedAt: receipt.updatedAt } };
+        }
+        return pending.type === 'delete-receipt' && pending.entityId === receipt.id ? {
+          ...pending,
+          updatedAt: Math.max(Date.now(), pending.updatedAt + 1),
+          payload: { ...pending.payload,
+            supabaseId: receipt.supabaseId || pending.payload?.supabaseId,
+            notionPageId: receipt.notionPageId || pending.payload?.notionPageId,
+            version: receipt.version || pending.payload?.version,
+            syncRevision: receipt.syncRevision || pending.payload?.syncRevision,
+          },
+        } : pending;
+      }),
       receiptTombstones: Object.fromEntries(Object.entries(current.receiptTombstones || {}).map(([key, tombstone]) => [key,
         tombstone.pending && key === receiptSourceTombstoneKey(receipt) ? { ...tombstone,
           supabaseId: receipt.supabaseId || tombstone.supabaseId,
@@ -286,11 +296,12 @@ export function useSyncEngine(
     setState((current) => {
       const failedItem = (current.syncQueue || []).find((item) => item.status === 'failed' || item.status === 'error');
       const hasFailure = failures > 0 || !!failedItem;
-      lastPushSucceededRef.current = !hasFailure;
+      const pending = pendingCount(current.syncQueue);
+      lastPushSucceededRef.current = !hasFailure && !pending;
       return {
         ...current,
-        globalSyncStatus: hasFailure ? 'error' : (pendingCount(current.syncQueue) ? 'queued' : 'synced'),
-        lastSyncedAt: hasFailure ? current.lastSyncedAt || 0 : Date.now(),
+        globalSyncStatus: hasFailure ? 'error' : (pending ? 'queued' : 'synced'),
+        lastSyncedAt: hasFailure || pending ? current.lastSyncedAt || 0 : Date.now(),
         syncError: failures ? lastError || '' : failedItem?.error || '',
       };
     });
@@ -319,8 +330,13 @@ export function useSyncEngine(
         return { kind: 'terminal-error', error: 'Local receipt missing at push time' };
       }
       const sharedLedger = usesSharedLedger(current, receipt);
-      let synced = supabaseSession
-        ? await upsertSupabaseReceipt(supabaseSession, current, { ...receipt, syncStatus: 'syncing' })
+      // Partial retries must not repeat a successful RPC: it bumps the version,
+      // changes updated_at and re-enqueues shared mirror work on the server.
+      const saved = item.payload?.cloudSaved && !!receipt.supabaseId
+        && item.payload.supabaseId === receipt.supabaseId
+        && item.payload.version === receipt.version && item.payload.updatedAt === receipt.updatedAt;
+      let synced = supabaseSession && !saved
+        ? { ...receipt, ...await upsertSupabaseReceipt(supabaseSession, current, { ...receipt, syncStatus: 'syncing' }) }
         : { ...receipt, syncStatus: 'syncing' as const };
       if (!isOperationCurrent(generation)) return;
       let photoError = '';
@@ -330,26 +346,33 @@ export function useSyncEngine(
           const { publicUrl, storagePath } = await uploadReceiptPhoto(supabaseSession, receiptUuid, receipt.photoThumb, 'image/jpeg', receipt.supabasePhotoPath);
           synced = { ...synced, photoUrl: publicUrl, supabasePhotoPath: storagePath, _photoSyncedToSupabase: true, _photoSyncAttempts: 0 };
         } catch (photoErr) {
-          // Photo failures use their own attempt budget so a couple of receipt-push
-          // retries do not permanently mark the photo as terminal.
+          // Track image failures separately; the journal bounds the entire mutation.
           const attempts = Number(receipt._photoSyncAttempts || 0) + 1;
           synced = { ...synced, _photoSyncedToSupabase: false, _photoSyncAttempts: attempts };
           photoError = redactError(photoErr);
-          console.warn(`[SyncEngine] Supabase photo upload failed (photo attempt ${attempts}/${MAX_SYNC_RETRY_ATTEMPTS}):`, photoErr);
+          console.warn(`[SyncEngine] Supabase photo upload failed (photo attempt ${attempts}/${MAX_SYNC_RETRY_ATTEMPTS})`);
         }
       }
       if (!isOperationCurrent(generation)) return;
-      if (hasNotionSync && !sharedLedger) {
-        if (receipt.visibility === 'private') {
-          if (receipt.notionPageId) await archiveReceipt(current, receipt);
-          synced = { ...synced, notionPageId: undefined };
-        } else {
-          synced = await pushReceipt(current, { ...synced, notionPageId: receipt.notionPageId });
+      try {
+        if (hasNotionSync && !sharedLedger && (!photoError || receipt.visibility === 'private')) {
+          if (receipt.visibility === 'private') {
+            if (receipt.notionPageId) await archiveReceipt(current, receipt);
+            synced = { ...synced, notionPageId: undefined };
+          } else {
+            synced = await pushReceipt(current, { ...synced, notionPageId: receipt.notionPageId });
+          }
         }
+      } catch (error) {
+        if (supabaseSession && isOperationCurrent(generation)) applyReceiptSyncResult(item, synced);
+        throw error;
       }
       if (!isOperationCurrent(generation)) return;
       applyReceiptSyncResult(item, synced);
-      return photoError ? { kind: 'retryable-error', error: photoError } : undefined;
+      return photoError ? {
+        kind: /too large|is empty|invalid character|permission denied|42501/i.test(photoError) ? 'terminal-error' : 'retryable-error',
+        error: photoError,
+      } : undefined;
     }
     if (item.type === 'delete-receipt') {
       const tombstone = {
@@ -481,7 +504,7 @@ export function useSyncEngine(
           const isAccessError = /row-level security|42501|permission denied|存取權/i.test(lastError);
           if (isAccessError && tripKey) accessDeniedTrips.add(tripKey);
 
-          const retryable = isTransientSyncError(error) && !isAuthError && !isVersionConflict;
+          const retryable = isTransientSyncError(error) && !isAuthError && !isVersionConflict && !isAccessError;
           if (retryable) {
             settleQueueItem(item, { kind: 'retryable-error', error: lastError });
             continue;
@@ -493,8 +516,10 @@ export function useSyncEngine(
           if (isAuthError && options?.auto) {
             await new Promise((resolve) => window.setTimeout(resolve, AUTO_SYNC_AUTH_RETRY_DELAY_MS));
             if (!isOperationCurrent(generation)) return;
+            const retryItem = stateRef.current.syncQueue?.find((candidate) => candidate.id === item.id && candidate.updatedAt === item.updatedAt);
+            if (!retryItem) continue;
             try {
-              const outcome = await processItem(item);
+              const outcome = await processItem(retryItem);
               if (!isOperationCurrent(generation)) return;
               settleQueueItem(item, outcome || { kind: 'succeeded' });
               continue;
@@ -631,7 +656,8 @@ export function useSyncEngine(
           if (settings) {
             const remoteTs = Number(settings.settingsUpdatedAt || 0);
             const localTs = Number(current.settingsUpdatedAt || 0);
-            if (remoteTs > localTs) {
+            const pendingSettings = current.syncQueue?.some((item) => item.type === 'settings' && item.status !== 'synced');
+            if (remoteTs > localTs && !pendingSettings) {
               const settingsTrips = Array.isArray(settings.trips) ? settings.trips : [];
               const tripsById = new Map((finalState.trips || []).map((trip) => [trip.id, trip]));
               for (const trip of settingsTrips) {
@@ -639,20 +665,30 @@ export function useSyncEngine(
               }
               const mergedTrips = (settingsTrips.length ? [...tripsById.values()] : finalState.trips) || [];
               const settingsActiveTripId = typeof settings.activeTripId === 'string' &&
-                mergedTrips.some((trip) => trip.id === settings.activeTripId && !trip.archived)
+                mergedTrips.some((trip) => trip.id === settings.activeTripId && !trip.archived
+                  && (!cloudPullAuthoritative || !trip.supabaseId || authorizedSupabaseIds.has(trip.supabaseId)))
                 ? settings.activeTripId
                 : undefined;
               const activeTripId = settingsActiveTripId ?? finalState.activeTripId;
+              if (settingsActiveTripId && settingsActiveTripId !== finalState.activeTripId) {
+                // Same projection as a local switch: an empty destination must
+                // not inherit the outgoing trip's itinerary, budget or people.
+                const selected = switchTrip({ ...finalState, trips: mergedTrips }, settingsActiveTripId);
+                if (selected) finalState = { ...finalState, ...selected };
+              }
+              // An unknown/deleted active trip cannot donate its budget, currency
+              // or companions to the unrelated trip that remains selected.
+              const validScope = !settings.activeTripId || !!settingsActiveTripId;
               finalState = {
                 ...finalState,
-                budget: settings.budget ?? finalState.budget,
-                rate: settings.rate ?? finalState.rate,
-                rateMode: settings.rateMode ?? finalState.rateMode,
+                budget: validScope ? settings.budget ?? finalState.budget : finalState.budget,
+                rate: validScope ? settings.rate ?? finalState.rate : finalState.rate,
+                rateMode: validScope ? settings.rateMode ?? finalState.rateMode : finalState.rateMode,
                 // rateTable must travel with rate/rateMode: perHkdForCurrency checks rateTable[code]
                 // BEFORE falling back to `rate`, so pulling a newer rate/rateMode without also pulling
                 // rateTable would leave this device's stale local table entry silently winning.
-                rateTable: settings.rateTable ?? finalState.rateTable,
-                tripCurrency: settings.tripCurrency ?? finalState.tripCurrency,
+                rateTable: validScope ? settings.rateTable ?? finalState.rateTable : finalState.rateTable,
+                tripCurrency: validScope ? settings.tripCurrency ?? finalState.tripCurrency : finalState.tripCurrency,
                 notionDb: settings.notionDb ?? finalState.notionDb,
                 personalNotionConnected: settings.personalNotionConnected ?? finalState.personalNotionConnected,
                 autoSync: settings.autoSync ?? finalState.autoSync,
@@ -660,13 +696,13 @@ export function useSyncEngine(
                 trips: mergedTrips.map((trip) => ({
                   ...trip,
                   active: trip.id === activeTripId && !trip.archived,
-                  budget: trip.id === activeTripId && !trip.archived && settings.budget !== undefined ? settings.budget : trip.budget
+                  budget: validScope && trip.id === activeTripId && !trip.archived && settings.budget !== undefined ? settings.budget : trip.budget
                 })),
-                persons: settings.persons ?? finalState.persons,
-                shareRatios: settings.shareRatios ?? finalState.shareRatios,
+                persons: validScope ? settings.persons ?? finalState.persons : finalState.persons,
+                shareRatios: validScope ? settings.shareRatios ?? finalState.shareRatios : finalState.shareRatios,
                 itineraryOverrides: {
                   ...(finalState.itineraryOverrides || {}),
-                  ...(settings.itineraryOverrides || {}),
+                  ...(validScope ? settings.itineraryOverrides : {}),
                 },
                 statsIncludeTransportLodging: settings.statsIncludeTransportLodging ?? finalState.statsIncludeTransportLodging,
                 top10IncludeBigItems: settings.top10IncludeBigItems ?? finalState.top10IncludeBigItems,
@@ -676,6 +712,7 @@ export function useSyncEngine(
                 tripUpdateModel: settings.tripUpdateModel ?? finalState.tripUpdateModel,
                 aiTranslationLanguage: settings.aiTranslationLanguage ?? finalState.aiTranslationLanguage,
                 googleBackupModel: settings.googleBackupModel ?? finalState.googleBackupModel,
+                hiddenAiModels: settings.hiddenAiModels ?? finalState.hiddenAiModels,
                 themePreference: settings.themePreference ?? finalState.themePreference,
                 credentialBrokerUrl: settings.credentialBrokerUrl ?? finalState.credentialBrokerUrl,
                 // Deletion tombstones are an append-only log, not a last-writer-wins setting:
@@ -691,6 +728,24 @@ export function useSyncEngine(
                 settingsPulledAt: mergedAt,
               };
             }
+            // Trip-scoped participants are shared independently of each user's
+            // private profile timestamp. Keep non-active trips ready for a switch.
+            if (settings.peopleByTripId) {
+              const peopleByTripId = { ...finalState.peopleByTripId };
+              const shareRatiosByTripId = { ...finalState.shareRatiosByTripId };
+              for (const trip of finalState.trips || []) {
+                const people = settings.peopleByTripId[trip.id];
+                if (!people?.length || (pendingSettings && trip.id === current.activeTripId)) continue;
+                const canEdit = trip.sharing?.role !== 'viewer' && trip.sharing?.role !== 'editor';
+                if (canEdit && !current.autoSync && localTs > remoteTs && peopleByTripId[trip.id]?.length) continue;
+                peopleByTripId[trip.id] = people;
+                shareRatiosByTripId[trip.id] = settings.shareRatiosByTripId?.[trip.id] || {};
+                if (trip.id === finalState.activeTripId) {
+                  finalState = { ...finalState, persons: people, shareRatios: shareRatiosByTripId[trip.id] };
+                }
+              }
+              finalState = { ...finalState, peopleByTripId, shareRatiosByTripId };
+            }
           }
           if (cloudPullAuthoritative) {
             const purgedTripIds = new Set(
@@ -704,10 +759,12 @@ export function useSyncEngine(
                 (finalState.receipts || []).filter((receipt) => receipt.tripId && purgedTripIds.has(receipt.tripId)).map((receipt) => receipt.id),
               );
               const remainingReceipts = (finalState.receipts || []).filter((receipt) => !receipt.tripId || !purgedTripIds.has(receipt.tripId));
-              const activeStillValid = remainingTrips.some((trip) => trip.id === finalState.activeTripId && !trip.archived);
-              const nextActiveTripId = activeStillValid
-                ? finalState.activeTripId
-                : (remainingTrips.find((trip) => !trip.archived)?.id || remainingTrips[0]?.id || finalState.activeTripId);
+              const nextTrip = remainingTrips.find((trip) => trip.id === finalState.activeTripId && !trip.archived)
+                || remainingTrips.find((trip) => !trip.archived) || remainingTrips[0];
+              const nextActiveTripId = nextTrip?.id || '';
+              const removedSpotKeys = new Set((finalState.trips || []).filter((trip) => purgedTripIds.has(trip.id))
+                .flatMap((trip) => (trip.itinerary || []).flatMap((day) =>
+                  (day.spots || []).flatMap((spot, idx) => [spot.spotId, spot.id, `${day.date}_${idx}`]))));
               const peopleByTripId = Object.fromEntries(
                 Object.entries(finalState.peopleByTripId || {}).filter(([tripId]) => !purgedTripIds.has(tripId)),
               );
@@ -716,13 +773,25 @@ export function useSyncEngine(
               );
               finalState = {
                 ...finalState,
-                trips: remainingTrips,
+                trips: remainingTrips.map((trip) => ({ ...trip, active: trip.id === nextActiveTripId && !trip.archived })),
                 receipts: remainingReceipts,
                 activeTripId: nextActiveTripId,
                 peopleByTripId,
                 shareRatiosByTripId,
-                persons: nextActiveTripId && peopleByTripId[nextActiveTripId] || finalState.persons,
-                shareRatios: nextActiveTripId && shareRatiosByTripId[nextActiveTripId] || finalState.shareRatios,
+                // Empty trips + stale compatibility fields are interpreted as a
+                // legacy single trip on the next boot, resurrecting revoked data.
+                itineraryOverrides: Object.fromEntries(
+                  Object.entries(finalState.itineraryOverrides || {}).filter(([key]) => !removedSpotKeys.has(key)),
+                ),
+                ...(nextActiveTripId !== finalState.activeTripId || purgedTripIds.has(current.activeTripId || '') ? {
+                  tripName: nextTrip?.name || '',
+                  tripDateRange: { start: nextTrip?.startDate || '', end: nextTrip?.endDate || '' },
+                  budget: nextTrip?.budget ?? 0,
+                  tripCurrency: nextTrip?.currencies?.find((code) => code !== 'HKD') || nextTrip?.homeCurrency || 'HKD',
+                  customItinerary: nextTrip?.itinerary || [],
+                  persons: peopleByTripId[nextActiveTripId] || DEFAULT_STATE.persons,
+                  shareRatios: shareRatiosByTripId[nextActiveTripId] || {},
+                } : {}),
                 receiptTombstones: Object.fromEntries(
                   Object.entries(finalState.receiptTombstones || {}).filter(([, tombstone]) => !purgedTripIds.has(tombstone.tripId)),
                 ),
@@ -734,14 +803,14 @@ export function useSyncEngine(
                   && !(item.type === 'trip' && purgedTripIds.has(item.entityId))
                   && !(item.payload?.tripId && purgedTripIds.has(item.payload.tripId))),
               };
-              console.warn('[SyncEngine] purged revoked/deleted trips from local cache:', [...purgedTripIds]);
+              console.warn('[SyncEngine] purged revoked/deleted trips from local cache:', purgedTripIds.size);
               purgedTripCount = purgedTripIds.size;
             }
           }
           // Server truth beats the local flag: if this pull shows no storage photo for a
           // receipt we thought was uploaded, the object was deleted server-side (storage wipe,
           // account migration). Clear the flag so the sweep re-uploads from photoThumb.
-          if (cloudPullAuthoritative) {
+          if (cloudPullAuthoritative && !('photoMetadataAvailable' in supabaseData && supabaseData.photoMetadataAvailable === false)) {
             const serverPhotoSupabaseIds = new Set(
               supabaseData.receipts
                 .filter((receipt) => receipt.supabasePhotoPath && receipt.supabaseId)
@@ -758,16 +827,23 @@ export function useSyncEngine(
           const serverTombstoneKeys = new Set(supabaseData.tombstones.map((tombstone) =>
             receiptSourceTombstoneKey({ id: tombstone.supabaseId, sourceId: tombstone.sourceId, tripId: tombstone.tripId })));
           const mergedReceiptById = new Map((finalState.receipts || []).map((receipt) => [receipt.id, receipt]));
+          const cloudVersions = new Map(supabaseData.receipts.map((receipt) => [receipt.supabaseId, receipt.version]));
           let freshQueue = filterSupersededTripQueue(
             finalState.syncQueue || [],
             current.trips || [],
             trips,
           )
+            .map((item) => {
+              if (item.type !== 'receipt' || !isVersionConflictError(item.error)) return item;
+              const id = mergedReceiptById.get(item.entityId)?.supabaseId;
+              const version = id && cloudVersions.get(id);
+              return version ? { ...item, payload: { ...item.payload, conflictVersion: version } } : item;
+            })
             .filter((item) => {
               // Stale-payload drop (replaces the pre-merge overwrittenIds snapshot): only when
               // the post-merge receipt is strictly newer than the queued payload. A live local
               // edit keeps payload.updatedAt === receipt.updatedAt and is never dropped.
-              if (item.type !== 'receipt') return true;
+              if (item.type !== 'receipt' || item.status === 'error' || item.status === 'failed') return true;
               const payloadUpdatedAt = Number(item.payload?.updatedAt || 0);
               if (!payloadUpdatedAt) return true;
               const merged = mergedReceiptById.get(item.entityId);
@@ -860,7 +936,7 @@ export function useSyncEngine(
             // Transient-only pull failures don't earn the red banner: stay 'queued'/'idle' and let
             // the retry loop heal it. lastSyncedAt already isn't advanced on any error (nextSyncedAt).
             globalSyncStatus: hardPullError || failedItem ? 'error' : (computedPending ? 'queued' : (pullErrors.length ? 'idle' : 'synced')),
-            lastSyncedAt: nextSyncedAt,
+            lastSyncedAt: failedItem || computedPending ? current.lastSyncedAt || 0 : nextSyncedAt,
             syncError: hardPullError ? pullErrors.join(' | ') : failedItem?.error || '',
             syncPurgedTripCount: purgedTripCount || undefined,
           };
@@ -971,7 +1047,7 @@ export function useSyncEngine(
     if (!aliveRef.current) return;
     const generation = operationGenerationRef.current;
     for (const item of stateRef.current.syncQueue || []) {
-      if (item.status !== 'failed' && item.status !== 'error') continue;
+      if (!canManuallyRetry(item)) continue;
       const tripId = String(
         item.payload?.tripId
         || (item.type === 'receipt' ? stateRef.current.receipts.find((receipt) => receipt.id === item.entityId)?.tripId : '')
@@ -981,23 +1057,19 @@ export function useSyncEngine(
       if (item.type === 'receipt') backfillSuspendedRef.current.delete(item.entityId);
     }
     setState((current) => {
-      const retryPhotoIds = new Set((current.syncQueue || [])
-        .filter((item) => (item.status === 'error' || item.status === 'failed') && item.type === 'receipt')
+      const queue = current.syncQueue || [];
+      const remaining = queue.find(item => isVersionConflictError(item.error));
+      const retryPhotoIds = new Set(queue
+        .filter((item) => canManuallyRetry(item) && item.type === 'receipt')
         .map((item) => item.entityId));
       return {
         ...current,
         receipts: current.receipts.map((receipt) => retryPhotoIds.has(receipt.id) && receipt.photoThumb && !receipt._photoSyncedToSupabase
           ? { ...receipt, _photoSyncAttempts: 0 }
           : receipt),
-        syncQueue: (current.syncQueue || []).reduce(
-        (queue, item) =>
-          item.status === 'error' || item.status === 'failed'
-            ? settleChange(queue, item.id, { kind: 'manual-retry' }).queue
-            : queue,
-        current.syncQueue || [],
-        ),
-        globalSyncStatus: 'queued',
-        syncError: '',
+        syncQueue: queue.map(retryFailedChange),
+        globalSyncStatus: remaining ? 'error' : 'queued',
+        syncError: remaining?.error || '',
       };
     });
     setTimeout(() => {

@@ -84,9 +84,9 @@ export function normalizeState(input: unknown): AppState {
   Object.assign(state, normalizeAiModelSettings(state));
   state.credentialSession = cleanSecretValue(state.credentialSession);
   state.credentialSessionExpiresAt = Number(state.credentialSessionExpiresAt) || 0;
-  if (!state.persons.find((p) => p.id === 'p_boss')) {
-    state.persons = [DEFAULT_STATE.persons[0], ...state.persons];
-  }
+  // Imported or shared trips can legitimately use a different first payer.
+  // Never add a phantom participant to the split on each reload.
+  if (!Array.isArray(state.persons) || !state.persons.length) state.persons = [...DEFAULT_STATE.persons];
   state.receipts = state.receipts.filter((r) => !(typeof r.id === 'string' && r.id.startsWith('__meta_')));
   // Privacy guard (keep in sync with canBePrivateReceipt in domain.ts): owner-only visibility
   // is only legal on personal records — a shared-split or cross-person 代付 record hidden from
@@ -158,6 +158,7 @@ export function stripPortableBackupState(state: AppState): Partial<AppState> {
     trips: _trips,
     peopleByTripId: _peopleByTripId,
     shareRatiosByTripId: _shareRatiosByTripId,
+    exchangeLotsByTripId: _exchangeLotsByTripId,
     ...safeState
   } = stripSensitiveState(state);
 

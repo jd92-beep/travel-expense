@@ -1,5 +1,7 @@
 // @ts-expect-error TS5097: also consumed by Node's strip-types test runner.
 import { pocketPacking } from './pocketPacking.ts';
+// @ts-expect-error TS5097: also consumed by Node's strip-types test runner.
+import { GEO_DICTIONARY } from './geo.ts';
 import type { ItineraryDay, ItinerarySpot, PackingSuggestion } from './types';
 
 export const AI_CHECKLIST_GROUP = 'AI 推薦額外用品';
@@ -229,14 +231,71 @@ export function itineraryCalendar(name: string, days: ItineraryDay[], now = new 
   return lines.map(foldCalendar).join('\r\n') + '\r\n';
 }
 
-export function routeDirections(spots: ItinerarySpot[]): string | null {
-  const places = spots.filter(spot => spot.name.trim() && !optionalPlan(spot) && !itineraryReminder(spot) && !railService(spot)).map(spot => spot.address?.trim() || spot.name.trim());
+type DayPlace = Pick<ItineraryDay, 'city' | 'region' | 'country' | 'timezone'>;
+function mapLocality(day?: DayPlace) {
+  return [day?.city, day?.region, day?.country].map(value => value?.trim())
+    .find(value => value && !/^Day\s*\d+$|[\p{C}\p{Zl}\p{Zp}@]|https?:\/\//iu.test(value)) || '';
+}
+
+type MapPlace = Pick<ItinerarySpot, 'name' | 'address' | 'timezone' | 'lat' | 'lon'>;
+// The normalizer also fills approximate landmarks for local weather. Do not
+// turn one of those dictionary guesses into a precise navigation destination.
+const approximatePoints = new Set(GEO_DICTIONARY.map(({geo}) => geo.lat + ',' + geo.lon));
+function precisePoint({lat, lon}: MapPlace) {
+  if (typeof lat !== 'number' || !Number.isFinite(lat) || Math.abs(lat) > 90 ||
+    typeof lon !== 'number' || !Number.isFinite(lon) || Math.abs(lon) > 180) return '';
+  const pair = lat + ',' + lon;
+  return approximatePoints.has(pair) ? '' : pair;
+}
+const safePlace = (value: string) => !/[\p{C}\p{Zl}\p{Zp}@]|https?:\/\/|www\.|mailto:|(?:\bPNR\b|訂位編號|確認號|booking ref)\s*[:：]?\s*[\w-]+/iu.test(value);
+
+/** Honor addresses and supplied pins before doing a fuzzy, city-scoped search. */
+export function itineraryMapQuery(spot: MapPlace, day?: DayPlace): string {
+  const address = spot.address?.trim();
+  if (address && safePlace(address)) return address;
+  const pin = precisePoint(spot);
+  if (pin) return pin;
+  const place = spot.name.trim();
+  if (!place || !safePlace(place)) return '';
+  if (spot.timezone && day?.timezone && normalizeZone(spot.timezone) !== normalizeZone(day.timezone)) return place;
+  const locality = mapLocality(day);
+  return locality && locality.length <= 120 && safePlace(locality) && !place.toLowerCase().includes(locality.toLowerCase()) ? place + ', ' + locality : place;
+}
+
+const hasLocation = (spot: ItinerarySpot) => !!(spot.address?.trim() && safePlace(spot.address.trim()) || precisePoint(spot));
+
+export function isMapStop(spot: ItinerarySpot): boolean {
+  const label = spot.name.trim();
+  if (!label || itineraryReminder(spot)) return false;
+  if (hasLocation(spot)) return true;
+  return safePlace(label) && !routeFlight(spot) && !railService(spot) &&
+    !/^(?:自由活動|休息|待定|午餐|早餐|晚餐|交通|返回酒店|自由行|free time|break|lunch|dinner|breakfast|tbd|n\/a)$/iu.test(label);
+}
+
+function routeStop(spot: ItinerarySpot) {
+  // Keep flights as barriers even when their labels cannot be sent to Maps.
+  return !optionalPlan(spot) && (routeFlight(spot) || isMapStop(spot));
+}
+
+function routeFlight(spot: ItinerarySpot): boolean {
+  return spot.type === 'flight' || spot.type === 'transport' &&
+    (/航班|flight|起飛|降落/i.test(spot.name) || /\b[A-Z][A-Z0-9]\s?\d{2,4}\b.*(?:→|離港|抵達)/.test(spot.name));
+}
+
+export function routeDirections(spots: ItinerarySpot[], day?: DayPlace, mode = ''): string | null {
+  const stops = spots.filter(routeStop);
+  // An explicitly named airport can start/end a ground route, never bridge a flight.
+  if (stops.some((spot, index) => routeFlight(spot) &&
+    (!hasLocation(spot) || (index > 0 && index < stops.length - 1)))) return null;
+  const places = stops.map(spot => itineraryMapQuery(spot, day).replace(/\|/g, ' '))
+    .filter((place, index, all) => !index || place !== all[index - 1]);
   if (!places.length) return null;
   if (places.length === 1) {
     const url = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(places[0])}`;
     return url.length <= 2048 ? url : null;
   }
   const params = new URLSearchParams({ api: '1', origin: places[0], destination: places[places.length - 1] });
+  if (['driving','transit','walking'].includes(mode)) params.set('travelmode', mode);
   // Three waypoints is the mobile-web Maps limit; longer days keep per-stop map links.
   if (places.length > 5) return null;
   if (places.length > 2) params.set('waypoints', places.slice(1, -1).join('|'));
@@ -245,19 +304,21 @@ export function routeDirections(spots: ItinerarySpot[]): string | null {
 }
 
 /** A named rail service between two stops is the means of travel, not a waypoint. */
-export function itineraryLeg(spots: ItinerarySpot[], index: number, mode = 'transit') {
-  const before = spots.slice(0,index).reverse().find(s => !railService(s) && !optionalPlan(s) && !itineraryReminder(s));
+export function itineraryLeg(spots: ItinerarySpot[], index: number, mode = 'transit', day?: DayPlace) {
+  const before = spots.slice(0,index).reverse().find(routeStop);
   const current = spots[index];
-  const after = spots.slice(index + 1).find(s => !railService(s) && !optionalPlan(s) && !itineraryReminder(s));
-  if (!current || itineraryReminder(current)) return null;
+  const after = spots.slice(index + 1).find(routeStop);
+  if (!current || itineraryReminder(current) || (!railService(current) && !isMapStop(current))) return null;
   const origin = before || (!railService(current) ? current : undefined);
   const destination = before && !railService(current) ? current : after;
   if (!origin || !destination || origin === destination) return null;
-  const places = [origin,destination].map(s=>s.address?.trim() || s.name.trim());
+  if ([origin, destination].some(spot => routeFlight(spot) && !hasLocation(spot))) return null;
+  const places = [origin,destination].map(s=>itineraryMapQuery(s,day));
   if (!places[0] || !places[1] || places[0] === places[1]) return null;
   const params = new URLSearchParams({api:'1',origin:places[0],destination:places[1]});
   if (['driving','transit','walking'].includes(mode)) params.set('travelmode',mode);
-  return { origin:origin.name, destination:destination.name, href:'https://www.google.com/maps/dir/?' + params };
+  const href = 'https://www.google.com/maps/dir/?' + params;
+  return href.length <= 2048 ? { origin:origin.name, destination:destination.name, href } : null;
 }
 
 
@@ -266,19 +327,17 @@ export type ItineraryRouteLeg = {origin: string; destination: string; originName
 export function itineraryRouteLegs(day: ItineraryDay, spots: TimelineRouteSpot[], now: number): Map<number, ItineraryRouteLeg> {
   const legs = new Map<number, ItineraryRouteLeg>();
   let previous: {spot: TimelineRouteSpot; query: string} | undefined;
-  const locality = (day.city || day.region || day.country || '').trim();
+  const locality = mapLocality(day);
   for (let index=0;index<spots.length;index++) {
     const spot=spots[index];
     const label=spot.name.trim();
-    if (spot.type==='flight' || spot.type==='transport' && (/航班|flight|起飛|降落/i.test(label) || /\b[A-Z][A-Z0-9]\s?\d{2,4}\b.*(?:→|離港|抵達)/.test(label))) {previous=undefined;continue;}
-    if (!label || spot.receiptId || optionalPlan(spot) || itineraryReminder(spot) || railService(spot) ||
-      (!spot.address?.trim() && (spot.type==='transport' && !/機場|駅|車站|巴士站|airport|station/i.test(label) ||
-        /^(?:自由活動|休息|待定|午餐|早餐|晚餐|交通|返回酒店|自由行|free time|break|lunch|dinner|breakfast)$/iu.test(label)))) continue;
-    const place=spot.address?.trim() || label;
+    if (routeFlight(spot)) {previous=undefined;continue;}
+    if (spot.receiptId || !routeStop(spot) ||
+      (!hasLocation(spot) && spot.type==='transport' && !/機場|駅|車站|巴士站|airport|station/i.test(label))) continue;
     // Don't pass a bare chain/name without address or city, internal notes, or URL.
-    if (!spot.address?.trim() && !locality) {previous=undefined;continue;}
-    const query=locality && !place.toLowerCase().includes(locality.toLowerCase()) ? place+', '+locality : place;
-    if (query.length>200 || /[\p{C}\p{Zl}\p{Zp}@]|https?:\/\//iu.test(query)) {previous=undefined;continue;}
+    if (!hasLocation(spot) && (!locality || spot.timezone && day.timezone && normalizeZone(spot.timezone)!==normalizeZone(day.timezone))) {previous=undefined;continue;}
+    const query = itineraryMapQuery(spot, day);
+    if (query.length<2 || query.length>200 || /[\p{C}\p{Zl}\p{Zp}@]|https?:\/\//iu.test(query)) {previous=undefined;continue;}
     if (previous && previous.query.toLowerCase()!==query.toLowerCase() &&
         itineraryRouteLink(previous.query,query,'driving').length<=2048) {
       const departSpot=previous.spot;

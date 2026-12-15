@@ -93,7 +93,7 @@ export function AuthGate({
         setChecking(false);
         setUnlocked(true);
         setError('');
-        onOfflineModeRef.current?.('未找到裝置金鑰，已以離線模式開啟。重新解鎖可恢復雲端同步。');
+        onOfflineModeRef.current?.('缺少裝置金鑰，已離線。請重新解鎖以同步。');
         return;
       }
       try {
@@ -119,8 +119,8 @@ export function AuthGate({
         setUnlocked(true);
         setError('');
         onOfflineModeRef.current?.(definitive
-          ? 'Broker session 已失效，已切換離線模式。請重新解鎖以恢復雲端同步。'
-          : '暫時未能連接 Broker，已以離線模式開啟。網絡回復後會自動同步。');
+          ? '連線已過期，已離線。請重新解鎖以同步。'
+          : '暫時離線，連線後會自動同步。');
         onUnlockedRef.current?.();
       } finally {
         if (alive) setChecking(false);
@@ -182,7 +182,7 @@ export function AuthGate({
 
   if (checking) return <EntryPage label="Travel Expense reconnect" title="正在解鎖旅程" hint="確認緊呢部裝置，請稍候。" />;
   if (unlocked) return <>{children}</>;
-  return <EntryPage label="Travel Expense unlock" title="解鎖旅程" hint="用裝置密碼開啟本機行程同旅費。雲端 AI 需要用 Google 登入支援雲端帳戶嘅版本。">
+  return <EntryPage label="Travel Expense unlock" title="解鎖旅程" hint="用裝置密碼查看本機旅程。雲端 AI 需用支援 Google 登入嘅版本。">
     <form className="compact-login-form" onSubmit={event => { event.preventDefault(); void submit(); }}>
       <label htmlFor="unlock-password">密碼</label>
       <div className="entry-password">

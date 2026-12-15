@@ -1,3 +1,4 @@
+import { isVersionConflictError } from '../lib/changeJournal';
 import { BarChart3, CalendarDays, CloudSun, Home, List, ScanLine, Settings, ChevronDown, ClipboardList, RefreshCw, Wifi, WifiOff, Smartphone, Archive, MoreHorizontal, Plus, X } from 'lucide-react';
 import { KitTabIcon } from '../theme/kit/KitIcons';
 import type { ReactNode } from 'react';
@@ -73,17 +74,17 @@ const pageTitles: Record<TabId, string> = {
   scan: '收據掃描工作室',
   timeline: '行程時間線',
   history: '紀錄中心',
-  weather: '旅程氣象站',
+  weather: '目的地天氣',
   stats: '費用總覽',
   settings: '設定控制中心',
 };
 
 const COMPACT_RELEASE_NOTE_ID = 'compact-0.33.0-journey';
 const COMPACT_RELEASE_NOTES = [
-  { title: '沿途新面貌', detail: '風景插畫、清晰日程與更易按的導航，套用到所有主要畫面。' },
-  { title: '行程工具', detail: '加入多日日曆、路線預覽、航班及住宿整理，可匯出日曆。' },
-  { title: '出發準備', detail: '每趟旅程有獨立裝置清單，可勾選、編輯及匯入匯出。' },
-  { title: '旅途翻翻卡', detail: '候機等車時，可以離線玩旅行用品配對。' },
+  { title: '沿途新面貌', detail: '新增風景插畫同大按鈕。' },
+  { title: '行程工具', detail: '查看多日路線、航班同住宿，亦可匯出日曆。' },
+  { title: '出發準備', detail: '每趟旅程都有獨立清單，可匯入或匯出。' },
+  { title: '旅途翻翻卡', detail: '離線配對旅行用品。' },
 ];
 const COMPACT_RELEASE_NOTES_SEEN_KEY = 'travel-expense-compact:release-notes-seen';
 const DEPLOYMENT_CHECK_INTERVAL_MS = 5 * 60 * 1000;
@@ -268,9 +269,12 @@ export function Shell({
     ? `${failedSyncCount} 筆失敗${pendingSyncCount ? ` · ${pendingSyncCount} 筆待上傳` : ''}`
     : pendingSyncCount
       ? `${pendingSyncCount} 筆待上傳`
-      : syncState?.status === 'offline'
-        ? '已暫停'
-        : '已全部上傳';
+      : !online || syncState?.status === 'offline' ? '已暫停'
+      : syncState?.status === 'error' ? '同步失敗'
+      : syncState?.status === 'pushing' ? '上傳中'
+      : syncState?.status === 'pulling' ? '下載中'
+      : syncState?.status === 'synced' && syncState.lastSyncedAt ? '已同步'
+      : '暫無待辦';
 
   useEffect(() => {
     const wideDock = window.matchMedia('(min-width: 768px)');
@@ -335,7 +339,17 @@ export function Shell({
       {!online && <div className="top-notice offline">離線模式：資料會繼續保存在本機</div>}
       {updateReady && <div className="top-notice update">發現新版本<button type="button" onClick={() => location.reload()}>立即更新</button></div>}
       {!!syncState?.purgedTripCount && <div className="top-notice" role="status">你已被移出或旅程已刪除（{syncState.purgedTripCount} 個），相關共享紀錄已從本機移除。</div>}
-      {hasSyncProblem && !updateReady && <div className="top-notice sync-problem-notice"><span>{/存取權|permission denied|row-level security|\bRLS\b|42501/i.test(syncState?.error || '') ? `有記帳因為權限問題未能同步。${failedSyncCount ? `${failedSyncCount} 筆受影響。` : ''}${syncState?.error ? `(${syncState.error})` : ''}` : `有資料同步失敗，請檢查連線或設定。${failedSyncCount ? `${failedSyncCount} 筆待重試。` : ''}`}</span>{onRetryFailed && <button type="button" onClick={onRetryFailed}>手動重試</button>}</div>}
+      {hasSyncProblem && !updateReady && <div className="top-notice sync-problem-notice" role="status">
+        <span>{/負數退款/.test(syncState?.error || '')
+          ? '雲端暫不支援負數退款，已保留本機金額，未有上載。'
+          : /存取權|permission denied|row-level security|\bRLS\b|42501/i.test(syncState?.error || '')
+            ? '部分記帳未能同步，請檢查旅程權限。'
+            : isVersionConflictError(syncState?.error)
+              ? '版本有衝突，請到紀錄頁核對。'
+              : '有資料同步失敗，請檢查連線或設定。'}
+          {failedSyncCount ? `${failedSyncCount} 筆受影響。` : ''}</span>
+        {onRetryFailed && <button type="button" onClick={onRetryFailed}>手動重試</button>}
+      </div>}
       <header className="journey-topbar" aria-labelledby="journey-page-heading">
         <div className="journey-topbar-brand"><JourneyMark /><span>Travel Ledger</span></div>
         <div className="journey-page-title"><h1 id="journey-page-heading">{pageTitles[active]}</h1></div>

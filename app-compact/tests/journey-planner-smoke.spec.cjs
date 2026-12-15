@@ -429,7 +429,7 @@ test('checklist storage failure stays visible and does not pretend the edit was 
     };
   });
   await page.getByLabel('全家護照（含孩子）', { exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText('剛才的修改未有儲存');
+  await expect(page.getByRole('alert')).toContainText('空間不足，修改未儲存');
   await expect(page.getByLabel('全家護照（含孩子）', { exact: true })).not.toBeChecked();
   await expect(page.getByRole('button', { name: '匯出清單', exact: true })).toBeEnabled();
 });
@@ -565,6 +565,35 @@ test('Scan retains capture inputs and reveals the selected mode with reduced mot
   await expect(page.getByRole('dialog')).toBeVisible();
 });
 
+test('a long day keeps the chosen map marker visible without overlapping adjacent stops', async ({ page }) => {
+  await page.setViewportSize({width:320,height:720});
+  await install(page);
+  await page.evaluate(() => {
+    const state = JSON.parse(localStorage.getItem('boss-japan-tracker'));
+    const trip = state.trips.find(t => t.id === state.activeTripId);
+    trip.itinerary[0].spots = Array.from({length:14}, (_, i) => ({
+      id: 'stop-' + i, name: '車站 ' + (i+1), type: 'transport',
+      time: String(8+i).padStart(2,'0') + ':00', lat: 35+i/1000, lon: 136.9,
+    }));
+    delete trip.itinerary[0].lodging;
+    state.customItinerary = trip.itinerary;
+    localStorage.setItem('boss-japan-tracker', JSON.stringify(state));
+  });
+  await page.reload();
+  await planner(page, '路線');
+  const map = page.getByLabel('當日路線預覽');
+  await map.locator('.planner-map-stops button').last().click();
+  await expect(map.getByRole('heading', {name:'車站 14'})).toBeVisible();
+  const marker = map.locator('.planner-sketch-rail .is-selected');
+  await expect.poll(() => marker.evaluate(el => {
+    const rail = el.closest('.planner-sketch-rail').getBoundingClientRect();
+    const box = el.getBoundingClientRect();
+    return box.left >= rail.left && box.right <= rail.right && box.left > el.previousElementSibling.getBoundingClientRect().right;
+  })).toBe(true);
+  expect(new URL(await map.getByRole('link',{name:'查看路線及車程'}).getAttribute('href')).searchParams.get('destination')).toBe('35.013,136.9');
+  await expect(map.locator('iframe')).toHaveCount(0);
+});
+
 test('multi-day calendar exposes the entire trip and pages through the last activity', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 740 });
   await install(page);
@@ -606,6 +635,8 @@ test('multi-day calendar exposes the entire trip and pages through the last acti
   await expect(flight).toBeInViewport({ ratio: .98 });
   await flight.click();
   await expect(page.getByLabel('當日路線預覽').getByRole('heading', { name: '回程航班' })).toBeVisible();
+  await expect(page.getByLabel('當日路線預覽')).toContainText('不會傳送到地圖');
+  await expect(page.locator('.planner-map iframe, .planner-map a[href*="google.com/maps"]')).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 

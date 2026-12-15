@@ -305,6 +305,7 @@ function installProviderFetchStub() {
             hour: [
               { time: '2026-05-29 09:00', temp_c: 21, feelslike_c: 23, condition: { code: 1003 }, chance_of_rain: 20, precip_mm: 0.1, humidity: 72, wind_kph: 12, wind_degree: 180, gust_kph: 18, cloud: 30, uv: 3 },
               { time: '2026-05-29 12:00', temp_c: 24, feelslike_c: 27, condition: { code: 1183 }, chance_of_rain: 55, precip_mm: 1.2, humidity: 70, wind_kph: 14, wind_degree: 190, gust_kph: 22, cloud: 68, uv: 6 },
+              { time: '2026-05-29 13:00', temp_c: null, feelslike_c: ' ', condition: { code: 9999 }, precip_mm: 0, wind_degree: '0' },
             ],
           }],
         },
@@ -966,16 +967,27 @@ async function run() {
     assert.equal(weatherApiRotate.data.status.status, 'connected');
     assert.equal(JSON.stringify([...env.CREDENTIALS_VAULT.values.values()]).includes('weatherapi-secret-for-test'), false);
 
+    for (const body of [{ lat: null, lon: 10 }, { lat: 91, lon: 10 }, { lat: 0, lon: -181 }, { lat: '', lon: false }]) {
+      const invalid = await jsonFetch(env, '/weather/forecast', { method: 'POST', session, body });
+      assert.equal(invalid.response.status, 400);
+    }
+    assert.deepEqual(restoreFetch.weatherQueries(), []);
     const weather = await jsonFetch(env, '/weather/forecast', {
       method: 'POST',
       session,
       body: { lat: 33.50972, lon: 126.52194, days: 3 },
     });
     assert.equal(weather.response.status, 200);
+    assert.equal(weather.response.headers.get('cache-control'), 'no-store');
     assert.equal(weather.data.data.source, 'WeatherAPI.com');
-    assert.deepEqual(weather.data.data.hourly.time, ['2026-05-29T09:00', '2026-05-29T12:00']);
-    assert.deepEqual(weather.data.data.hourly.temperature_2m, [21, 24]);
-    assert.deepEqual(weather.data.data.hourly.apparent_temperature, [23, 27]);
+    assert.equal(weather.data.data.timezone, 'Asia/Seoul');
+    assert.deepEqual(weather.data.data.hourly.time, ['2026-05-29T09:00', '2026-05-29T12:00', '2026-05-29T13:00']);
+    assert.deepEqual(weather.data.data.hourly.temperature_2m, [21, 24, null]);
+    assert.deepEqual(weather.data.data.hourly.apparent_temperature, [23, 27, null]);
+    assert.deepEqual(weather.data.data.hourly.precipitation_probability, [20, 55, null]);
+    assert.deepEqual(weather.data.data.hourly.weather_code, [1, 80, null]);
+    assert.deepEqual(weather.data.data.hourly.precipitation, [0.1, 1.2, 0]);
+    assert.deepEqual(weather.data.data.hourly.wind_direction_10m, [180, 190, 0]);
     assert.equal(restoreFetch.weatherQueries().at(-1), '33.50972,126.52194');
 
     const tooLarge = await worker.fetch(new Request('https://broker.test/session/unlock', {
@@ -1005,7 +1017,7 @@ async function run() {
       return Response.json({ choices: [{ finish_reason:compatibleFinish, message: { content: body.max_tokens === 8 ? '' : body.max_tokens === 24000 ? '{"trip":{"itinerary":[]}}' : '{"store":"Fixture","total":1}' } }], usage: { prompt_tokens: 10, completion_tokens: 8 } });
     };
     try {
-      for (const [provider, model] of [['openrouter','inclusionai/ling-3.2-flash:free'], ['openrouter','deepseek/deepseek-v4.1-flash-1017'], ['openrouter','nvidia/nemotron-3-super-120b-a12b:free'], ['opencode','space-bunny-free'], ['openrouter','meta/muse-spark-1.3-contributor'], ['openrouter','xiaomi/mimo-v2.6-flash'], ['openrouter','qwen/qwen3.7-flash'], ['openrouter','z-ai/glm-5.3-flash']]) {
+      for (const [provider, model] of [['openrouter','inclusionai/ling-3.2-flash:free'], ['openrouter','deepseek/deepseek-v4.1-flash-1214'], ['openrouter','nvidia/nemotron-3-super-120b-a12b:free'], ['opencode','space-bunny-free'], ['openrouter','meta/muse-spark-1.3-contributor'], ['openrouter','xiaomi/mimo-v2.6-flash'], ['openrouter','qwen/qwen3.7-flash'], ['openrouter','z-ai/glm-5.3-flash']]) {
         const result = await personalFetch(env, `/${provider}/json`, { method: 'POST', session, body: { input:{task:'test'}, kind:'test', model } });
         assert.equal(result.response.status, 200);
         assert.equal(result.data.data.ok, true);
@@ -1013,11 +1025,11 @@ async function run() {
         assert.equal(compatibleCalls.at(-1).body.max_tokens, model === 'meta/muse-spark-1.3-contributor' ? 16 : 8);
       }
       assert.deepEqual(compatibleCalls[0].body.provider.max_price, { prompt: 0, completion: 0 });
-      const trip = await personalFetch(env, '/openrouter/json', {method:'POST',session,body:{input:{task:'extract',source:'Visit Seoul station'}, kind:'trip',model:'deepseek/deepseek-v4.1-flash-1017'}});
+      const trip = await personalFetch(env, '/openrouter/json', {method:'POST',session,body:{input:{task:'extract',source:'Visit Seoul station'}, kind:'trip',model:'deepseek/deepseek-v4.1-flash-1214'}});
       assert.equal(trip.response.status,200);
       assert.equal(compatibleCalls.at(-1).body.max_tokens,24000);
       compatibleFinish='length';
-      const truncated = await personalFetch(env, '/openrouter/json', {method:'POST',session,body:{input:{task:'extract',source:'Visit Seoul station'}, kind:'trip',model:'deepseek/deepseek-v4.1-flash-1017'}});
+      const truncated = await personalFetch(env, '/openrouter/json', {method:'POST',session,body:{input:{task:'extract',source:'Visit Seoul station'}, kind:'trip',model:'deepseek/deepseek-v4.1-flash-1214'}});
       assert.equal(truncated.response.status,502);
       assert.match(truncated.data.error,/不完整/);
       compatibleFinish='stop';
@@ -1052,7 +1064,7 @@ async function run() {
     try {
       for (const [provider, model] of [
         ['kimi', 'kimi-code'], ['mimo', 'mimo-v2.5'], ['volcano', 'doubao-seed-2.0-lite'],
-        ['google', 'gemma-4-31b-it'], ['openrouter', 'deepseek/deepseek-v4.1-flash-1017'], ['opencode', 'space-bunny-free'],
+        ['google', 'gemma-4-31b-it'], ['openrouter', 'deepseek/deepseek-v4.1-flash-1214'], ['opencode', 'space-bunny-free'],
       ]) {
         let calls = 0;
         globalThis.fetch = async (url,init) => {
@@ -1076,7 +1088,7 @@ async function run() {
       for (const [status, text, expected] of failureBodies) {
         globalThis.fetch = async (url,init) => String(url).includes('supabase.co') ? fixtureFetch(url,init) : new Response(text,{status});
         const result = await personalFetch(env, '/openrouter/json', { method: 'POST', session,
-          body: { model: 'deepseek/deepseek-v4.1-flash-1017', kind:'trip', input:{task:'extract',source:'Visit Seoul station'} } });
+          body: { model: 'deepseek/deepseek-v4.1-flash-1214', kind:'trip', input:{task:'extract',source:'Visit Seoul station'} } });
         assert.equal(result.response.status, expected);
         assert.equal(result.data.ok, false);
       }

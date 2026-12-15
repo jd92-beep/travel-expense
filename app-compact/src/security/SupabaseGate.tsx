@@ -25,7 +25,8 @@ export function SupabaseGate({ auth, children }: SupabaseGateProps) {
   const [cooldown, setCooldown] = useState(0);
   const cooldownUntil = useRef(0);
   const coolingDown = cooldown > 0;
-  const [status, setStatus] = useState('');
+  const [status, report] = useState({ text: '', failed: false });
+  const setStatus = (text: string, failed = false) => report({ text, failed });
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -45,14 +46,17 @@ export function SupabaseGate({ auth, children }: SupabaseGateProps) {
   }
 
   function switchTab(tab: 'signin' | 'signup' | 'magiclink') {
+    if (busy || tab === activeTab) return;
     setActiveTab(tab);
     setStatus('');
     setSignupDone(false);
+    // Keep the address, never reuse a login password as a proposed new password.
+    setPassword('');
     setConfirmPassword('');
   }
 
   async function submit() {
-    if (!email.trim()) return;
+    if (busy || !email.trim() || (activeTab === 'magiclink' && cooldown > 0)) return;
     setBusy(true);
     setStatus('');
     try {
@@ -68,26 +72,26 @@ export function SupabaseGate({ auth, children }: SupabaseGateProps) {
         if (!SIGNUP_PASSWORD_RULE.test(password)) throw new Error('密碼最少 8 個字元，並要包括英文字母同數字');
         if (password !== confirmPassword) throw new Error('兩次輸入嘅密碼唔一致');
         await auth.signUpWithPassword(email, password);
-        setStatus('註冊成功！如果你嘅 Supabase 專案有啟用 Email 驗證，請先去 email 點擊確認連結激活帳號；若無啟用，即可直接登入。');
+        setStatus('請按電郵內嘅連結完成註冊。');
         setSignupDone(true);
       }
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : '認證操作失敗');
+      setStatus(error instanceof Error ? error.message : '認證操作失敗', true);
     } finally {
       setBusy(false);
     }
   }
 
   async function handleResendConfirmation() {
-    if (!email.trim() || cooldown > 0) return;
+    if (busy || !signupDone || !email.trim() || cooldown > 0) return;
     setBusy(true);
     setStatus('');
     try {
       await auth.resendSignupConfirmation(email);
-      setStatus('確認 Email 已重發，請到郵箱查看（記得檢查垃圾郵件）。');
+      setStatus('已重發確認電郵，請檢查收件箱同垃圾郵件。');
       startCooldown();
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : '重發確認 Email 失敗');
+      setStatus(error instanceof Error ? error.message : '重發確認 Email 失敗', true);
     } finally {
       setBusy(false);
     }
@@ -102,9 +106,9 @@ export function SupabaseGate({ auth, children }: SupabaseGateProps) {
     try {
       await auth.signInWithGoogle();
       // Native auth completes after the system browser returns through the app link.
-      if (nativeAndroid) setStatus('已開啟瀏覽器，完成 Google 登入後會自動返回 App…');
+      if (nativeAndroid) setStatus('完成 Google 登入後會自動返回 App…');
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : 'Google 登入失敗');
+      setStatus(error instanceof Error ? error.message : 'Google 登入失敗', true);
     } finally {
       // Always clear busy — if the OAuth redirect is delayed or blocked the button
       // would otherwise stay stuck in the loading state forever.
@@ -125,11 +129,11 @@ export function SupabaseGate({ auth, children }: SupabaseGateProps) {
   return (
     <EntryPage label="Travel Expense Supabase login"
       title={activeTab === 'signin' ? '旅程雲端登入' : activeTab === 'signup' ? '建立旅程帳號' : 'Email 連結登入'}
-      hint={activeTab === 'signin' ? '用 Google 登入可以連接你嘅個人 AI 金鑰。電郵登入亦可開啟行程同旅費。' : activeTab === 'signup' ? '用電郵開一個旅程帳號。' : '我哋會將登入連結寄到你嘅電郵。'}>
+      hint={activeTab === 'signin' ? '電郵登入可查看行程同旅費。用個人 AI 金鑰請選 Google。' : activeTab === 'signup' ? '用電郵開一個旅程帳號。' : '我哋會將登入連結寄到你嘅電郵。'}>
           {hasPendingInvite && (
             <p className="compact-login-hint" role="status" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
               <Mail size={14} aria-hidden="true" />
-              <span>你收到一個旅程邀請 — 登入後會自動加入。</span>
+              <span>登入後會自動加入受邀旅程。</span>
             </p>
           )}
 
@@ -152,6 +156,7 @@ export function SupabaseGate({ auth, children }: SupabaseGateProps) {
             <button
               aria-pressed={activeTab === 'signin'}
               className={activeTab === 'signin' ? 'is-active' : ''}
+              disabled={busy}
               onClick={() => switchTab('signin')}
               type="button"
             >
@@ -161,6 +166,7 @@ export function SupabaseGate({ auth, children }: SupabaseGateProps) {
             <button
               aria-pressed={activeTab === 'signup'}
               className={activeTab === 'signup' ? 'is-active' : ''}
+              disabled={busy}
               onClick={() => switchTab('signup')}
               type="button"
             >
@@ -170,6 +176,7 @@ export function SupabaseGate({ auth, children }: SupabaseGateProps) {
             <button
               aria-pressed={activeTab === 'magiclink'}
               className={activeTab === 'magiclink' ? 'is-active' : ''}
+              disabled={busy}
               onClick={() => switchTab('magiclink')}
               type="button"
             >
@@ -186,7 +193,12 @@ export function SupabaseGate({ auth, children }: SupabaseGateProps) {
               <span>Email</span>
               <input
                 value={email}
-                onChange={(event) => setEmail(event.target.value)}
+                readOnly={busy}
+                onChange={(event) => {
+                  setEmail(event.target.value);
+                  setSignupDone(false);
+                  setStatus('');
+                }}
                 type="email"
                 inputMode="email"
                 autoComplete={activeTab === 'signin' ? 'username' : 'email'}
@@ -200,6 +212,7 @@ export function SupabaseGate({ auth, children }: SupabaseGateProps) {
                 <input
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
+                  readOnly={busy}
                   type="password"
                   autoComplete={activeTab === 'signin' ? 'current-password' : 'new-password'}
                   placeholder={activeTab === 'signup' ? '最少 8 個字元，包括字母同數字' : '請輸入密碼'}
@@ -213,6 +226,7 @@ export function SupabaseGate({ auth, children }: SupabaseGateProps) {
                 <input
                   value={confirmPassword}
                   onChange={(event) => setConfirmPassword(event.target.value)}
+                  readOnly={busy}
                   type="password"
                   autoComplete="new-password"
                   placeholder="再輸入一次密碼"
@@ -221,7 +235,9 @@ export function SupabaseGate({ auth, children }: SupabaseGateProps) {
             )}
 
             {auth.error && <p className="lock-error compact-login-message" role="alert">{auth.error}</p>}
-            {status && <p className="muted compact-login-message compact-login-message--ok" role="status">{status}</p>}
+            {status.text && status.text !== auth.error && (
+              <p className={status.failed ? 'lock-error compact-login-message' : 'compact-login-message compact-login-message--ok'} role="status">{status.text}</p>
+            )}
 
             <button
               disabled={
@@ -258,7 +274,7 @@ export function SupabaseGate({ auth, children }: SupabaseGateProps) {
 
           <p className="compact-login-privacy">
             <ShieldCheck size={15} aria-hidden="true" />
-            <span>個人 AI 金鑰嘅加密封套只保留喺呢個瀏覽器。</span>
+            <span>此瀏覽器只保留加密後嘅 AI 金鑰。</span>
           </p>
     </EntryPage>
   );

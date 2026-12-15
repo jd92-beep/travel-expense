@@ -1,10 +1,13 @@
 import { ArrowRightLeft, CheckCircle2, LoaderCircle } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { RateReference } from '../../components/RateReference';
 import { AccordionCard } from '../../components/AccordionCard';
 import { SegmentedControl } from '../../components/ui';
 import { perHkdForCurrency } from '../../lib/currency';
 import { confirmLiveRate, fixedRatePatch, isValidFixedRate, rateCurrency } from '../../lib/rateMode';
+import { ExchangeLots, exchangeRateText } from '../../components/ExchangeLots';
+import { rememberedRate, rememberRatePatch } from '../../lib/exchangeLots';
+import type { ExchangeLot } from '../../lib/types';
 import { TripRateInput } from './TripRateInput';
 import type { SettingsContext } from './shared';
 
@@ -52,12 +55,11 @@ export function ExchangeRateSection({ ctx }: { ctx: SettingsContext }) {
     setMessage('');
   }
 
-  async function confirmRate(event: FormEvent) {
-    event.preventDefault();
+  async function confirmRate(average?: number, lots?: ExchangeLot[]) {
     if (saving || busy) return;
     setError('');
     setMessage('');
-    const rate = Number(draftRate);
+    const rate = average ?? Number(draftRate);
     if (draftMode === 'fixed' && !isValidFixedRate(rate)) {
       setError('固定匯率必須大於 0，並且不超過 1,000,000。');
       return;
@@ -66,7 +68,8 @@ export function ExchangeRateSection({ ctx }: { ctx: SettingsContext }) {
     setSaving(true);
     try {
       if (draftMode === 'fixed') {
-        updateState(fixedRatePatch(stateRef.current, code, rate));
+        updateState({ ...fixedRatePatch(stateRef.current, code, rate), ...rememberRatePatch(stateRef.current, code, rate, lots) });
+        if (lots) setDraftRate(exchangeRateText(rate));
         dirtyRef.current = false;
         setMessage(`已確認：新記錄採用固定匯率，1 HKD = ${rate} ${code}。`);
       } else {
@@ -89,12 +92,12 @@ export function ExchangeRateSection({ ctx }: { ctx: SettingsContext }) {
           return;
         }
         const liveRate = live.rate;
-        updateState(live.patch);
+        updateState({ ...live.patch, ...rememberRatePatch(stateRef.current, code) });
         dirtyRef.current = false;
         setMessage(`已確認：新記錄採用即時匯率，1 HKD = ${liveRate} ${code}。`);
       }
     } catch {
-      if (mountedRef.current) setError('未能取得即時匯率，原設定已保留。請檢查網絡後再確認。');
+      if (mountedRef.current) setError('未能更新匯率，已保留原設定。請檢查網絡再試。');
     } finally {
       if (mountedRef.current) setSaving(false);
     }
@@ -105,23 +108,33 @@ export function ExchangeRateSection({ ctx }: { ctx: SettingsContext }) {
   return (
     <AccordionCard id="settings-exchange-rates" title="匯率設定" eyebrow="記帳" icon={<ArrowRightLeft />} defaultOpen={false}
       meta={<span>記錄用{confirmedMode === 'fixed' ? '固定匯率' : '即時匯率'}</span>}>
-      <form className="settings-exchange-form" onSubmit={confirmRate} noValidate>
+      <form className="settings-exchange-form" onSubmit={event => { event.preventDefault(); void confirmRate(); }} noValidate>
         <p className="muted">目前已確認：{confirmedMode === 'fixed' ? '固定匯率' : '即時匯率'} · 1 HKD = {committedRate} {code}</p>
         <RateReference state={state} currency={code} />
         <fieldset disabled={saving || !!busy}>
           <SegmentedControl ariaLabel="匯率模式" value={draftMode}
             options={[{ value: 'live', label: '即時匯率' }, { value: 'fixed', label: '固定匯率' }]}
-            onChange={(mode) => { dirtyRef.current = true; setDraftMode(mode); setError(''); setMessage(''); }} />
-          <label>{modeLabel}（1 HKD = {code}）
-            <TripRateInput value={draftMode === 'fixed' ? draftRate : confirmedMode === 'live' ? String(committedRate) : ''}
-              readOnly={draftMode === 'live' || code === 'HKD'} invalid={!!error && draftMode === 'fixed'} describedBy={error ? errorId : undefined}
-              onChange={(value) => { dirtyRef.current = true; setDraftRate(value); setError(''); setMessage(''); }} />
-          </label>
-          <div className="settings-exchange-actions">
-            <button className="primary" type="submit">{saving ? <LoaderCircle size={18} className="spin" /> : <CheckCircle2 size={18} />}
-              {saving ? '確認中…' : `確認採用${modeLabel}`}</button>
-            {changed && <button className="secondary" type="button" onClick={cancelDraft}>取消修改</button>}
-          </div>
+            onChange={(mode) => {
+              const prior = rememberedRate(state, code);
+              if (mode === 'fixed' && prior && !dirtyRef.current && confirmedMode === 'live') setDraftRate(String(prior));
+              dirtyRef.current = true;
+              setDraftMode(mode);
+              setError('');
+              setMessage('');
+            }} />
+          <ExchangeLots key={`${state.activeTripId}:${code}:${draftMode}`} state={state} code={code}
+            enabled={draftMode === 'fixed'} onApply={confirmRate} onToggle={() => { setError(''); setMessage(''); }}>
+            <label>{modeLabel}（1 HKD = {code}）
+              <TripRateInput value={draftMode === 'fixed' ? draftRate : confirmedMode === 'live' ? String(committedRate) : ''}
+                readOnly={draftMode === 'live' || code === 'HKD'} invalid={!!error && draftMode === 'fixed'} describedBy={error ? errorId : undefined}
+                onChange={(value) => { dirtyRef.current = true; setDraftRate(value); setError(''); setMessage(''); }} />
+            </label>
+            <div className="settings-exchange-actions">
+              <button className="primary" type="submit">{saving ? <LoaderCircle size={18} className="spin" /> : <CheckCircle2 size={18} />}
+                {saving ? '確認中…' : `確認採用${modeLabel}`}</button>
+              {changed && <button className="secondary" type="button" onClick={cancelDraft}>取消修改</button>}
+            </div>
+          </ExchangeLots>
         </fieldset>
         {error && <p id={errorId} role="alert">{error}</p>}
         {message && <p role="status">{message}</p>}

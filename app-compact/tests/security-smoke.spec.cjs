@@ -365,12 +365,21 @@ test('Supabase clear-device sign out removes scoped local snapshots', async ({ p
   const scope = `supabase:${userId}`;
   const scopedStorageKey = `boss-japan-tracker:state:${scope}`;
   const scopedIndexedKey = `app-state:${scope}`;
+  let logoutRequested = false;
+  let releaseLogout;
+  const delayedLogout = new Promise(resolve => { releaseLogout = resolve; });
 
   await page.route('https://test-travel-expense.supabase.co/auth/v1/**', async (route) => {
+    if (new URL(route.request().url()).pathname.endsWith('/logout')) {
+      logoutRequested = true;
+      await delayedLogout;
+    }
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({}) });
   });
 
   await page.addInitScript(({ userId, scopedStorageKey, scopedState }) => {
+    if (sessionStorage.getItem('clear-device-fixture')) return;
+    sessionStorage.setItem('clear-device-fixture', 'installed');
     localStorage.clear();
     indexedDB.deleteDatabase('travel-expense-react');
     localStorage.setItem('travel-expense-react:device-trust:v1', JSON.stringify({ ok: true, exp: Date.now() + 31_536_000_000 }));
@@ -424,8 +433,19 @@ test('Supabase clear-device sign out removes scoped local snapshots', async ({ p
   await expect(page.getByText('device-clear@example.com').first()).toBeVisible();
   await page.getByRole('button', { name: '清除此裝置資料並登出 Supabase' }).click();
   await expect(page.getByRole('dialog', { name: '清除此裝置資料' })).toBeVisible();
-  await expect(page.getByText(/雲端 Supabase \/ Notion 資料不會刪除/)).toBeVisible();
+  await expect(page.getByText(/雲端同 Notion 資料會保留，下次登入可再同步/)).toBeVisible();
   await page.getByRole('button', { name: '確認清除並登出' }).click();
+  // Simulate a slow logout with the app backgrounded after the wipe. Neither
+  // the pagehide flush nor the ensuing account transition may revive the cache.
+  try {
+    await expect.poll(() => logoutRequested).toBe(true);
+    await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+    expect(await page.evaluate(key => localStorage.getItem(key), scopedStorageKey)).toBeNull();
+  } finally {
+    releaseLogout();
+  }
+  await expect(page.getByText('旅程雲端登入')).toBeVisible();
+  await page.reload();
   await expect(page.getByText('旅程雲端登入')).toBeVisible();
 
   const remaining = await page.evaluate(async ({ scopedStorageKey, scopedIndexedKey }) => {

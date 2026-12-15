@@ -1,9 +1,11 @@
 import { dayAxisMinute } from './plannerLayout';
+import { itineraryMapQuery } from './journeyTools';
 import { packingSuggestions, dayQuestions } from './journeyActivities';
 import { CATEGORIES, ITINERARY, PAYMENTS } from './constants';
-import { hkdToCurrency, perHkdForCurrency } from './currency';
-import { activeTrip, normalizeItinerary, normalizeZone, scopedReceiptsForTrip } from '../domain/trip/normalize';
+import { perHkdForCurrency, receiptForeign, receiptHkd } from './currency';
+import { activeTrip, normalizeItinerary, normalizeSpotTime, normalizeZone, scopedReceiptsForTrip } from '../domain/trip/normalize';
 import { canonicalizeItineraryRange, isNagoyaCanonicalRange } from '../domain/trip/itineraryContract';
+import { isTripDate, isTripName } from '../domain/trip/itineraryInput';
 import { coordinateNumber } from './geo';
 import { enqueueChange } from './changeJournal';
 import type { AppState, CategoryId, ItineraryDay, ItinerarySpot, PaymentId, Person, Receipt, SettlementSnapshot, TripPhase, TripProfile } from './types';
@@ -50,15 +52,28 @@ export function validateItinerary(input: unknown): { ok: true; itinerary: Itiner
   if (!Array.isArray(input)) return { ok: false, error: 'JSON 必須係 itinerary array' };
   if (input.length === 0) return { ok: false, error: 'Itinerary 不可為空' };
   const days: ItineraryDay[] = [];
+  const dates = new Set<string>();
   for (const [idx, item] of input.entries()) {
     if (!item || typeof item !== 'object') return { ok: false, error: `Day ${idx + 1}: 格式錯誤` };
     const d = item as Partial<ItineraryDay>;
-    if (!d.date || !/^\d{4}-\d{2}-\d{2}$/.test(String(d.date))) return { ok: false, error: `Day ${idx + 1}: date 必須係 YYYY-MM-DD` };
+    if (!isTripDate(d.date)) return { ok: false, error: `Day ${idx + 1}: date 必須係有效日期 YYYY-MM-DD` };
+    if (dates.has(d.date)) return { ok: false, error: d.date + ' 日期重複，請先合併同日行程。' };
+    dates.add(d.date);
     if (!Array.isArray(d.spots)) return { ok: false, error: `Day ${idx + 1}: spots 必須係 array` };
+    if (d.spots.some(spot => !isTripName(spot?.name))) {
+      return { ok: false, error: d.date + ' 有行程點缺少有效名稱。' };
+    }
+    if (d.spots.some(spot => spot.endDate && !isTripDate(spot.endDate))) {
+      return { ok: false, error: d.date + ' 有無效抵達日期。' };
+    }
+    const times = [d.lodging?.checkIn, d.lodging?.checkOut, ...d.spots.flatMap(spot => [spot.time, spot.timeEnd])];
+    if (times.some(time => time && !normalizeSpotTime(time))) {
+      return { ok: false, error: d.date + ' 有無效時間，請用 HH:MM 格式或留空。' };
+    }
     days.push({
       date: String(d.date),
       day: Number(d.day) || idx + 1,
-      region: String(d.region || `Day ${idx + 1}`),
+      region: String(d.region || d.city || `Day ${idx + 1}`),
       city: d.city ? String(d.city) : '',
       country: d.country ? String(d.country) : '',
       timezone: d.timezone ? normalizeZone(d.timezone) : '',
@@ -71,23 +86,22 @@ export function validateItinerary(input: unknown): { ok: true; itinerary: Itiner
         name: String(d.lodging.name || ''),
         address: d.lodging.address ? String(d.lodging.address) : '',
         mapUrl: d.lodging.mapUrl ? String(d.lodging.mapUrl) : '',
-        checkIn: d.lodging.checkIn ? String(d.lodging.checkIn) : '',
-        checkOut: d.lodging.checkOut ? String(d.lodging.checkOut) : '',
+        checkIn: normalizeSpotTime(d.lodging.checkIn),
+        checkOut: normalizeSpotTime(d.lodging.checkOut),
         bookingRef: d.lodging.bookingRef ? String(d.lodging.bookingRef) : '',
-        lat: Number.isFinite(Number(d.lodging.lat)) ? Number(d.lodging.lat) : undefined,
-        lon: Number.isFinite(Number(d.lodging.lon)) ? Number(d.lodging.lon) : undefined,
+        lat: coordinateNumber(d.lodging.lat, 90),
+        lon: coordinateNumber(d.lodging.lon, 180),
         sourceText: d.lodging.sourceText ? String(d.lodging.sourceText) : '',
         confidence: d.lodging.confidence === 'high' || d.lodging.confidence === 'medium' || d.lodging.confidence === 'low' ? d.lodging.confidence : undefined,
       } : undefined,
-      spots: d.spots.map((spot, spotIdx) => {
-        const s = spot && typeof spot === 'object' ? spot as Partial<ItinerarySpot> : {};
+      spots: d.spots.map((s) => {
         return {
-          time: String(s.time || ''),
+          time: normalizeSpotTime(s.time),
           endDate: typeof s.endDate === 'string' ? s.endDate : undefined,
           endTimezone: s.endTimezone ? normalizeZone(s.endTimezone) : undefined,
-          timeEnd: s.timeEnd ? String(s.timeEnd) : '',
-          name: String(s.name || `Spot ${spotIdx + 1}`),
-          type: (s.type || 'other') as ItinerarySpot['type'],
+          timeEnd: normalizeSpotTime(s.timeEnd),
+          name: s.name.trim(),
+          type: s.type === 'sightseeing' || CATEGORIES.some(category => category.id === s.type) ? s.type : 'other',
           note: s.note ? String(s.note) : '',
           address: s.address ? String(s.address) : '',
           timezone: s.timezone ? normalizeZone(s.timezone) : '',
@@ -101,6 +115,8 @@ export function validateItinerary(input: unknown): { ok: true; itinerary: Itiner
       }),
     });
   }
+  days.sort((a, b) => a.date.localeCompare(b.date));
+  days.forEach((day, i) => { day.day = i + 1; });
   return { ok: true, itinerary: days };
 }
 
@@ -210,7 +226,7 @@ export function getReceiptHkdAmount(r: Receipt, state: AppState): number {
   // 鎖定匯率：用户手動釘死嘅匯率永遠優先，唔做自我修復、唔用而家嘅匯率覆蓋。
   const pinnedRate = r.exchangeRatePinned ? Number(r.exchangeRate) : 0;
   if (pinnedRate > 0 && Number.isFinite(pinnedRate)) {
-    return Math.round(total / pinnedRate);
+    return receiptHkd(total, pinnedRate, r.hkdAmount);
   }
 
   const storedRate = Number(r.exchangeRate);
@@ -225,11 +241,11 @@ export function getReceiptHkdAmount(r: Receipt, state: AppState): number {
     const rate = storedRate;
     const ratio = (Number(r.total) || 0) / storedHkd;
     const percentDiff = Math.abs(ratio - rate) / rate;
-    return percentDiff < 0.10 ? storedHkd : Math.round((Number(r.total) || 0) / rate);
+    return percentDiff < 0.10 ? storedHkd : receiptHkd(total, rate, storedHkd);
   }
 
   const rate = hasStoredRate ? storedRate : perHkdForCurrency(state, cur);
-  return Math.round((Number(r.total) || 0) / rate);
+  return receiptHkd(total, rate);
 }
 
 export function getReceiptTripAmount(r: Receipt, state: AppState, resolvedTripCurrency: string): number {
@@ -239,7 +255,7 @@ export function getReceiptTripAmount(r: Receipt, state: AppState, resolvedTripCu
     return Number(r.total) || 0;
   }
   const hkdAmt = getReceiptHkdAmount(r, state);
-  return Math.round(hkdToCurrency(hkdAmt, target, state));
+  return target === 'HKD' ? hkdAmt : receiptForeign(hkdAmt, perHkdForCurrency(state, target));
 }
 
 export function getResolvedTripCurrency(state: AppState, trip: any): string {
@@ -430,6 +446,10 @@ export function mapsUrl(name: string, address?: string): string {
   return google;
 }
 
+export function itineraryMapUrl(spot: Pick<ItinerarySpot, 'name' | 'address' | 'mapUrl' | 'timezone' | 'lat' | 'lon'>, day?: ItineraryDay) {
+  return safeExternalUrl(spot.mapUrl, mapsUrl(itineraryMapQuery(spot, day)));
+}
+
 export function safeExternalUrl(value: unknown, fallback = ''): string {
   const raw = String(value || '').trim();
   if (!raw) return fallback;
@@ -437,11 +457,14 @@ export function safeExternalUrl(value: unknown, fallback = ''): string {
     const url = new URL(raw, window.location.origin);
     const protocol = url.protocol.toLowerCase();
     const host = url.hostname.toLowerCase();
+    if (url.username || url.password || url.port) return fallback;
     if (protocol === 'intent:' && host === 'www.google.com' && url.pathname === '/maps/search/') {
       const query = url.searchParams.get('query');
       return query ? mapsUrl(query) : fallback;
     }
-    if (protocol === 'https:' && ['www.google.com', 'google.com', 'maps.google.com', 'maps.apple.com', 'maps.app.goo.gl'].includes(host)) return url.href;
+    if (protocol === 'https:' && (['maps.apple.com', 'maps.app.goo.gl'].includes(host)
+      || host === 'maps.google.com' && url.pathname === '/'
+      || ['www.google.com', 'google.com', 'maps.google.com'].includes(host) && /^\/maps(?:\/|$)/.test(url.pathname))) return url.href;
     if (protocol === 'https:' && host === 'goo.gl' && url.pathname.startsWith('/maps/')) return url.href;
     if (['maps:', 'geo:'].includes(protocol)) return raw;
   } catch {
@@ -691,120 +714,15 @@ export function csvCell(value: unknown): string {
   return `"${(formula || /^[\t\r\n]/.test(text) ? `'${text}` : text).replace(/"/g, '""')}"`;
 }
 
-function isHeicLike(mime?: string): boolean {
-  return /image\/(heic|heif)/i.test(String(mime || ''));
-}
-
-async function decodeImageFromBase64(base64: string, mime?: string): Promise<HTMLImageElement | null> {
-  const url = `data:${mime || 'image/jpeg'};base64,${base64}`;
-  const img = new Image();
-  const loaded = await new Promise<boolean>((resolve) => {
-    img.onload = () => resolve(true);
-    img.onerror = () => resolve(false);
-    img.src = url;
-  });
-  if (loaded) return img;
-  // iOS Safari often cannot decode HEIC via Image + data URL. Try createImageBitmap
-  // on the raw bytes and re-encode as JPEG before giving up.
-  try {
-    const binary = atob(base64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-    const type = mime || 'image/heic';
-    const bitmap = await createImageBitmap(new Blob([bytes], { type }));
-    const canvas = document.createElement('canvas');
-    canvas.width = bitmap.width;
-    canvas.height = bitmap.height;
-    canvas.getContext('2d')?.drawImage(bitmap, 0, 0);
-    bitmap.close?.();
-    const jpegImg = new Image();
-    const jpegReady = await new Promise<boolean>((resolve) => {
-      jpegImg.onload = () => resolve(true);
-      jpegImg.onerror = () => resolve(false);
-      jpegImg.src = canvas.toDataURL('image/jpeg', 0.92);
-    });
-    return jpegReady ? jpegImg : null;
-  } catch {
-    return null;
-  }
-}
-
-export async function compressPhoto(base64: string, mime?: string, maxWOverride?: number): Promise<string | null> {
-  if (!base64) return null;
-  const img = await decodeImageFromBase64(base64, mime);
-  if (!img) {
-    if (isHeicLike(mime)) {
-      console.warn('[compressPhoto] HEIC/HEIF decode failed on this browser — thumb skipped');
-    }
-    return null;
-  }
-  try {
-    const maxW = maxWOverride || 480;
-    const scale = Math.min(1, maxW / img.width);
-    const c = document.createElement('canvas');
-    c.width = Math.round(img.width * scale);
-    c.height = Math.round(img.height * scale);
-    const ctx = c.getContext('2d');
-    if (!ctx) return null;
-    ctx.drawImage(img, 0, 0, c.width, c.height);
-    const MAX_B64 = 1_400_000;
-    let quality = 0.65;
-    let dataUrl = c.toDataURL('image/jpeg', quality);
-    while (dataUrl.length > MAX_B64 && quality > 0.3) {
-      quality -= 0.15;
-      dataUrl = c.toDataURL('image/jpeg', quality);
-    }
-    return dataUrl.split(',')[1] || null;
-  } catch (e) {
-    console.warn('[compressPhoto] failed:', e instanceof Error ? e.message : String(e));
-    return null;
-  }
-}
-
-export async function prepareForOCR(base64: string, mime?: string): Promise<{ base64: string; mime: string }> {
-  if (!base64) return { base64, mime: mime || 'image/jpeg' };
-  const img = await decodeImageFromBase64(base64, mime);
-  if (!img) {
-    // Undecodable (often HEIC on older WebKit): do not invent a payload.
-    return { base64, mime: mime || 'image/jpeg' };
-  }
-  try {
-    // decodeImageFromBase64 may return a canvas-transcoded JPEG data URL (HEIC path).
-    if (img.src.startsWith('data:image/jpeg')) {
-      const transcoded = img.src.split(',')[1];
-      if (transcoded) return { base64: transcoded, mime: 'image/jpeg' };
-    }
-    const longer = Math.max(img.width, img.height);
-    if (longer <= 2016) {
-      return { base64, mime: mime || 'image/jpeg' };
-    }
-    const scale = 2016 / longer;
-    const w = Math.round(img.width * scale);
-    const h = Math.round(img.height * scale);
-    const c = document.createElement('canvas');
-    c.width = w;
-    c.height = h;
-    const ctx = c.getContext('2d');
-    if (!ctx) {
-      return { base64, mime: mime || 'image/jpeg' };
-    }
-    ctx.drawImage(img, 0, 0, w, h);
-    const dataUrl = c.toDataURL('image/jpeg', 0.85);
-    const out = dataUrl.split(',')[1] || base64;
-    return { base64: out, mime: 'image/jpeg' };
-  } catch (e) {
-    console.warn('[prepareForOCR] failed, using original:', e instanceof Error ? e.message : String(e));
-    return { base64, mime: mime || 'image/jpeg' };
-  }
-}
-
 export function openMapExternal(mapUrl: string | undefined, name: string, address?: string): void {
   let target = safeExternalUrl(mapUrl, mapsUrl(name, address));
   const url = new URL(target);
   if (url.protocol === 'https:' && ['www.google.com', 'google.com', 'maps.google.com'].includes(url.hostname)) {
     const isSearch = url.pathname.startsWith('/maps/search/') || url.hostname === 'maps.google.com' || /^\/maps\/?$/.test(url.pathname);
     const query = url.searchParams.get('query') || url.searchParams.get('q');
-    if (isSearch && query && (isAppleMobile() || /Android/i.test(navigator.userAgent))) target = mapsUrl(query);
+    // Platform search rewrites must not discard a verified branch or a route.
+    if (isSearch && query && !url.searchParams.has('query_place_id') && !url.searchParams.has('destination')
+      && (isAppleMobile() || /Android/i.test(navigator.userAgent))) target = mapsUrl(query);
   }
   if (isAppleMobile() && ((navigator as Navigator & { standalone?: boolean }).standalone || window.matchMedia('(display-mode: standalone)').matches)) {
     window.location.assign(target);

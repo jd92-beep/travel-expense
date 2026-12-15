@@ -16,7 +16,7 @@ test.beforeEach(async ({ page }) => {
   await stubLocalSecrets(page);
 });
 
-test('Timeline edit, reset, maps, and loose receipt flows', async ({ page }) => {
+test('Timeline edit, reset, maps, and ledger-only receipt flows', async ({ page }) => {
   await page.addInitScript(() => {
     window.__disable_supabase_configured = true;
     localStorage.setItem('travel-expense-react:device-trust:v1', JSON.stringify({ ok: true, exp: Date.now() + 31_536_000_000 }));
@@ -63,7 +63,10 @@ test('Timeline edit, reset, maps, and loose receipt flows', async ({ page }) => 
   await page.getByRole('button', { name: '儲存' }).click();
   await nav.getByRole('button', { name: '行程' }).click();
   await expect(page.getByText('鬆散紀錄')).toHaveCount(0);
-  await page.locator('.timeline-day').first().getByRole('button', { name: /筆消費/ }).click();
+  await expect(page.locator('.timeline-day').first()).toBeVisible();
+  await expect(page.locator('.timeline-screen')).not.toContainText('M6 Loose Receipt');
+  await nav.getByRole('button', { name: '紀錄', exact: true }).click();
+  await expect(page.locator('.receipt-row').filter({ hasText: 'M6 Loose Receipt' })).toContainText('321');
   await expect(page.getByText('M6 Loose Receipt')).toBeVisible();
   await page.locator('.receipt-row').filter({ hasText: 'M6 Loose Receipt' }).click();
   await page.getByRole('button', { name: '刪除' }).click();

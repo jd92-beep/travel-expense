@@ -104,7 +104,7 @@ export function App() {
   const isCloudSyncActive = hasSupabaseSession(effectiveSupabaseSession);
   const userEmail = effectiveSupabaseSession?.user?.email || null;
   const storageScope = hasSupabaseSession(effectiveSupabaseSession) ? `supabase:${effectiveSupabaseSession.user.id}` : 'local';
-  const { state, setState, updateState, upsertReceipt, deleteReceipt, resetLocal, flushPersist, isStorageReady } = useAppState(isCloudSyncActive, storageScope, userEmail);
+  const { state, setState, updateState, upsertReceipt, deleteReceipt, resetLocal, flushPersist, setClearingDevice, isStorageReady } = useAppState(isCloudSyncActive, storageScope, userEmail);
 
   useEffect(() => {
     const session = supabaseAuth.session;
@@ -209,7 +209,7 @@ export function App() {
         settingsUpdatedAt: Date.now(),
       }));
       if (failedInviteDrafts.length) {
-        updateState({ syncError: `有 ${failedInviteDrafts.length} 個邀請未能送出 — 可以喺 設定 → 旅程共享 重新產生邀請連結。` });
+        updateState({ syncError: `有 ${failedInviteDrafts.length} 個邀請未送出，可到「設定 → 旅程共享」重建連結。` });
       }
     } catch (error) {
       const pendingLocal = (sharingInvites || []).map(localInviteSummary);
@@ -308,16 +308,24 @@ export function App() {
   const selectPlannerDate = (date: string) => setPlannerDay({ scope: storageScope, tripId: scanTripId, date });
   const [navigating, startTabTransition] = useTransition();
   const [direction, setDirection] = useState<number>(0);
-  const [editing, setEditing] = useState<Receipt | null | undefined>(undefined);
+  const [foreground, setEditing] = useState<Receipt | 'calculator' | null | undefined>(undefined);
+  const [scanDrafts, setScanDrafts] = useState<Receipt[]>([]);
+  // A background result must never replace a manual draft, including a new (null) one.
+  const editing = foreground === 'calculator' ? null : foreground !== undefined ? foreground : scanDrafts[0];
+  const closeEditor = () => {
+    if (foreground !== undefined) setEditing(undefined);
+    else setScanDrafts(rows => rows.slice(1));
+  };
   useLayoutEffect(() => {
     setEditing(undefined);
+    setScanDrafts([]);
     setBatch([]);
     setGlobalOcrBusy('');
     setTripToolsOpen(false);
   }, [scanScope]);
   // Background extraction may finish after Scan unmounts, but never after leaving its trip.
   const acceptScanDraft = useCallback((receipt: Receipt) => {
-    if (scanScopeRef.current === scanScope) setEditing(receipt);
+    if (scanScopeRef.current === scanScope) setScanDrafts(rows => [...rows, receipt]);
   }, [scanScope]);
   const acceptScanBatch = useCallback((next: Parameters<typeof setBatch>[0]) => {
     if (scanScopeRef.current === scanScope) setBatch(next);
@@ -349,14 +357,27 @@ export function App() {
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
   }, [safeTab]);
   const clearSupabaseDeviceData = async () => {
-    const scope = hasSupabaseSession(effectiveSupabaseSession) ? `supabase:${effectiveSupabaseSession.user.id}` : storageScope;
-    if (effectiveSupabaseSession) clearAccountAiData(effectiveSupabaseSession);
-    clearStoredState(scope);
-    await clearIndexedState(scope);
-    clearCredentialSession();
-    await clearDeviceTrust();
-    await clearTrustedDevice();
-    try { localStorage.removeItem('boss-japan-tracker:theme:v1'); } catch { /* explicit device clear stays best-effort */ }
+    setClearingDevice(true);
+    try {
+      if (effectiveSupabaseSession) clearAccountAiData(effectiveSupabaseSession);
+      clearStoredState(storageScope);
+      await clearIndexedState(storageScope);
+      clearCredentialSession();
+      await clearDeviceTrust();
+      await clearTrustedDevice();
+      try { localStorage.removeItem('boss-japan-tracker:theme:v1'); } catch { /* explicit device clear stays best-effort */ }
+    } catch (error) {
+      setClearingDevice(false);
+      throw error;
+    }
+  };
+  const signOut = async () => {
+    try { await supabaseAuth.signOut(); }
+    catch (error) {
+      // The account remains in use if sign-out failed. Do not lose future edits.
+      setClearingDevice(false);
+      throw error;
+    }
   };
 
   const attemptInviteAccept = useCallback((rawToken: string) => {
@@ -398,7 +419,7 @@ export function App() {
         clearHash();
         updateState({
           syncError: /expired/i.test(msg)
-            ? '邀請已過期，請聯絡旅程管理員重新發送邀請。'
+            ? '邀請已過期，請管理員重新邀請。'
             : `加入旅程失敗：${msg}。可以再撳一次邀請連結重試。`,
         });
       })
@@ -646,11 +667,13 @@ export function App() {
                   cloudAccountId={cloudAccountId}
                   state={state}
                   updateState={updateState}
-                  onManual={() => setEditing(null)}
+                  onManual={calculate => setEditing(calculate ? 'calculator' : null)}
                   onDraft={acceptScanDraft}
                   onImport={importReceipts}
                   onPull={syncEngine.pull}
                   cloudSyncAvailable={isCloudSyncActive}
+                  processing={!!globalOcrBusy}
+                  isCurrentTrip={() => scanScopeRef.current === scanScope}
                   onBusyChange={acceptScanBusy}
                   batch={batch}
                   setBatch={acceptScanBatch}
@@ -671,31 +694,33 @@ export function App() {
               )}
               {safeTab === 'weather' && <Weather state={state} />}
               {safeTab === 'stats' && <Stats state={state} setState={setState} updateState={updateState} onTab={changeTab} onReturnToItinerary={canReturnToItinerary ? returnToItinerary : undefined} />}
-              {safeTab === 'settings' && <Settings initialSection={settingsSection} onSectionOpened={() => setSettingsSection('')} state={state} setState={setState} updateState={updateState} onReset={resetLocal} syncState={syncEngine.engineState} onPull={syncEngine.pull} onPush={syncEngine.push} cloudSyncAvailable={isCloudSyncActive} storageScope={storageScope} supabaseAccountId={effectiveSupabaseSession?.user?.id || ''} supabaseSessionExpiresAt={(effectiveSupabaseSession?.expires_at || 0) * 1000} changeTab={changeTab} updatePassword={supabaseAuth.updatePassword} userEmail={userEmail} onSignOut={supabaseAuth.signOut} onClearDeviceData={clearSupabaseDeviceData} onReopenGuide={handleReopenGuide} />}
+              {safeTab === 'settings' && <Settings initialSection={settingsSection} onSectionOpened={() => setSettingsSection('')} state={state} setState={setState} updateState={updateState} onReset={resetLocal} syncState={syncEngine.engineState} onPull={syncEngine.pull} onPush={syncEngine.push} onRetryFailed={handleSyncRetry} cloudSyncAvailable={isCloudSyncActive} storageScope={storageScope} supabaseAccountId={effectiveSupabaseSession?.user?.id || ''} supabaseSessionExpiresAt={(effectiveSupabaseSession?.expires_at || 0) * 1000} changeTab={changeTab} updatePassword={supabaseAuth.updatePassword} userEmail={userEmail} onSignOut={signOut} onClearDeviceData={clearSupabaseDeviceData} onReopenGuide={handleReopenGuide} />}
             </ErrorBoundary>
           </div>
         </Suspense>
         <ErrorBoundary>
           {editing !== undefined && (
         <ReceiptEditor
+          key={editing?.id ?? 'new'}
           state={state}
           receipt={editing}
+          startInCalculator={foreground === 'calculator'}
           currentUserId={effectiveSupabaseSession?.user?.id || ''}
-          onCancel={() => setEditing(undefined)}
+          onCancel={closeEditor}
           onSave={(receipt) => {
             const stamped = stampReceiptForTrip(state, receipt);
             upsertReceipt(stamped);
-            setEditing(undefined);
+            closeEditor();
           }}
           onDelete={(receipt) => {
             deleteReceipt(receipt);
-            setEditing(undefined);
+            closeEditor();
           }}
           onAddToItinerary={(receipt) => {
             const selectedTripId = activeTrip(state).id;
             if (activeTrip(state).sharing?.role === 'viewer') return;
             if (!getItinerary(state).some((day) => day.date === receipt.date)) {
-              alert('收據日期不在目前行程內。請先調整收據日期或旅程日期，再加入行程。');
+              alert('收據日期超出行程，請先調整日期。');
               return;
             }
             setState((prev) => {
@@ -718,7 +743,7 @@ export function App() {
               target.spots = [...target.spots, spot].sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
               return applyItineraryEdit({ ...prev, itineraryOverrides: {} }, itinerary);
             });
-            setEditing(undefined);
+            closeEditor();
             changeTab('timeline');
           }}
         />

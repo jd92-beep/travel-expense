@@ -29,7 +29,7 @@ for (const [days, index] of [[1, 0], [2, 1], [4, 0], [5, 2], [7, 6], [1, -1], [5
       const dialog = page.waitForEvent('dialog');
       const click = save.click();
       const alert = await dialog;
-      expect(alert.message()).toContain('收據日期不在目前行程內');
+      expect(alert.message()).toContain('收據日期超出行程');
       await alert.accept(); await click;
       await expect(page.getByRole('dialog', { name: '編輯紀錄' })).toBeVisible();
       const state = await readState();

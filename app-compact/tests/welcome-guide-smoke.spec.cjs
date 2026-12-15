@@ -147,7 +147,7 @@ for (const [width, targets] of [[320, [2, 8, 1]], [390, [4, 1, 8]], [1024, [8, 2
       const dialog = page.waitForEvent('dialog');
       const escape = page.keyboard.press('Escape');
       const confirmation = await dialog;
-      expect(confirmation.message()).toContain('未建立旅程');
+      expect(confirmation.message()).toContain('離開建立流程');
       await confirmation[outcome]();
       await escape;
       if (outcome === 'dismiss') await expect(guide).toBeVisible();

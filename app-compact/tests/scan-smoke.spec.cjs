@@ -64,6 +64,7 @@ test('Scan tab manual, voice, email, currency, and cleanup flows', async ({ page
   });
 
   await page.goto(`${APP_ORIGIN}/travel-expense/compact/`);
+  const jpeg = await page.evaluate(() => document.createElement('canvas').toDataURL('image/jpeg').split(',')[1]);
   const nav = page.getByLabel('主要分頁');
   await nav.getByRole('button', { name: '記帳', exact: true }).click();
   await expect(page.getByText('掃描收據')).toBeVisible();
@@ -89,7 +90,7 @@ test('Scan tab manual, voice, email, currency, and cleanup flows', async ({ page
   await page.locator('#scan-camera-input').setInputFiles({
     name: 'm5-camera-receipt.jpg',
     mimeType: 'image/jpeg',
-    buffer: Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
+    buffer: Buffer.from(jpeg, 'base64'),
   });
   await expect(page.getByText('編輯紀錄')).toBeVisible();
   await expect(page.getByLabel('店名 / 項目')).toHaveValue('m5-camera-receipt');
@@ -97,7 +98,7 @@ test('Scan tab manual, voice, email, currency, and cleanup flows', async ({ page
   await page.locator('#scan-camera-input').setInputFiles({
     name: 'm5-camera-receipt.jpg',
     mimeType: 'image/jpeg',
-    buffer: Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
+    buffer: Buffer.from(jpeg, 'base64'),
   });
   await expect(page.getByText('編輯紀錄')).toBeVisible();
   await expect(page.getByLabel('店名 / 項目')).toHaveValue('m5-camera-receipt');
@@ -123,7 +124,7 @@ test('Scan tab manual, voice, email, currency, and cleanup flows', async ({ page
 
   await nav.getByRole('button', { name: '記帳', exact: true }).click();
   await page.getByRole('button', { name: '語音' }).click();
-  await page.getByPlaceholder('例：喺全家買飯糰同飲品 580 yen，用 Suica').fill('2026-05-08 喺 M5 Voice Cafe 1234 yen，用 Suica，09:30');
+  await page.getByPlaceholder('例：全家飯糰 580 日圓，Suica 付款').fill('2026-05-08 喺 M5 Voice Cafe 1234 yen，用 Suica，09:30');
   await page.getByRole('button', { name: '解析' }).click();
   await expect(page.getByText('編輯紀錄')).toBeVisible();
   await expect(page.getByLabel('金額', { exact: true })).toHaveValue('1234');
@@ -134,7 +135,7 @@ test('Scan tab manual, voice, email, currency, and cleanup flows', async ({ page
   await fileChooser.setFiles({
     name: 'm5-camera-receipt.jpg',
     mimeType: 'image/jpeg',
-    buffer: Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
+    buffer: Buffer.from(jpeg, 'base64'),
   });
   await expect(page.getByText('編輯紀錄')).toBeVisible();
   await page.getByRole('button', { name: '取消' }).click();
@@ -148,14 +149,14 @@ test('Scan tab manual, voice, email, currency, and cleanup flows', async ({ page
   await page.locator('#scan-email-image-input').setInputFiles({
     name: 'broken-email-screenshot.jpg',
     mimeType: 'image/jpeg',
-    buffer: Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
+    buffer: Buffer.from(jpeg, 'base64'),
   });
   await expect(page.getByRole('heading', { name: '批次確認' })).toBeVisible();
   await expect(page.getByLabel('Batch recovery summary')).toContainText('1 需補資料');
   await page.getByRole('button', { name: '只選完成' }).click();
   await expect(page.getByRole('button', { name: /全部儲存/ })).toContainText('(0)');
   await page.getByRole('button', { name: '取消' }).click();
-  await page.getByPlaceholder('貼 booking confirmation / email 文字').fill('2026-05-08 at M5 Email Lunch 888 yen booking REF55555');
+  await page.getByPlaceholder('貼上預訂確認信').fill('2026-05-08 at M5 Email Lunch 888 yen booking REF55555');
   await page.getByRole('button', { name: '解析文字' }).click();
   await expect(page.getByRole('heading', { name: '批次確認' })).toBeVisible();
   await expect(page.getByLabel('Batch recovery summary')).toContainText('1 已選');

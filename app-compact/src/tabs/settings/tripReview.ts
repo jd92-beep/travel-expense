@@ -1,4 +1,8 @@
-import type { ItineraryDay, ItinerarySpot, TripDraft } from '../../lib/types';
+import type { ItineraryDay, ItinerarySpot, TripDraft, TripProfile } from '../../lib/types';
+
+export function tripReviewScope(trip: TripProfile) {
+  return JSON.stringify([trip.id, trip.version, trip.itineraryVersion, trip.updatedAt, trip.sharing?.role]);
+}
 
 export function tripDraftPreviewStats(draft: TripDraft) {
   // Always count the LIVE editable itinerary so modal header tracks add/delete/reorder.
@@ -69,10 +73,10 @@ export function reviewNoticeText(value: string): string {
 export function tripReviewNotices(draft: TripDraft): string[] {
   const report = draft.extractionReport;
   const notices = [
+    ...(draft.warnings || []),
+    ...(report?.warnings || []),
     ...(report?.missingCriticalFields || []),
     ...(report?.assumptions || []),
-    ...(report?.warnings || []),
-    ...(draft.warnings || []),
   ]
     .map(reviewNoticeText)
     .filter(Boolean);

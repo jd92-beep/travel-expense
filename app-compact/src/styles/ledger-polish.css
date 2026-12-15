@@ -1,0 +1,133 @@
+/* The trip is the capture page heading. Keep the camera and alternate
+   actions within one reach, even on the shortest phone screens. */
+html:root[data-app-theme] .journey-shell .scan-page {
+  & .scan-desk { align-content: start; gap: 12px; }
+  & .scan-visa h2 { margin: 0; font-size: clamp(19px, 5vw, 23px) !important; line-height: 1.3; }
+  & .scan-press { padding: 12px !important; }
+  & .scan-stamp-shutter { height: auto !important; min-height: 76px; padding: 14px; }
+  & .scan-stamp-face { flex-direction: row; gap: 12px; }
+  & .scan-stamp-face strong { font-size: 21px !important; letter-spacing: .01em; }
+  & .scan-route small { font-size: 13px; line-height: 1.45; }
+  & .scan-ledger-head { padding-bottom: 12px; }
+  & .scan-stamps { margin: 0; }
+  & .scan-stamp > span { color: var(--journey-ink) !important; font-size: 16px; font-weight: 600; }
+  & .scan-stamp strong { font-variant-numeric: tabular-nums; }
+}
+:root[data-app-theme]:not([data-app-style]) .journey-shell .scan-page .scan-visa { padding-bottom: 0 !important; }
+
+/* The editor is independently scrollable; keep the rate and its controls
+   together without shrinking input fields or their focus outlines. */
+.modal.receipt-editor-sheet {
+  & .receipt-rate-head > span,
+  & .receipt-rate-current span { font-size: 13px; font-weight: 500; line-height: 1.45; }
+  & .receipt-rate-pin .segmented-control button { font-size: 13px; min-height: 44px; }
+  & .receipt-rate-current b { font-weight: 600; }
+  & .receipt-final-actions:only-child { flex: 1; }
+  & .receipt-final-actions:only-child > button { flex: 1; }
+  @media (min-width: 640px) {
+    & .receipt-rate-head { grid-template-columns: 1fr minmax(270px, 55%); align-items: center; }
+    & .receipt-final-actions:only-child { flex: none; }
+  }
+}
+
+/* Search and row icons share the same vertical axis. Reserve the
+   second row only for actual photos and let long metadata wrap. */
+html:root[data-app-theme] .journey-shell .history-screen {
+  & .history-filter-deck { box-shadow: none !important; }
+  & .history-filter-deck .search-field { align-items: center; }
+  /* Reset the legacy absolute icon's individual translate, independently
+     of the transform shorthand in the compact stylesheet. */
+  & .history-filter-deck .search-field > svg { margin: 0 !important; translate: initial !important; }
+  & .history-expandable-summary { padding-block: 12px !important; margin: 0; }
+  & .history-record-stack { gap: 0; padding-block: 0; }
+  & .history-ledger-row { min-height: 72px; padding-block: 11px !important; }
+  & .history-ledger-icon { height: 28px !important; }
+  & .history-ledger-main { display: grid; gap: 3px; }
+  & .history-ledger-amount, & .history-date-total { font-variant-numeric: tabular-nums; }
+  & .history-health-marker { display: inline-block; border-radius: 5px; padding: 2px 5px; }
+  & .history-day-subtotal { justify-content: space-between; padding-block: 12px; }
+  @media (min-width: 360px) {
+    & .history-expandable-summary, & .history-ledger-row { padding-inline: 10px !important; }
+  }
+  @media (min-width: 768px) {
+    & .history-expandable-summary { padding-inline: 12px !important; }
+    & .history-ledger-row { padding-inline: 0 !important; grid-template-columns: 28px minmax(0, 1fr) minmax(112px, auto) 16px !important; }
+    & .history-date-total { margin-inline-start: auto; }
+    & .history-ledger-main { grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 12px; }
+    & .history-entry-meta { grid-column: 1; }
+    & .history-health-markers { grid-area: 1 / 2 / 3; }
+  }
+}
+
+/* Budget editing gets a full-width row. Other numbers are paired to
+   avoid a narrow third column splitting HK$ from its value on desktops. */
+html:root[data-app-theme] .journey-shell .stats-tab.stats-cockpit {
+  & .preview-stats-budget { gap: 0 !important; align-content: start; }
+  & .stats-command-title-row { height: auto !important; margin-bottom: 0 !important; justify-content: space-between; }
+  & .spending-compass { margin-top: 0 !important; }
+  & .preview-budget-heading { margin: 12px 0 14px !important; }
+  & .preview-budget-overview { gap: 16px !important; }
+  & .preview-budget-side { grid-template-columns: repeat(2, minmax(0,1fr)) !important; gap: 12px !important; }
+  & .preview-budget-row { padding-top: 10px !important; gap: 4px !important; }
+  & .preview-budget-total {
+    grid-column: 1 / -1 !important;
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 3px 8px !important;
+    padding-top: 10px !important;
+  }
+  & .preview-budget-total > button { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+  & .preview-budget-total > div { grid-column: 1 / -1; }
+  & .preview-budget-total input { min-width: 0; flex: 1; }
+  & .preview-budget-reminder { margin-top: 14px !important; padding-top: 10px !important; }
+  & .preview-daily-pace, & .budget-pace { align-content: start; }
+  & .budget-pace-summary > span { gap: 6px; align-content: start; }
+  & .budget-pace-summary b { line-height: 1.3; white-space: normal; font-variant-numeric: tabular-nums; }
+  & .budget-pace-summary .ticker-money { display: inline; padding: 0 !important; min-height: 0 !important; background: transparent; }
+
+  /* Use only the bars' grid row for the percentage scale. The dashed
+     budget line must stay above the day labels even on overspent days. */
+  & .preview-daily-pace .budget-pace-chart {
+    grid-template-rows: minmax(0, 1fr);
+    padding: 16px 8px 30px !important;
+    margin-top: 0 !important;
+    height: clamp(180px, 18vw, 220px) !important;
+    background: linear-gradient(var(--journey-rule), var(--journey-rule)) 0 calc(100% - 29px) / 100% 1px no-repeat !important;
+  }
+  & .budget-pace-line { grid-row: 1 / 2; }
+  & .budget-pace-line::after { display: none; }
+  & .budget-pace-day { grid-template-rows: minmax(0, 1fr); }
+  & .preview-daily-pace .budget-pace-day small {
+    position: absolute;
+    top: calc(100% + 6px);
+    color: var(--journey-muted) !important;
+    font-weight: 500 !important;
+    font-size: 12px !important;
+  }
+  @media (min-width: 768px) {
+    & .stats-story-grid { grid-template-columns: repeat(2, minmax(0,1fr)) !important; }
+  }
+  @media (min-width: 900px) {
+    & .preview-budget-overview { grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr) !important; }
+  }
+}
+
+/* Android WebView composites repeated receipt tiles if either the group blur
+   or offscreen row paint skipping is active during a viewport change.
+   Let the bundler prefix this: adding -webkit- last can drop the standard
+   property during minification, leaving the theme's .card blur in WebView. */
+html:root[data-app-theme] .journey-shell .history-screen .history-expandable-group {
+  backdrop-filter: none !important;
+}
+@media (max-width: 1099px) {
+  .history-record-stack .history-ledger-row { content-visibility: visible; }
+  /* Don't pin a transparent search bar over the date and amounts. */
+  .app-shell--history .history-screen .history-filter-deck { position: static !important; }
+}
+@media (max-width: 359px) {
+  html:root[data-app-theme] .journey-shell .history-screen .history-date-title {
+    gap: 4px;
+    & h2 { font-size: 15px !important; line-height: 1.3; }
+    & .pill { flex: none; white-space: nowrap; padding-inline: 5px; }
+  }
+}

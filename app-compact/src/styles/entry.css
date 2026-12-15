@@ -71,3 +71,22 @@ html:root[data-app-theme] .entry-content h1 { font-family: var(--trip-font-displ
 @media (max-height: 520px) and (max-width: 650px) { .entry-cover { display: none; } html:root[data-app-theme][data-color-scheme] .entry-sheet { min-height: 0; } }
 .entry-content > .compact-login-google { width: 100%; border: 1px solid var(--theme-accent); font-weight: 700; }
 .entry-content > .compact-login-divider { margin-block: -6px; }
+
+/* Changing the email sign-in method must not move the selector under a tapping
+   finger. Anchor the sheet against the tallest form; keep short viewports scrollable. */
+html:root[data-app-theme][data-color-scheme] .entry-screen:has(.compact-login-tabs) {
+  align-content: start;
+  padding-block-start: max(24px, env(safe-area-inset-top), calc(50svh - 414px));
+}
+.entry-content:has(.compact-login-tabs) {
+  align-content: start;
+}
+.entry-content:has(.compact-login-tabs) .compact-login-head p {
+  min-height: 3.3em;
+}
+.entry-content .compact-login-message--ok { color: var(--theme-text); }
+.entry-content .compact-login-tabs button:disabled { cursor: progress; }
+@media (max-width: 359px) {
+  .entry-content:has(.compact-login-tabs) { padding: 18px; gap: 14px; }
+  .entry-content:has(.compact-login-tabs) .compact-login-head p { min-height: 4.95em; }
+}

@@ -47,7 +47,7 @@ for (const theme of ['pocket_planner','alpine_postcard','night_ledger']) {
     }, {theme,date});
     await page.goto(origin+'/travel-expense/compact/#settings',{waitUntil:'domcontentloaded'});
     await page.locator('.accordion-summary', {hasText:'AI 行程更新'}).click();
-    await page.getByPlaceholder(/下次/).fill(text);
+    await page.getByLabel('行程及預訂原文').fill(text);
     await page.getByRole('button',{name:'用已選模型分析'}).click();
     const review = page.getByRole('dialog',{name:'確認 AI 行程更新'});
     await expect(review).toContainText('固定用品清單保留 · AI 額外建議 1 項 · 1 道行程題目');

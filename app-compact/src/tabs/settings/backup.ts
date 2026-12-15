@@ -145,6 +145,7 @@ export function buildBackupImportPreview(fileName: string, payload: Partial<AppS
     globalSyncStatus: _globalSyncStatus,
     syncError: _syncError,
     settingsPulledAt: _settingsPulledAt,
+    exchangeLotsByTripId: _exchangeLotsByTripId,
     receipts: _receipts,
     trips: _trips,
     ...safePayload

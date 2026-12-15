@@ -344,6 +344,12 @@ export interface ExchangeRateEntry {
   fetchedAt: number;
 }
 
+export interface ExchangeLot {
+  amount: string;
+  rate: string;
+  foreign: boolean;
+}
+
 export interface SyncQueueItem {
   id: string;
   type: 'receipt' | 'trip' | 'settings' | 'delete-receipt';
@@ -364,6 +370,10 @@ export interface SyncQueueItem {
     version?: number;
     syncRevision?: number;
     updatedAt?: number;
+    /** Acknowledged receipt mutation; only its photo or mirror remains pending. */
+    cloudSaved?: boolean;
+    /** Base version for an explicit 'keep local' choice, never an automatic retry. */
+    conflictVersion?: number;
   };
 }
 
@@ -382,6 +392,8 @@ export interface AppState {
   budget: number;
   rate: number;
   rateTable?: Record<string, ExchangeRateEntry>;
+  // Account-scoped device data. Only the confirmed rate travels via rateTable.
+  exchangeLotsByTripId?: Record<string, Record<string, { rate: number; lots?: ExchangeLot[] }>>;
   // Absent/'live' = today's behavior (auto-refresh from open.er-api on boot + manual refresh).
   // 'fixed' = the user pre-exchanged currency before the trip and locked in that rate; nothing
   // auto-overwrites `rate`/`rateTable[tripCurrency]` until they switch back to 'live'.

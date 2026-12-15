@@ -1,0 +1,91 @@
+/* The trip title and the tool title share a baseline with their actions.
+   Give the shorter helper copy its own line, not a separate row of controls. */
+html:root[data-app-theme] .journey-shell .timeline-screen {
+  & .journey-itinerary-heading {
+    row-gap: 4px;
+    align-items: center;
+  }
+  & .journey-itinerary-heading h2 { margin: 0; font-size: clamp(23px, 5vw, 28px); }
+  & .journey-itinerary-heading p { grid-column: 1; overflow-wrap: anywhere; }
+  & .journey-itinerary-heading > .action-row { grid-row: 1 / span 2; }
+  & .journey-section-heading {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 4px 10px;
+    margin: 4px 0 14px;
+  }
+  & .journey-section-heading > div { display: contents; }
+  & .journey-section-heading h2 { margin: 0; font-size: clamp(21px, 4vw, 24px); }
+  & .journey-section-heading > :is(svg,button) { grid-area: 1 / 2; }
+  & .journey-section-heading p,
+  & .journey-section-heading::after { grid-column: 1 / -1; }
+  & .journey-section-heading p { line-height: 1.5; text-wrap: balance; }
+  & .journey-planner-tabs { margin-bottom: 6px; }
+  & .journey-planner-actions { margin-block: 0 6px; }
+  & .journey-day-view-options { width: 100%; }
+  & .planner-calendar-pager { margin-bottom: 8px; }
+  & .planner-grid-hint { margin: 8px 0 0; font-size: 13px; }
+  & .planner-route-sketch figcaption { font-size: 12px; text-wrap: balance; }
+  & .planner-sketch-rail svg { max-width: 440px; margin-inline: auto; }
+  & .planner-grid-heading .planner-zone { opacity: 1; }
+  & .planner-live-stop { padding-inline: 0; }
+  & .planner-live-stop :is(strong,span) { text-wrap: pretty; word-break: keep-all; }
+  & .timeline-lodging { flex-wrap: nowrap; align-items: baseline; text-wrap: balance; }
+
+  /* Dates fill available space for short trips; long ones keep their scroll rail. */
+  &[data-planner-view='schedule'] .journey-day,
+  &[data-planner-view='route'] .journey-day { flex-grow: 1; }
+  &[data-planner-view='route'] .planner-connected-layout { gap: 10px; }
+
+  /* Keep the tool navigation, banner and content on the same centre line. */
+  &:is([data-planner-view='flights'],[data-planner-view='stays'],[data-planner-view='checklist'],[data-planner-view='play']) {
+    & > .stack { gap: 10px; }
+    & > .stack > :is(.journey-itinerary-heading, .journey-planner-cover, .planner-connected-layout) {
+      width: 100%; max-width: 800px !important; justify-self: center;
+    }
+    & .journey-planner-tabs { margin-bottom: 0; }
+    & .journey-booking-grid:has(> :only-child) { grid-template-columns: minmax(0, 1fr); }
+    & .journey-stay-card { gap: 14px; padding-block: 6px 12px; }
+    & .journey-stay-card h3 { text-wrap: balance; }
+    & .journey-booking-grid :is(h3, p) { overflow-wrap: anywhere; }
+    & .journey-flight-ticket { padding: clamp(14px, 4vw, 20px); }
+    & .journey-flight-ticket :is(header,h3) { margin-bottom: 14px; }
+    & .journey-flight-ticket h3 { font-size: clamp(18px, 5vw, 22px); text-wrap: balance; }
+    & .journey-flight-times { padding-bottom: 4px; }
+    & .journey-booking-reference { padding-top: 10px; }
+    & .journey-booking-grid footer { margin-top: 8px; }
+  }
+  & .journey-check-progress { gap: 14px; margin-bottom: 14px; }
+  & .planner-check-filters {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px;
+    align-items: end;
+    margin-bottom: 14px;
+  }
+  & .planner-check-filters label:first-child { min-width: 0; gap: 4px; }
+  & .planner-check-filters input[type='checkbox'] { width: 18px; height: 18px; margin: 0; }
+  & .journey-check-group { margin-block: 14px; }
+  & .journey-check-group h3 { padding: 12px; }
+  & .journey-check-row { padding-block: 6px; }
+  & .journey-check-row > label { padding-block: 8px; min-height: 44px; }
+  & .game-picker {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0,1fr));
+    gap: 6px;
+    margin-block: 12px 18px;
+  }
+  & .game-picker button { text-align: center; padding-inline: 4px; font-size: 14px; }
+  & .trip-game-round { padding-block: 0; }
+  & .trip-game-round h3 { margin-block: 8px; }
+  & .journey-game-score { margin-block: 12px; }
+}
+
+/* These positioned blocks already have fixed time-derived heights. Only
+   wrap metadata in tall ones; short activities still need room for titles. */
+.timeline-screen .planner-time-block { container: booking-slot / size; }
+@container booking-slot (min-height: 116px) {
+  .planner-time-block :is(time,small) { white-space: normal; overflow-wrap: anywhere; }
+  .planner-time-block small { word-break: keep-all; }
+}

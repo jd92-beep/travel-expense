@@ -501,9 +501,22 @@ test('History offline conflict resolver reviews and resolves local/cloud receipt
           updatedAt: 1_776_000_200_000,
           payload: {
             sourceId: 'conflict_source_local',
+            conflictVersion: 9,
             supabaseId: '11111111-1111-4111-8111-111111111111',
             providerToken: 'FAKE_PROVIDER_TOKEN_SHOULD_NOT_RENDER',
           },
+        },
+        {
+          id: 'unrelated_trip_conflict',
+          type: 'receipt',
+          entityId: 'other_trip_receipt',
+          op: 'update',
+          status: 'error',
+          attempts: 1,
+          error: '40001 version conflict',
+          createdAt: 1_776_000_000_000,
+          updatedAt: 1_776_000_000_000,
+          payload: { tripId: 'other-trip', sourceId: 'conflict_source_local' },
         },
         {
           id: 'queue_conflict_cloud',
@@ -551,6 +564,8 @@ test('History offline conflict resolver reviews and resolves local/cloud receipt
   const keptLocalReceipt = keepLocalState.receipts.find((receipt) => receipt.id === 'conflict_local');
   const keptLocalQueue = keepLocalState.syncQueue.find((item) => item.id === 'queue_conflict_local');
   expect(keptLocalReceipt.syncStatus).toBe('queued');
+  expect(keptLocalReceipt.version).toBe(9);
+  expect(keepLocalState.syncQueue.find((item) => item.id === 'unrelated_trip_conflict').status).toBe('error');
   expect(keptLocalQueue.status).toBe('queued');
   expect(keptLocalQueue.attempts).toBe(0);
   expect(keptLocalQueue.error).toBeUndefined();
@@ -562,6 +577,7 @@ test('History offline conflict resolver reviews and resolves local/cloud receipt
   const keepCloudState = await page.evaluate(() => JSON.parse(localStorage.getItem('boss-japan-tracker')));
   const keptCloudReceipt = keepCloudState.receipts.find((receipt) => receipt.id === 'conflict_cloud');
   expect(keptCloudReceipt.syncStatus).toBe('synced');
+  expect(keptCloudReceipt.updatedAt).toBeLessThan(keptCloudReceipt.createdAt);
   expect(keepCloudState.syncQueue.some((item) => item.id === 'queue_conflict_cloud')).toBe(false);
 });
 

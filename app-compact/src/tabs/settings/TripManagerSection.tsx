@@ -116,7 +116,7 @@ export function TripManagerSection({ ctx, openTripDraft }: { ctx: SettingsContex
     const trip = trips.find((item) => item.id === tripId);
     if (!trip) return;
     if (trip.archived) {
-      setStatus('呢個旅程已封存；請先改回「進行中」並儲存，然後再切換為 active。');
+      setStatus('請先改為「進行中」並儲存，再切換旅程。');
       return;
     }
     const patch = switchTrip(state, tripId);
@@ -144,7 +144,7 @@ export function TripManagerSection({ ctx, openTripDraft }: { ctx: SettingsContex
     if (mgrArchived) {
       const activeTripsLeft = trips.filter(t => !t.archived && t.id !== managerTripId);
       if (activeTripsLeft.length === 0) {
-        setStatus('⚠️ 最少要保留一個未封存旅程，唔可以封存呢個唯一嘅 active 旅程！');
+        setStatus('至少要保留一個未封存旅程。');
         return;
       }
     }
@@ -220,7 +220,7 @@ export function TripManagerSection({ ctx, openTripDraft }: { ctx: SettingsContex
     });
 
     mgrDirtyRef.current = false;
-    setStatus(`🎉 成功儲存旅程「${nextTrip.name}」嘅修改，並已加入 Notion 同步隊列！`);
+    setStatus(`🎉 成功儲存旅程「${nextTrip.name}」嘅修改，已排隊同步至 Notion。`);
   }
 
   function handleDeleteManagedTrip() {
@@ -228,13 +228,13 @@ export function TripManagerSection({ ctx, openTripDraft }: { ctx: SettingsContex
     if (!target) return;
     if (!canDeleteManagedTrip) {
       setShowDeleteConfirm(false);
-      setStatus('只有旅程擁有者或管理員先可以刪除呢個共享旅程。');
+      setStatus('只有擁有者或管理員可刪除共享旅程。');
       return;
     }
 
     const remainingTrips = trips.filter(t => t.id !== managerTripId);
     if (remainingTrips.length === 0) {
-      setStatus('⚠️ 最少要保留一個旅程，唔可以刪除唯一嘅旅程！');
+      setStatus('至少要保留一個旅程。');
       setShowDeleteConfirm(false);
       return;
     }
@@ -313,7 +313,7 @@ export function TripManagerSection({ ctx, openTripDraft }: { ctx: SettingsContex
     }
 
     setShowDeleteConfirm(false);
-    setStatus(`🎉 已刪除旅程「${target.name}」同佢 ${deletedCount} 筆消費紀錄；消費紀錄刪除已排隊同步，旅程本身暫時只喺呢部裝置移除（雲端真正刪除需要 delete_trip RPC，暫未支援）。`);
+    setStatus(`🎉 已刪除旅程「${target.name}」同佢 ${deletedCount} 筆開支。開支已排隊同步刪除，旅程本身只從本機移除。`);
   }
 
   function createManagedTrip() {
@@ -424,7 +424,7 @@ export function TripManagerSection({ ctx, openTripDraft }: { ctx: SettingsContex
             type="button"
             onClick={() => selectTrip(managerTripId)}
           >
-            <Sparkles size={16} /> 切換為當前 Active 記帳旅程
+            <Sparkles size={16} /> 切換至此旅程
           </button>
         )}
       </div>
@@ -551,7 +551,7 @@ export function TripManagerSection({ ctx, openTripDraft }: { ctx: SettingsContex
         <label>旅程狀態
           <select value={mgrArchived ? 'archived' : 'active'} onChange={(e) => { mgrDirtyRef.current = true; setMgrArchived(e.target.value === 'archived'); }}>
             <option value="active">🟢 進行中 (Active)</option>
-            <option value="archived">📁 已封存 (Archived)</option>
+            <option value="archived">已封存</option>
           </select>
         </label>
       </div>
@@ -568,7 +568,7 @@ export function TripManagerSection({ ctx, openTripDraft }: { ctx: SettingsContex
             </div>
             <span className="pill">{getItinerary(state).length} 日 · {getItinerary(state).reduce((sum, day) => sum + (day.spots?.length || 0), 0)} 景點</span>
           </div>
-          <p className="muted">查看或編輯目前旅程嘅每日行程安排、景點同住宿資料。</p>
+          <p className="muted">編輯每日行程、景點同住宿。</p>
           <button
             className="secondary"
             type="button"
@@ -675,13 +675,13 @@ export function TripManagerSection({ ctx, openTripDraft }: { ctx: SettingsContex
 
             {/* Warning Content */}
             <p style={{ margin: '0 0 20px 0', fontSize: '15px', color: 'rgba(255, 255, 255, 0.9)', lineHeight: 1.6, textAlign: 'left' }}>
-              Boss 🫡，你確定要永久刪除旅程<strong>「{targetTrip.name}」</strong>嗎？
+              確定從本機移除旅程<strong>「{targetTrip.name}」</strong>嗎？
               <br />
               <span style={{ color: '#EF4444', fontWeight: 'bold', display: 'block', marginTop: '8px' }}>
-                ❌ 此操作將會連帶刪除該旅程下所有關聯嘅 {deleteCount} 筆消費紀錄！
+                同時刪除旅程內嘅 {deleteCount} 筆消費紀錄！
               </span>
               <span style={{ color: 'rgba(255, 255, 255, 0.7)', fontSize: '13px', display: 'block', marginTop: '4px' }}>
-                * 消費紀錄嘅刪除會同步推送至雲端（Supabase & Notion）；旅程本身會即時喺呢部裝置移除，雲端旅程副本要等有 delete_trip RPC 先可以真正刪除。
+                開支會同步從 Supabase 同 Notion 刪除，雲端旅程副本會保留。
               </span>
             </p>
 

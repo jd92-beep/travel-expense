@@ -50,6 +50,14 @@ try {
     assert.equal(launched.length, 1);
     assert.equal(launched[0].href, direct);
     assert.equal(safeExternalUrl('https://example.invalid/unknown', direct), direct);
+    for (const bad of ['https://www.google.com/url?url=https://fixture.invalid', 'https://maps.google.com/other',
+      'https://www.google.com/maps-other', 'https://guest@www.google.com/maps/', 'https://www.google.com:8888/maps/']) {
+      assert.equal(safeExternalUrl(bad, direct), direct);
+    }
+    const branch = 'https://www.google.com/maps/search/?api=1&query=Fixture&query_place_id=FixtureBranch';
+    launched = [];
+    openMapExternal(branch, 'Fixture');
+    assert.equal(launched[0].href, branch, 'a confirmed branch must not degrade to a generic mobile search');
   }
   console.log(cases + ' single-launch map properties passed on four simulated browser profiles');
 } finally {

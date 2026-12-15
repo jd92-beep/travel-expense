@@ -1,6 +1,6 @@
 import { geoDistanceKm } from '../geo';
-import { weatherRequest } from './http';
-import { weatherCodeFromText, weatherLocalTime, weatherNumber as number, weatherTimezone, type WeatherBulletin, type WeatherCoord, type WeatherDay, type WeatherHour, type WeatherSource } from './types';
+import { WeatherRateLimit, weatherRequest } from './http';
+import { forecastTime, weatherCodeFromText, weatherLocalTime, weatherNumber as number, weatherTimezone, type WeatherBulletin, type WeatherCoord, type WeatherDay, type WeatherHour, type WeatherSource } from './types';
 
 export const OFFICIAL_WEATHER_SERVICES: Record<string, { name: string; url: string; direct?: boolean; note?: string }> = {
   HK: { name: '香港天文台 HKO', url: 'https://www.hko.gov.hk/tc/', direct: true },
@@ -9,8 +9,8 @@ export const OFFICIAL_WEATHER_SERVICES: Record<string, { name: string; url: stri
   US: { name: '美國 NWS', url: 'https://www.weather.gov/', direct: true },
   CA: { name: '加拿大 ECCC / MSC', url: 'https://weather.gc.ca/', direct: true },
   TW: { name: '中央氣象署 CWA', url: 'https://www.cwa.gov.tw/', note: 'CWA API 需要伺服器授權碼；目前未連接。' },
-  KR: { name: '韓國氣象廳 KMA', url: 'https://www.weather.go.kr/', note: 'KMA 直連需要伺服器授權碼；逐時資料使用經 Open-Meteo 提供的模型。' },
-  GB: { name: '英國 Met Office', url: 'https://weather.metoffice.gov.uk/', note: '未連接 Met Office 授權 API；逐時資料使用經 Open-Meteo 提供的模型。' },
+  KR: { name: '韓國氣象廳 KMA', url: 'https://www.weather.go.kr/', note: '逐時預報來自 Open-Meteo，非 KMA 直連。' },
+  GB: { name: '英國 Met Office', url: 'https://weather.metoffice.gov.uk/', note: '逐時預報來自 Open-Meteo，非 Met Office 直連。' },
   NO: { name: '挪威 MET Norway', url: 'https://www.met.no/', note: 'MET Norway 直連需配置正式快取代理；目前使用 Open-Meteo。' },
   DE: { name: '德國 DWD', url: 'https://www.dwd.de/', note: 'DWD 模型由 Open-Meteo 提供，並非官方警報。' },
   FR: { name: '法國 Météo-France', url: 'https://meteofrance.com/', note: 'Météo-France 模型由 Open-Meteo 提供，並非官方警報。' },
@@ -38,6 +38,16 @@ function hkoCode(icon: unknown): number | undefined {
 type HkoDaily = { forecastDate?: string; forecastMaxtemp?: { value?: unknown }; forecastMintemp?: { value?: unknown }; ForecastIcon?: unknown; forecastWeather?: string; forecastWind?: string; PSR?: string };
 type HkoCurrent = { updateTime?: string; temperature?: { recordTime?: string; data?: Array<{ place?: string; value?: unknown }> }; humidity?: { data?: Array<{ place?: string; value?: unknown }> }; icon?: unknown[] };
 
+function retainPartialBulletin(result: WeatherBulletin, requests: PromiseSettledResult<unknown>[]) {
+  for (const request of requests) {
+    if (request.status !== 'rejected' || !(request.reason instanceof WeatherRateLimit)) continue;
+    if (!result.daily && !result.observation) throw request.reason;
+    result.rateLimited = true;
+    result.notices.push(request.reason.message);
+    break;
+  }
+}
+
 async function hko(date: string, force: boolean): Promise<WeatherBulletin> {
   const [forecast, current] = await Promise.allSettled([
     weatherRequest<{ updateTime?: string; weatherForecast?: HkoDaily[] }>('https://data.weather.gov.hk/weatherAPI/opendata/weather.php?dataType=fnd&lang=tc', { force }),
@@ -62,6 +72,7 @@ async function hko(date: string, force: boolean): Promise<WeatherBulletin> {
       observedAt: at, station: station.place || '香港天文台', source: source('HK', report.updateTime),
     };
   }
+  retainPartialBulletin(result, [forecast, current]);
   if (!result.daily && !result.observation) throw new Error('天文台未有此日期的預報或觀測');
   result.notices.push('天文台提供全港每日預報；觀測數值來自標示的測站。逐時預報另列來源。');
   return result;
@@ -99,7 +110,7 @@ async function jma(coord: WeatherCoord, date: string, force: boolean): Promise<W
   const region = JMA_REGIONS.filter((area) => geoDistanceKm(area, coord) <= area.radius)
     .sort((a, b) => geoDistanceKm(a, coord) - geoDistanceKm(b, coord))[0];
   const today = weatherLocalTime(Date.now(), 'Asia/Tokyo').slice(0, 10);
-  await Promise.allSettled([
+  const requests = await Promise.allSettled([
     (async () => {
       if (!region) return;
       const forecasts = await weatherRequest<JmaForecast>(`https://www.jma.go.jp/bosai/forecast/data/forecast/${region.office}.json`, { force });
@@ -159,6 +170,7 @@ async function jma(coord: WeatherCoord, date: string, force: boolean): Promise<W
       };
     })(),
   ]);
+  retainPartialBulletin(result, requests);
   if (!result.daily && !result.observation) throw new Error('JMA 未有此地點／日期的可用資料');
   result.notices.push('JMA 每日預報及 AMeDAS 測站觀測分開列出；山區與鄰近測站可能有溫差。');
   return result;
@@ -190,7 +202,10 @@ async function singapore(coord: WeatherCoord, date: string, force: boolean): Pro
     if (text && start && end && Date.parse(end) > Date.now() && Date.parse(start) <= Date.now()) {
       result.notices.push(`NEA ${areas[0]?.name} 兩小時預報 ${weatherLocalTime(start, 'Asia/Singapore').slice(11)}–${weatherLocalTime(end, 'Asia/Singapore').slice(11)}：${text}`);
     }
-  } catch { result.notices.push('NEA 兩小時預報暫時未能取得。'); }
+  } catch (error) {
+    retainPartialBulletin(result, [{ status: 'rejected', reason: error }]);
+    result.notices.push('NEA 兩小時預報暫時未能取得。');
+  }
   if (!result.observation) throw new Error('NEA 未有此地點的有效觀測');
   return result;
 }
@@ -203,7 +218,7 @@ function nwsWind(value: unknown): number | undefined {
 }
 
 async function nws(coord: WeatherCoord, date: string, force: boolean): Promise<WeatherBulletin> {
-  const point = await weatherRequest<{ properties?: { forecastHourly?: string; timeZone?: string } }>(`https://api.weather.gov/points/${coord.lat.toFixed(4)},${coord.lon.toFixed(4)}`, { force, ttl: 24 * 60 * 60_000 });
+  const point = await weatherRequest<{ properties?: { forecastHourly?: string; timeZone?: string } }>(`https://api.weather.gov/points/${coord.lat.toFixed(4)},${coord.lon.toFixed(4)}`, { force, ttl: 24 * 60 * 60_000, cache: coord.origin !== 'device-location' });
   const url = new URL(point.properties?.forecastHourly || 'https://invalid.example/');
   if (url.origin !== 'https://api.weather.gov' || !url.pathname.startsWith('/gridpoints/')) throw new Error('NWS 未提供有效逐時預報連結');
   const zone = weatherTimezone(point.properties?.timeZone || coord.timezone);
@@ -212,7 +227,7 @@ async function nws(coord: WeatherCoord, date: string, force: boolean): Promise<W
     const time = weatherLocalTime(period.startTime || '', zone);
     if (!time.startsWith(`${date}T`)) return [];
     const temp = number(period.temperature);
-    return [{ time, temp: temp == null ? undefined : period.temperatureUnit === 'F' ? (temp - 32) * 5 / 9 : period.temperatureUnit === 'C' ? temp : undefined,
+    return [{ time, startsAt: Date.parse(period.startTime!), temp: temp == null ? undefined : period.temperatureUnit === 'F' ? (temp - 32) * 5 / 9 : period.temperatureUnit === 'C' ? temp : undefined,
       code: weatherCodeFromText(period.shortForecast), rain: number(period.probabilityOfPrecipitation?.value, 0, 100),
       humidity: number(period.relativeHumidity?.value, 0, 100), windSpeed: nwsWind(period.windSpeed) }];
   });
@@ -227,7 +242,7 @@ type MscFeature = { geometry?: { coordinates?: number[] }; properties?: { name?:
 
 async function msc(coord: WeatherCoord, date: string, force: boolean): Promise<WeatherBulletin> {
   const box = [coord.lon - 0.6, coord.lat - 0.6, coord.lon + 0.6, coord.lat + 0.6].map((v) => v.toFixed(4)).join(',');
-  const data = await weatherRequest<{ features?: MscFeature[] }>(`https://api.weather.gc.ca/collections/citypageweather-realtime/items?f=json&limit=100&bbox=${box}`, { force });
+  const data = await weatherRequest<{ features?: MscFeature[] }>(`https://api.weather.gc.ca/collections/citypageweather-realtime/items?f=json&limit=100&bbox=${box}`, { force, cache: coord.origin !== 'device-location' });
   const candidates = (data.features || []).flatMap((feature) => {
     const [lon, lat] = feature.geometry?.coordinates || [];
     if (number(lat, -90, 90) == null || number(lon, -180, 180) == null) return [];
@@ -248,7 +263,7 @@ async function msc(coord: WeatherCoord, date: string, force: boolean): Promise<W
   };
   result.hourly = (properties?.hourlyForecastGroup?.hourlyForecasts || []).flatMap((period) => {
     const time = weatherLocalTime(period.timestamp || '', zone);
-    return time.startsWith(`${date}T`) ? [{ time, temp: number(period.temperature?.value?.en, -90, 60),
+    return time.startsWith(`${date}T`) ? [{ time, startsAt: Date.parse(period.timestamp!), temp: number(period.temperature?.value?.en, -90, 60),
       code: weatherCodeFromText(period.condition?.en), rain: number(period.lop?.value?.en, 0, 100),
       windSpeed: number(period.wind?.speed?.value?.en, 0), uvIndex: number(period.uv?.index?.value?.en, 0, 30) }] : [];
   });
@@ -283,7 +298,7 @@ export function parseHourlyForecast(data: HourlyPayload, date: string): WeatherH
   const times = data?.hourly?.time;
   if (!Array.isArray(times)) return [];
   return times.flatMap((time, i) => {
-    if (typeof time !== 'string' || !new RegExp(`^${date}T(?:[01]\\d|2[0-3]):[0-5]\\d$`).test(time)) return [];
+    if (!forecastTime(time, date)) return [];
     const values = Object.fromEntries(Object.entries(FIELDS).map(([key, [field, min, max]]) => [key, number(data.hourly?.[field]?.[i], min, max)]));
     if (!Object.values(values).some((value) => value != null)) return [];
     return [{ time, ...values }];
@@ -300,7 +315,7 @@ const REGIONAL_MODELS: Record<string, { model: string; name: string }> = {
 export function modelForecastUrl(coord: WeatherCoord, model?: string): string {
   const params = new URLSearchParams({ latitude: String(coord.lat), longitude: String(coord.lon),
     hourly: Object.values(FIELDS).map(([field]) => field).join(','),
-    daily: 'temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max',
+    daily: 'temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max,sunrise,sunset',
     timezone: coord.timezone ? weatherTimezone(coord.timezone) : 'auto', forecast_days: '16', wind_speed_unit: 'kmh',
   });
   if (model) params.set('models', model);
@@ -315,29 +330,50 @@ export function parseDailyForecast(data: HourlyPayload, date: string, dataSource
   return day.min == null && day.max == null && day.code == null ? undefined : day;
 }
 
-export async function fetchModelWeather(coord: WeatherCoord, date: string, force: boolean): Promise<WeatherBulletin> {
+function modelDaylight(data: HourlyPayload, date: string): WeatherBulletin['daylight'] {
+  const day = data?.daily;
+  if (!Array.isArray(day?.time)) return;
+  const index = day.time.indexOf(date);
+  const sunrise = day.sunrise?.[index], sunset = day.sunset?.[index];
+  if (forecastTime(sunrise, date) && forecastTime(sunset, date) && sunrise < sunset) return { sunrise, sunset };
+}
+
+export async function fetchModelWeather(coord: WeatherCoord, date: string, force: boolean, allowSupplement = async () => true): Promise<WeatherBulletin> {
   const regional = REGIONAL_MODELS[coord.countryCode || ''];
   const models = regional ? [regional, undefined] : [undefined];
+  const options = { force, cache: coord.origin !== 'device-location' };
   for (const model of models) {
     try {
-      const data = await weatherRequest<HourlyPayload>(modelForecastUrl(coord, model?.model), { force });
+      const data = await weatherRequest<HourlyPayload>(modelForecastUrl(coord, model?.model), options);
       let hours = parseHourlyForecast(data, date);
       if (!hours.length) throw new Error('預報尚未涵蓋所選日期');
       const dataSource: WeatherSource = { name: model ? `${model.name} · Open-Meteo` : 'Open-Meteo', url: 'https://open-meteo.com/', official: false };
       const daily = parseDailyForecast(data, date, dataSource);
+      let daylight = modelDaylight(data, date);
+      let rateLimited = false;
       const notices = regional && !model ? [`${regional.name} 暫無此日期的可用預報，已使用 Open-Meteo 自動模型。`] : [];
       // Regional models (JMA included) publish no rain probability: borrow only that field, labelled, from the general model.
-      if (model && hours.every((hour) => hour.rain == null)) {
+      if (model && hours.every((hour) => hour.rain == null) && await allowSupplement()) {
         try {
-          const general = await weatherRequest<HourlyPayload>(modelForecastUrl(coord), { force });
+          const general = await weatherRequest<HourlyPayload>(modelForecastUrl(coord), options);
+          daylight ??= modelDaylight(general, date);
           const rainAt = new Map(parseHourlyForecast(general, date).map((hour) => [hour.time, hour.rain]));
           hours = hours.map((hour) => ({ ...hour, rain: rainAt.get(hour.time) ?? hour.rain }));
           if (daily) daily.rain ??= parseDailyForecast(general, date, dataSource)?.rain;
           if (hours.some((hour) => hour.rain != null)) notices.push(`降雨機率來自 Open-Meteo 綜合模型（${model.name}未提供）。`);
-        } catch { /* Rain % stays unknown ("—"), never zero. */ }
+        } catch (error) {
+          // Rain % stays unknown ("—"), never zero.
+          if (error instanceof WeatherRateLimit) {
+            rateLimited = true;
+            notices.push(error.message);
+          }
+        }
       }
-      return { hourly: hours, hourlySource: dataSource, daily, timezone: weatherTimezone(data.timezone || coord.timezone), notices };
-    } catch (error) { if (!model) throw error; }
+      if (daylight) notices.push('日出、日落時間來自 Open-Meteo，以目的地當地時間顯示。');
+      return { hourly: hours, hourlySource: dataSource, daily, daylight, rateLimited, timezone: weatherTimezone(data.timezone || coord.timezone), notices };
+    } catch (error) {
+      if (!model || error instanceof WeatherRateLimit || !await allowSupplement()) throw error;
+    }
   }
   throw new Error('未能取得逐時預報');
 }

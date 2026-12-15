@@ -518,7 +518,9 @@ body:has(.modal-backdrop) .fixed-tab-bar {
 
 /* 手機端 modal 優雅 max-height */
 @media (max-width: 767px) {
-  .modal {
+  /* Keypads need all five rows, and the receipt owns a scrollable fields area
+     between its fixed header and save actions when the keyboard resizes it. */
+  .modal:not(.amount-calc-sheet, .calc-modal, .receipt-editor-sheet) {
     max-height: 82svh !important;
     overflow-y: auto !important;
   }

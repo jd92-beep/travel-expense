@@ -336,7 +336,7 @@ Day 2 (2026-05-09): Jeju City.`,
 
   expect(tripIntelligenceCalls.length).toBe(1);
   expect(tripIntelligenceCalls[0].input.source).toContain('濟州');
-  expect(tripIntelligenceCalls[0].model).toBe('deepseek/deepseek-v4.1-flash-1017');
+  expect(tripIntelligenceCalls[0].model).toBe('deepseek/deepseek-v4.1-flash-1214');
 
   const created = await page.evaluate(() => {
     const raw = localStorage.getItem('boss-japan-tracker');
@@ -491,7 +491,7 @@ test('Dashboard new trip wizard uses destination suggestions after non-quota mod
   await page.getByRole('button', { name: /完成創建/ }).click();
 
   await expect(page.getByText('Step 4 of 4')).toHaveCount(0);
-  expect(calls).toEqual(['deepseek/deepseek-v4.1-flash-1017']);
+  expect(calls).toEqual(['deepseek/deepseek-v4.1-flash-1214']);
   const created = await page.evaluate(() => {
     const state = JSON.parse(localStorage.getItem('boss-japan-tracker') || '{}');
     const trip = state.trips?.find((item) => item.id === state.activeTripId);

@@ -30,3 +30,22 @@
   from { opacity: .65; transform: translateX(var(--route-offset, 16px)); }
   to { opacity: 1; transform: translateX(0); }
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not(.fx-lite) .journey-shell :is(button:not(:disabled), .journey-next-stops a) {
+    transition: scale 160ms cubic-bezier(.2,.8,.35,1), background-color 160ms ease, color 160ms ease;
+  }
+  :root:not(.fx-lite) .journey-shell :is(button:not(:disabled), .journey-next-stops a):active {
+    scale: .96;
+    transition-duration: 70ms;
+  }
+  :root:not(.fx-lite) .journey-mobile-nav button[aria-current='page'] > svg {
+    animation: journey-icon-settle 240ms cubic-bezier(.16,1,.3,1);
+  }
+  :root:not(.fx-lite) .scan-stamp-shutter:active svg { animation: journey-icon-settle 220ms ease-out; }
+}
+@keyframes journey-icon-settle {
+  0% { transform: translateY(2px) scale(.88); }
+  55% { transform: translateY(-2px) scale(1.06); }
+  100% { transform: none; }
+}

@@ -10,6 +10,10 @@ import './styles/journey.css';
 import './styles/planner.css';
 import './styles/video-themes.css';
 import './styles/entry.css';
+import './styles/ledger-polish.css';
+import './styles/calculator.css';
+import './styles/preferences-polish.css';
+import './styles/itinerary-polish.css';
 
 const root = ReactDOM.createRoot(document.getElementById('root')!);
 

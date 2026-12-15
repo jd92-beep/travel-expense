@@ -258,11 +258,11 @@ test('Supabase public mirror status stays scoped before Personal Notion is conne
   await expect(page.getByRole('button', { name: /Notion Sync/ })).toHaveCount(0);
   await expect(credentials).toContainText('未連接');
   await expect(page.locator('[aria-controls="settings-credentials-panel"]')).toContainText('Notion 未連接');
+  await expect.poll(() => profileReads).toBeGreaterThan(0);
   await expect.poll(() => page.evaluate((userId) => {
     const state = JSON.parse(localStorage.getItem(`boss-japan-tracker:state:supabase:${userId}`) || '{}');
     return state.themePreference;
   }, userId)).toBe('japan_washi');
-  expect(profileReads).toBeGreaterThan(0);
   expect(notionRequests).toHaveLength(0);
 });
 
@@ -330,9 +330,9 @@ test('Supabase public email intake stays out of the shared Gmail inbox', async (
   await page.goto(`${APP_ORIGIN}/travel-expense/compact/#scan`);
   await expect(page.getByRole('banner', { name: '收據掃描工作室' })).toBeVisible();
   await page.getByRole('button', { name: 'Email' }).click();
-  await expect(page.getByText(/雲端帳號唔使用共享 Gmail inbox/)).toBeVisible();
+  await expect(page.getByText(/不讀取共享信箱/)).toBeVisible();
   await expect(page.getByRole('button', { name: /複製 Gmail/ })).toHaveCount(0);
-  await expect(page.getByPlaceholder('貼 booking confirmation / email 文字')).toBeVisible();
+  await expect(page.getByPlaceholder('貼上預訂確認信')).toBeVisible();
 });
 
 test('Supabase Personal Notion connect persists database scope and queues settings', async ({ page }) => {
@@ -433,7 +433,7 @@ test('Supabase Personal Notion connect persists database scope and queues settin
   await credentials.getByLabel('Notion database', { exact: true }).fill('aaaaaaaabbbb4ccc8dddeeeeeeeeeeee');
   await credentials.getByLabel('Integration secret', { exact: true }).fill('ntn_test_personal_secret');
   await credentials.getByRole('button', { name: '連接', exact: true }).click();
-  await expect(page.getByText(/Personal Notion 已安全連接/)).toBeVisible();
+  await expect(page.getByText(/已連接 Notion，新紀錄會自動備份/)).toBeVisible();
 
   expect(connectRequests).toHaveLength(1);
   expect(connectRequests[0].supabaseAuth).toBe('Bearer test-access-token');
@@ -803,6 +803,8 @@ test('Supabase profile settings stay authoritative over stale Notion meta in pub
       activeTripId: 'trip_local',
       notionDb: 'default_db',
       personalNotionConnected: true,
+      budget: 765,
+      customItinerary: [{ day: 1, date: '2026-08-01', region: 'Local only', spots: [] }],
       themePreference: 'japan_washi',
       settingsUpdatedAt: now,
       trips: [{
@@ -832,11 +834,16 @@ test('Supabase profile settings stay authoritative over stale Notion meta in pub
 
   await expect.poll(() => page.evaluate((userId) => {
     const state = JSON.parse(localStorage.getItem(`boss-japan-tracker:state:supabase:${userId}`) || '{}');
-    return { activeTripId: state.activeTripId, themePreference: state.themePreference, tripNames: (state.trips || []).map((trip) => trip.name) };
+    return {
+      activeTripId: state.activeTripId, themePreference: state.themePreference,
+      tripNames: (state.trips || []).map((trip) => trip.name), budget: state.budget, tripName: state.tripName,
+      inherited: JSON.stringify(state.customItinerary || []).includes('Local only'),
+    };
   }, userId), { timeout: 10000 }).toEqual({
     activeTripId: 'trip_supabase',
     themePreference: 'europe_rail',
     tripNames: ['Local Trip', 'Supabase Trip'],
+    budget: 0, tripName: 'Supabase Trip', inherited: false,
   });
   const tripNames = await page.evaluate((userId) => {
     const state = JSON.parse(localStorage.getItem(`boss-japan-tracker:state:supabase:${userId}`) || '{}');
@@ -894,6 +901,11 @@ test('Supabase pull ignores stale profile activeTripId that is not in the user t
         contentType: 'application/json',
         body: JSON.stringify(profileGetBody(url, {
           activeTripId: 'foreign_or_deleted_trip',
+          itineraryOverrides: { unknown: { name: 'Foreign itinerary' } },
+          persons: [{ id: 'foreign-member', name: 'Other trip' }],
+          shareRatios: { 'foreign-member': 27 },
+          budget: 999,
+          tripCurrency: 'EUR',
           themePreference: 'not-a-theme',
           settingsUpdatedAt: now + 10_000,
         })),
@@ -902,6 +914,10 @@ test('Supabase pull ignores stale profile activeTripId that is not in the user t
     }
     if (table === 'trips' && method === 'GET') {
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([supabaseTripRow]) });
+      return;
+    }
+    if (table === 'trip_accounting_people' && method === 'GET') {
+      await route.fulfill({ json: [{ trip_id: tripUuid, person_id: 'cloud-member', name: 'Travel member', share_ratio: 3 }] });
       return;
     }
     if (table === 'receipts' && method === 'GET') {
@@ -920,6 +936,10 @@ test('Supabase pull ignores stale profile activeTripId that is not in the user t
       autoSync: false,
       activeTripId: 'trip_local',
       themePreference: 'japan_washi',
+      budget: 111,
+      tripCurrency: 'JPY',
+      persons: [{ id: 'p_boss', name: 'Local member', emoji: '', color: '#000' }],
+      shareRatios: { p_boss: 1 },
       settingsUpdatedAt: now,
       trips: [{
         id: 'trip_local',
@@ -950,11 +970,25 @@ test('Supabase pull ignores stale profile activeTripId that is not in the user t
     return {
       activeTripId: state.activeTripId,
       themePreference: state.themePreference,
+      budget: state.budget,
+      currency: state.tripCurrency,
+      people: state.persons?.map((person) => person.id),
+      ratios: state.shareRatios,
+      otherMembers: state.peopleByTripId?.trip_valid_supabase?.map((person) => person.name),
+      otherRatios: state.shareRatiosByTripId?.trip_valid_supabase,
+      overrides: state.itineraryOverrides,
       activeFlags: (state.trips || []).map((trip) => ({ id: trip.id, active: trip.active, archived: !!trip.archived })),
     };
   }, userId), { timeout: 10000 }).toEqual({
     activeTripId: 'trip_local',
     themePreference: 'japan_washi',
+    budget: 111,
+    currency: 'JPY',
+    people: ['p_boss'],
+    ratios: { p_boss: 1 },
+    otherMembers: ['Travel member'],
+    otherRatios: { 'cloud-member': 3 },
+    overrides: {},
     activeFlags: [
       { id: 'trip_local', active: true, archived: false },
       { id: 'trip_valid_supabase', active: false, archived: false },

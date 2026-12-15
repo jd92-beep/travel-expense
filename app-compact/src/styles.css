@@ -734,69 +734,89 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
   background: rgba(255,255,255,.68);
   color: var(--ink);
 }
-.trip-confirm-backdrop {
+.modal-backdrop.trip-confirm-backdrop {
   z-index: 1500;
   place-items: center;
   background: rgba(23, 18, 12, .55);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
 }
-.trip-confirm-modal {
-  width: min(940px, calc(100vw - 24px));
-  max-height: min(92svh, 820px);
+.modal.trip-confirm-modal {
+  width: min(820px, 100%);
+  max-height: min(calc(100dvh - 24px), 900px);
+  overflow: hidden;
   display: grid;
-  grid-template-rows: auto auto auto auto auto minmax(0, 1fr) auto;
-  gap: 12px;
-  padding: 16px;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  padding: 0;
   border-radius: 18px;
-  background:
-    linear-gradient(135deg, rgba(255,253,247,.96), rgba(241,248,243,.88)),
-    var(--card);
+  background: var(--card);
+  overflow-wrap: anywhere;
 }
-.trip-confirm-head {
-  align-items: flex-start;
+.trip-review-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  /* The date rail scrolls horizontally: an auto row may collapse to zero height. */
+  grid-auto-rows: max-content;
+  gap: 12px;
+  padding: 12px 16px 20px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 12px;
+}
+.modal-head.trip-confirm-head {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.trip-confirm-head .icon-button {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  background: var(--card);
 }
 .trip-confirm-head h2 {
-  margin: 8px 0 4px;
+  margin: 0;
   font-size: 20px;
   letter-spacing: 0;
 }
-.trip-confirm-head h3 {
+.trip-review-meta h3 {
   margin: 0 0 4px;
   color: var(--ink);
   font-size: 16px;
   letter-spacing: 0;
 }
+.trip-review-meta small, .trip-review-meta p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
 .trip-confirm-summary {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 8px;
+  padding-block: 10px;
+  border-radius: 12px;
+  background: var(--journey-tint);
 }
 .trip-confirm-summary span {
   display: grid;
   gap: 2px;
   min-width: 0;
-  padding: 10px 8px;
-  border: 1px solid rgba(139,115,85,.18);
-  border-radius: 12px;
-  background: rgba(255,255,255,.66);
   text-align: center;
 }
+.trip-confirm-summary span + span { border-inline-start: 1px solid var(--line); }
 .trip-confirm-summary b {
   font-size: 18px;
   color: var(--ink);
 }
 .trip-confirm-summary small {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
 }
 .trip-review-plain-summary {
   display: grid;
   gap: 4px;
-  padding: 10px 12px;
-  border: 1px solid rgba(45, 110, 72, .18);
-  border-radius: 14px;
-  background: rgba(246, 253, 247, .72);
+  padding-inline-start: 10px;
+  border-inline-start: 3px solid var(--journey-accent);
 }
 .trip-review-plain-summary strong {
   color: var(--ink);
@@ -804,45 +824,49 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
 }
 .trip-review-plain-summary span {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
 }
 .trip-review-notices {
-  padding: 9px 11px;
-  border: 1px solid rgba(212, 168, 67, .28);
-  border-radius: 14px;
-  background: rgba(255, 249, 233, .72);
+  padding-inline: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
 }
 .trip-review-notices summary {
-  color: #6d5633;
+  padding-block: 12px;
+  min-height: 44px;
+  color: var(--journey-accent);
   font-size: 13px;
-  font-weight: 900;
+  font-weight: 700;
+  text-wrap: pretty;
   cursor: pointer;
 }
 .trip-review-notices div {
   display: grid;
   gap: 6px;
-  margin-top: 8px;
+  margin-bottom: 12px;
 }
 .trip-review-notices span {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
 }
 .trip-review-day-tabs {
   display: flex;
   gap: 8px;
   overflow-x: auto;
-  padding: 2px 1px 8px;
+  padding: 4px;
   scroll-snap-type: x proximity;
 }
 .trip-review-day-tabs button {
-  flex: 0 0 112px;
+  flex: 0 0 110px;
+  min-width: 0;
   display: grid;
   gap: 2px;
   min-height: 72px;
   padding: 9px 10px;
-  border: 1px solid rgba(139,115,85,.18);
+  border: 1px solid var(--line);
   border-radius: 14px;
-  background: rgba(255,255,255,.72);
+  background: var(--card);
   color: var(--muted);
   text-align: left;
   scroll-snap-align: start;
@@ -857,12 +881,13 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11px;
+  font-size: 12px;
 }
 .trip-review-day-tabs button.is-active {
-  border-color: rgba(45, 110, 72, .42);
-  background: linear-gradient(135deg, rgba(45,110,72,.12), rgba(212,168,67,.16));
-  box-shadow: inset 0 0 0 1px rgba(255,255,255,.7), 0 10px 22px rgba(45, 110, 72, .12);
+  border-color: var(--journey-accent);
+  background: var(--journey-tint);
+  box-shadow: inset 0 0 0 1px var(--journey-accent);
+  color: var(--ink);
 }
 .trip-review-editor {
   overflow: visible;
@@ -872,9 +897,9 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 9px;
   padding: 10px;
-  border: 1px solid rgba(49, 94, 142, .16);
+  border: 1px solid var(--line);
   border-radius: 14px;
-  background: rgba(231, 240, 255, .58);
+  background: var(--journey-ground);
 }
 .trip-review-lodging-form > strong,
 .trip-review-toolbar {
@@ -896,7 +921,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
 .trip-review-time-grid input {
   min-width: 0;
   width: 100%;
-  min-height: 36px;
+  min-height: 44px;
   border: 1px solid rgba(139,115,85,.18);
   border-radius: 10px;
   background: rgba(255,255,255,.86);
@@ -916,10 +941,10 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
   flex-wrap: wrap;
   gap: 6px;
 }
-.trip-review-spot-editor {
-  grid-template-columns: 104px minmax(0, 1fr);
+.trip-confirm-spot.trip-review-spot-editor {
+  grid-template-columns: 148px minmax(0, 1fr);
   align-items: start;
-  background: rgba(251, 246, 239, .82);
+  background: var(--journey-ground);
 }
 .trip-review-time-grid,
 .trip-review-spot-fields {
@@ -937,11 +962,12 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
 }
 .trip-confirm-day {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 9px;
   padding: 12px;
-  border: 1px solid rgba(139,115,85,.18);
+  border: 1px solid var(--line);
   border-radius: 14px;
-  background: rgba(255,255,255,.66);
+  background: var(--card);
 }
 .trip-confirm-day header {
   display: grid;
@@ -974,6 +1000,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
 }
 .trip-confirm-spots {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 7px;
 }
 .trip-confirm-spot {
@@ -990,12 +1017,14 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
   font-weight: 900;
   white-space: nowrap;
 }
-.trip-confirm-actions {
-  position: sticky;
-  bottom: 0;
-  background: linear-gradient(180deg, rgba(255,253,247,.72), rgba(255,253,247,.98));
-  border-top-color: rgba(139,115,85,.18);
+.modal-actions.trip-confirm-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0;
+  padding: 12px 16px;
+  border-color: var(--line);
 }
+.trip-confirm-actions [role="alert"] { grid-column: 1/-1; color: var(--journey-danger); font-size: 14px; }
 @media (max-width: 520px) {
   .trip-preview-head {
     display: grid;
@@ -1010,19 +1039,12 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
     display: grid;
     gap: 2px;
   }
-  .trip-confirm-modal {
-    width: calc(100vw - 16px);
-    max-height: 94svh;
-    padding: 12px;
-    border-radius: 16px;
-  }
-  .trip-confirm-summary {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  .trip-review-lodging-form,
-  .trip-review-spot-editor,
+  .trip-review-body { padding-inline: 12px; gap: 10px; }
+  .trip-review-lodging-form > label:nth-of-type(-n+2) { grid-column: 1/-1; }
+  .trip-review-time-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .trip-confirm-spot.trip-review-spot-editor,
   .trip-review-spot-fields {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .trip-review-toolbar {
     align-items: flex-start;
@@ -1031,13 +1053,13 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
   .trip-confirm-day header {
     grid-template-columns: 1fr;
   }
-  .trip-confirm-spot {
-    grid-template-columns: 54px minmax(0, 1fr);
-  }
-  .trip-confirm-actions {
-    display: grid;
-    grid-template-columns: 1fr;
-  }
+  .modal-actions.trip-confirm-actions { gap: 8px; padding: 10px 12px; }
+  :root[data-app-theme] .trip-confirm-modal .trip-confirm-actions button { min-width: 0; padding-inline: 6px; }
+  :root[data-app-theme] .trip-confirm-modal .trip-review-row-actions button { flex: 1; padding-inline: 4px; gap: 4px; }
+}
+@media (max-width: 406px) {
+  /* Native 12-hour time fields need room for the meridiem and picker affordance. */
+  .trip-review-lodging-form, .trip-review-time-grid { grid-template-columns: minmax(0, 1fr); }
 }
 .accordion-card {
   position: relative;
@@ -5499,7 +5521,7 @@ textarea,
     line-height: 1.05 !important;
   }
 
-  .fixed-tab-bar::after {
+  .fixed-tab-bar:not(.journey-dock)::after {
     content: "";
     position: absolute;
     left: 50%;
@@ -6010,43 +6032,6 @@ textarea,
 
   .app-shell--history .history-filter-deck input::placeholder {
     color: rgba(29, 31, 34, .58) !important;
-  }
-
-  .app-shell--history .history-filter-button {
-    position: relative;
-    min-height: 44px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 5px;
-    border: 1px solid var(--preview-line);
-    border-radius: 12px;
-    background: rgba(255, 253, 248, .98);
-    color: #111820;
-    font-size: 13px;
-    font-weight: 900;
-    overflow: hidden;
-  }
-
-  .app-shell--history .history-filter-button b {
-    width: 20px;
-    height: 20px;
-    display: grid;
-    place-items: center;
-    border-radius: 999px;
-    background: #cf2626;
-    color: #fff;
-    font-size: 11px;
-    line-height: 1;
-  }
-
-  .app-shell--history .history-filter-button select {
-    position: absolute !important;
-    inset: 0 !important;
-    width: 100% !important;
-    height: 100% !important;
-    opacity: 0 !important;
-    cursor: pointer;
   }
 
   .app-shell--history .history-chip-rail {
@@ -6664,11 +6649,8 @@ textarea,
 
   .app-shell--settings .settings-status-tooltips,
   .app-shell--settings .settings-tab p,
-  .app-shell--settings .settings-tab small,
-  .app-shell--settings .settings-tab input,
-  .app-shell--settings .settings-tab select,
-  .app-shell--settings .settings-tab textarea {
-    font-size: 11px !important;
+  .app-shell--settings .settings-tab small {
+    font-size: 13px;
   }
 }
 
@@ -7031,15 +7013,13 @@ textarea,
   .status-pill,
   .sync-status-indicator,
   .pill,
-  .mini,
-  label,
-  input,
-  select,
-  textarea,
-  button {
-    font-size: 11px !important;
-    line-height: 1.15 !important;
+  .mini {
+    font-size: 12px;
+    line-height: 1.35;
   }
+
+  /* Don't override the component type scale or force iOS to zoom inputs. */
+  :where(label, button) { font-size: 14px; line-height: 1.4; }
 
   .receipt-main strong,
   .amount,
@@ -7541,19 +7521,6 @@ input[type="checkbox"] {
     box-shadow: 0 18px 44px rgba(24, 57, 92, .13);
   }
 
-  /* ---- Staggered rise-in for every tab's content column ----
-     Dashboard cards already animate via <Reveal>; skip those. */
-  .stack.w-full > *:not(.dashboard-reveal) {
-    animation: motion-rise .5s cubic-bezier(.22, 1, .36, 1) backwards;
-  }
-  .stack.w-full > *:nth-child(1) { animation-delay: .02s; }
-  .stack.w-full > *:nth-child(2) { animation-delay: .07s; }
-  .stack.w-full > *:nth-child(3) { animation-delay: .12s; }
-  .stack.w-full > *:nth-child(4) { animation-delay: .17s; }
-  .stack.w-full > *:nth-child(5) { animation-delay: .22s; }
-  .stack.w-full > *:nth-child(6) { animation-delay: .27s; }
-  .stack.w-full > *:nth-child(7) { animation-delay: .32s; }
-
   /* ---- Spending compass: conic ring sweeps open on entry ---- */
   .spending-compass {
     animation: compass-sweep .9s cubic-bezier(.3, .8, .4, 1) both;
@@ -7806,6 +7773,10 @@ html.fx-balanced .history-ledger-row:active {
 /* Receipt editor: paired fields stay side by side on phones to save scrolling. */
 .form-grid.form-grid--pair { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .form-grid.form-grid--pair > label { min-width: 0; }
+/* Keep the full localized date and native picker affordance visible at 320px. */
+@media (max-width: 359px) {
+  .receipt-editor-fields .form-grid.form-grid--pair.receipt-when { grid-template-columns: minmax(0, 1fr); }
+}
 .form-grid.form-grid--pair :is(input, select) { width: 100%; min-width: 0; max-width: 100%; }
 .form-grid.form-grid--pair input[type='date'],
 .form-grid.form-grid--pair input[type='time'] { -webkit-appearance: none; appearance: none; padding-inline: 10px; }

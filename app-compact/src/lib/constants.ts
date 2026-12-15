@@ -6,7 +6,7 @@ import { COMPACT_AI_MODELS, resolveCatalogAiModelId } from './providerCatalog.ts
 // App build version — single source of truth, shown in the Settings build label.
 // RULE: bump this on every code change (patch for fixes, minor for features) and
 // keep package.json "version" in sync. See HANDOVER.md "Build Versioning Rule".
-export const APP_VERSION = '0.44.0';
+export const APP_VERSION = '0.44.1';
 export const MAX_SYNC_RETRY_ATTEMPTS = 3;
 
 export const STORAGE_KEY = 'boss-japan-tracker';
@@ -15,7 +15,7 @@ export const DEFAULT_CREDENTIAL_BROKER_URL = 'https://travel-expense-credential-
 export const ALLOWED_CREDENTIAL_BROKER_URLS = [DEFAULT_CREDENTIAL_BROKER_URL] as const;
 export const APP_SCHEMA_VERSION = 4;
 export const DEFAULT_GOOGLE_BACKUP_MODEL = 'gemma-4-31b-it';
-export const DEFAULT_AI_MODEL_ID = 'openrouter/deepseek/deepseek-v4.1-flash-1017';
+export const DEFAULT_AI_MODEL_ID = 'openrouter/deepseek/deepseek-v4.1-flash-1214';
 export const DEFAULT_SCAN_VOICE_MODEL_ID = DEFAULT_AI_MODEL_ID;
 export const DEFAULT_VOICE_MODEL_ID = DEFAULT_AI_MODEL_ID;
 export const AUTOMATIC_AI_MODEL = 'auto';

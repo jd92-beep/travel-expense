@@ -80,7 +80,7 @@ export function PeopleSection({ ctx }: { ctx: SettingsContext }) {
         beneficiaryId: r.beneficiaryId === id ? undefined : r.beneficiaryId,
       })),
     }));
-    setStatus('已移除旅伴，相關 receipt 已轉到第一位旅伴');
+    setStatus('已移除旅伴，相關收據已轉到第一位旅伴');
   }
 
   function resetShareRatios() {
@@ -121,7 +121,7 @@ export function PeopleSection({ ctx }: { ctx: SettingsContext }) {
   return (
     <>
     <AccordionCard id="settings-people" title="旅伴 / 分帳比例" defaultOpen={false} meta={<span className="pill">{persons.length} 人</span>}>
-      <p className="muted">分帳用百分比。填頭幾位嘅百分比，最後一位會自動計（100 − 其他總和）。預設全部均分。</p>
+      <p className="muted">預設均分。自訂比例時，最後一位自動補足 100%。</p>
       {(() => {
         const pcts = personSharePercents;
         const lastIdx = persons.length - 1;

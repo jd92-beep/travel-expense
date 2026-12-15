@@ -113,7 +113,7 @@ export function JourneyTimetable({ pocket, calendarJump, schedule, selectedDate,
         </article>)}
       </div>
     </div>
-    {!days.length && <p className="journey-empty-inline">未有每日行程。可在旅程工具匯入行程。</p>}
+    {!days.length && <p className="journey-empty-inline">請先匯入每日行程。</p>}
   </section>;
 }
 

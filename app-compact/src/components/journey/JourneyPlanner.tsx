@@ -2,7 +2,7 @@ import { motion, useReducedMotion } from 'motion/react';
 import { useId, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from 'react';
 import { Hotel, CalendarDays, CalendarRange, Check, Gamepad2, ListChecks, MapPin, Pencil, Plane, Plus, Route, X } from 'lucide-react';
 import { activeTrip } from '../../domain/trip/normalize';
-import { applyItineraryEdit, getItinerary, mapsUrl, safeExternalUrl } from '../../lib/domain';
+import { applyItineraryEdit, getItinerary, itineraryMapUrl } from '../../lib/domain';
 import type { AppState, ItineraryDay, ItinerarySpot } from '../../lib/types';
 import { JourneyChecklist } from './JourneyChecklist';
 import { JourneyTimetable, type ScheduleDay } from './JourneyTimetable';
@@ -12,6 +12,7 @@ import takeoffStill from '../../assets/journey/postcard-takeoff.webp';
 import landing from '../../assets/journey/postcard-landing.gif';
 import landingStill from '../../assets/journey/postcard-landing.webp';
 import { clockLabel, endLabel, flightRoute, isFlightSpot } from '../../lib/plannerLayout';
+import { isMapStop } from '../../lib/journeyTools';
 import { tripPacking } from '../../lib/journeyActivities';
 import { JourneyGame } from './JourneyGame';
 
@@ -58,7 +59,7 @@ export function JourneyPlanner({ pocket, days, schedule, calendarJump, state, se
     const captured = draft;
     const date = new Date(`${captured.date}T12:00:00Z`);
     if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== captured.date) { setStatus('請輸入有效日期。'); return; }
-    if (captured.date < trip.startDate || captured.date > trip.endDate) { setStatus('預訂日期須在目前旅程日期內。請先在設定調整旅程日期。'); return; }
+    if (captured.date < trip.startDate || captured.date > trip.endDate) { setStatus('預訂日期超出旅程，請到設定調整日期。'); return; }
     const tripId = trip.id;
     setState(prev => {
       if (activeTrip(prev).id !== tripId || activeTrip(prev).sharing?.role === 'viewer') return prev;
@@ -95,16 +96,16 @@ export function JourneyPlanner({ pocket, days, schedule, calendarJump, state, se
     {status && <p className="journey-feedback" role="status">{status}</p>}
 
     {view === 'calendar' && <JourneyTimetable onSelectDay={onSelectDay} pocket={pocket} calendarJump={calendarJump} onEdit={pocket && canEdit ? onEditSpot : undefined} schedule={schedule} selectedDate={selected?.date} selectedPlace={selectedPlace} onSelect={onSelectPlace} />}
-    {view === 'route' && <p className="planner-grid-hint">點選站點，連接 Google Maps 查看位置或開始導航。</p>}
+    {view === 'route' && <p className="planner-grid-hint">揀站點，用 Google Maps 導航。</p>}
     {!['schedule', 'calendar', 'route'].includes(view) && <button type="button" className="journey-text-action" onClick={() => onViewChange('schedule')}>← 返回每日行程</button>}
 
     {(view === 'flights' || view === 'stays') && <section className="journey-bookings" aria-label={view === 'flights' ? '旅程航班' : '旅程住宿'}>
-      <header className="journey-section-heading"><div><h2>{view === 'flights' ? '飛向下一站' : '今晚，住這裡'}</h2><p>{view === 'flights' ? '航班資料來自行程，並非即時航班狀態。' : '入住安排、地址與訂位資料，集中在一起。'}</p></div>{canEdit && <button type="button" className="secondary" onClick={() => createBooking(view === 'flights' ? 'flight' : 'lodging')}><Plus size={17} /> {view === 'flights' ? '新增航班' : '新增住宿'}</button>}</header>
+      <header className="journey-section-heading"><div><h2>{view === 'flights' ? '飛向下一站' : '今晚，住這裡'}</h2>{view === 'flights' && <p>航班來自行程，並非即時資訊。</p>}</div>{canEdit && <button type="button" className="secondary" onClick={() => createBooking(view === 'flights' ? 'flight' : 'lodging')}><Plus size={17} /> {view === 'flights' ? '新增航班' : '新增住宿'}</button>}</header>
       {draft && bookingVisible && <form className="journey-inline-form" aria-label={draft.kind === 'flight' ? '航班資料' : '住宿資料'} onSubmit={saveBooking}>
         <div className="journey-form-title"><h3>{draft.originalDate ? '編輯' : '新增'}{draft.kind === 'flight' ? '航班' : '住宿'}</h3><button type="button" className="journey-icon-button" aria-label="取消編輯預訂" onClick={() => setDraft(null)}><X size={18} /></button></div>
         <label>{draft.kind === 'flight' ? '航班名稱及路線' : '住宿名稱'}<input autoFocus required maxLength={200} value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} placeholder={draft.kind === 'flight' ? '例如：CX536 香港 → 名古屋' : '酒店或民宿名稱'} /></label>
         <div className="journey-form-grid"><label>日期<input required type="date" min={trip.startDate} max={trip.endDate} disabled={draft.dayLodging} value={draft.date} onChange={e => setDraft({ ...draft, date: e.target.value })} /></label><label>{draft.kind === 'flight' ? '起飛時間' : '入住時間'}<input type="time" value={draft.time} onChange={e => setDraft({ ...draft, time: e.target.value })} /></label><label>{draft.kind === 'flight' ? '抵達時間' : '退房時間'}<input type="time" value={draft.timeEnd} onChange={e => setDraft({ ...draft, timeEnd: e.target.value })} /></label></div>
-        <p className="journey-footnote">時間按行程當地時區顯示。未確認的時間可留白；跨日抵達請在備註寫明日期及時區。</p>
+        <p className="journey-footnote">時間以當地為準，未確定可留空。跨日抵達請註明日期同時區。</p>
         <label>地址<input maxLength={500} value={draft.address} onChange={e => setDraft({ ...draft, address: e.target.value })} /></label><label>訂位編號<input maxLength={120} value={draft.bookingRef} onChange={e => setDraft({ ...draft, bookingRef: e.target.value })} /></label>
         {!draft.dayLodging && <label>備註<textarea rows={3} maxLength={2000} value={draft.note} onChange={e => setDraft({ ...draft, note: e.target.value })} placeholder="行李、付款狀態、交通方式…" /></label>}
         <div className="action-row"><button type="button" className="secondary" onClick={() => setDraft(null)}>取消</button><button type="submit" className="primary"><Check size={16} /> 儲存預訂</button></div>
@@ -117,14 +118,14 @@ export function JourneyPlanner({ pocket, days, schedule, calendarJump, state, se
         <div className="journey-flight-times"><div><small>出發</small><strong>{clockLabel(spot.time) || '待確認'}</strong>{spot.timezone && <small>{spot.timezone}</small>}</div><span className="journey-flight-path"><Plane size={20} /></span><div><small>抵達</small><strong>{endLabel(spot, day.date, day.timezone) || '待確認'}</strong>{spot.endTimezone && <small>{spot.endTimezone}</small>}</div></div>
         {(spot.timezone || day.timezone) && <p className="journey-footnote">行程時區：{spot.timezone || day.timezone}</p>}
         {spot.note && <p className="journey-booking-note">{spot.note}</p>}{spot.bookingRef && <p className="journey-booking-reference">訂位編號 <strong>{spot.bookingRef}</strong></p>}
-        <footer><a href={safeExternalUrl(spot.mapUrl, mapsUrl(spot.name, spot.address))} target="_blank" rel="noopener noreferrer"><MapPin size={16} /> 地圖</a>{spot._spotIdx >= 0 && <button type="button" className="journey-text-action" onClick={() => onEditSpot(day.date, spot._spotIdx, spot)}><Pencil size={15} /> {canEdit ? '編輯' : '檢視行程'}</button>}</footer>
+        <footer>{isMapStop(spot) && <a href={itineraryMapUrl(spot, day)} target="_blank" rel="noopener noreferrer"><MapPin size={16} /> 地圖</a>}{spot._spotIdx >= 0 && <button type="button" className="journey-text-action" onClick={() => onEditSpot(day.date, spot._spotIdx, spot)}><Pencil size={15} /> {canEdit ? '編輯' : '檢視行程'}</button>}</footer>
       </article>) : stays.map(stay => <article className="journey-stay-card" key={`${stay.day.date}-${stay.name}`}>
-        <div className="journey-stay-date"><Hotel size={26} strokeWidth={1.4} /><span>{stay.day.date.slice(5).replace('-', '/')}</span><small>Day {stay.day.day}</small></div><div className="journey-stay-copy"><h3>{stay.name}</h3><p>{stay.address || stay.day.region}</p>{(stay.time || stay.timeEnd) && <p>入住 {stay.time || '待確認'} · 退房 {stay.timeEnd || '待確認'}</p>}{stay.bookingRef && <p className="journey-booking-reference">訂位編號 <strong>{stay.bookingRef}</strong></p>}{stay.spot?.note && <p className="journey-booking-note">{stay.spot.note}</p>}<footer><a href={safeExternalUrl(stay.mapUrl, mapsUrl(stay.name, stay.address))} target="_blank" rel="noopener noreferrer"><MapPin size={16} /> 地圖</a>{canEdit && <button type="button" className="journey-text-action" onClick={() => {
+        <div className="journey-stay-date"><Hotel size={26} strokeWidth={1.4} /><span>{stay.day.date.slice(5).replace('-', '/')}</span><small>Day {stay.day.day}</small></div><div className="journey-stay-copy"><h3>{stay.name}</h3><p>{stay.address || stay.day.region}</p>{(stay.time || stay.timeEnd) && <p>入住 {stay.time || '待確認'} · 退房 {stay.timeEnd || '待確認'}</p>}{stay.bookingRef && <p className="journey-booking-reference">訂位編號 <strong>{stay.bookingRef}</strong></p>}{stay.spot?.note && <p className="journey-booking-note">{stay.spot.note}</p>}<footer><a href={itineraryMapUrl(stay, stay.day)} target="_blank" rel="noopener noreferrer"><MapPin size={16} /> 地圖</a>{canEdit && <button type="button" className="journey-text-action" onClick={() => {
           if (stay.spot && stay.spot._spotIdx >= 0) onEditSpot(stay.day.date, stay.spot._spotIdx, stay.spot);
           else if (!stay.spot) setDraft({ kind: 'lodging', date: stay.day.date, originalDate: stay.day.date, dayLodging: true, name: stay.name, address: stay.address || '', bookingRef: stay.bookingRef || '', time: stay.time || '', timeEnd: stay.timeEnd || '', note: '' });
         }}><Pencil size={15} /> 編輯</button>}</footer></div>
       </article>)}</div>
-      {(view === 'flights' ? !flights.length : !stays.length) && !bookingVisible && <div className="journey-empty">{view === 'flights' ? <Plane size={36} strokeWidth={1.3} /> : <Hotel size={36} strokeWidth={1.3} />}<h3>{view === 'flights' ? '未有航班' : '未有住宿'}</h3><p>匯入行程時會自動整理，亦可在這裡手動加入。</p>{canEdit && <button type="button" className="primary" onClick={() => createBooking(view === 'flights' ? 'flight' : 'lodging')}>加入第一個{view === 'flights' ? '航班' : '住宿'}</button>}</div>}
+      {(view === 'flights' ? !flights.length : !stays.length) && !bookingVisible && <div className="journey-empty">{view === 'flights' ? <Plane size={36} strokeWidth={1.3} /> : <Hotel size={36} strokeWidth={1.3} />}<h3>{view === 'flights' ? '未有航班' : '未有住宿'}</h3><p>可匯入行程或手動新增。</p>{canEdit && <button type="button" className="primary" onClick={() => createBooking(view === 'flights' ? 'flight' : 'lodging')}>加入第一個{view === 'flights' ? '航班' : '住宿'}</button>}</div>}
     </section>}
     {view === 'checklist' && <JourneyChecklist key={JSON.stringify([scope, trip.id, packing])} scope={scope} tripId={trip.id} tripName={trip.name} packing={packing} />}
     {view === 'play' && <JourneyGame key={trip.id} days={days} />}

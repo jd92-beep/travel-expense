@@ -1,373 +1,183 @@
-import { spawn } from 'node:child_process';
-import fs from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { openTab, openTripTools, expectCurrentTab } from '../tests/helpers/journey-navigation.cjs';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const appRoot = path.resolve(__dirname, '..');
-const defaultBaseUrl = 'http://127.0.0.1:8903/travel-expense/compact/';
-const baseUrl = process.env.COMPACT_CONTACT_SHEET_BASE_URL || defaultBaseUrl;
-const themePreference = process.env.COMPACT_CONTACT_SHEET_THEME || 'auto';
-const viewport = { width: 390, height: 844 };
-const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-const outDir = process.env.COMPACT_CONTACT_SHEET_OUT || path.join('/tmp', `compact-contact-sheet-${stamp}`);
-
+const theme = process.env.COMPACT_CONTACT_SHEET_THEME || 'auto';
+const out = process.env.COMPACT_CONTACT_SHEET_OUT || path.join('/tmp', 'compact-contact-sheet-' + Date.now());
+const width = Number(process.env.COMPACT_CONTACT_WIDTH || 390);
+const base = process.env.COMPACT_CONTACT_SHEET_BASE_URL;
+const motion = process.env.COMPACT_CONTACT_MOTION || 'reduce';
+if (!base && process.argv[2] !== '--capture') {
+  // Use the same disposable server as the browser tests. Never load .env.local.
+  const result = spawnSync(process.execPath, ['scripts/run-with-dev-server.mjs', '--', process.execPath,
+    fileURLToPath(import.meta.url), '--capture', theme, out, String(width), motion], { stdio: 'inherit' });
+  if (result.error) throw result.error;
+  process.exit(result.status ?? 1);
+}
+const url = new URL(base || process.env.COMPACT_TEST_ORIGIN + '/travel-expense/compact/');
+if (!['localhost', '127.0.0.1'].includes(url.hostname)) throw new Error('Contact sheet needs a local fixture server');
+const [, , , selectedTheme = theme, output = out, captureWidth = String(width), reducedMotion = motion] = process.argv;
+const mobile = Number(captureWidth) < 768;
+const viewport = { width: Number(captureWidth), height: !mobile ? 960 : Number(captureWidth) < 370 ? 720 : 844 };
 const tabs = [
-  { id: 'dashboard', label: '主頁', expected: '預算總覽', selector: '.washi-today-stats-card' },
-  { id: 'scan', label: '記帳', expected: '掃描收據', selector: '.preview-scan-camera' },
-  { id: 'timeline', label: '行程', expected: '行程時間線', selector: '.timeline-day' },
-  { id: 'history', label: '紀錄', expected: '紀錄中心', selector: '.history-filter-deck' },
-  { id: 'weather', label: '天氣', expected: '天氣預報', selector: '.preview-weather-current-card' },
-  { id: 'stats', label: '統計', expected: '預算使用分析', selector: '.stats-story-grid' },
-  { id: 'settings', label: '設定', expected: '設定控制中心', selector: '.settings-preview-controls' },
+  ['dashboard', '主頁', '.journey-cover img'], ['scan', '記帳', '.scan-stamp-shutter'],
+  ['history', '紀錄', '.history-ledger-row'], ['weather', '天氣', '.wx-overview'],
+  ['stats', '統計', '.stats-screen'], ['settings', '設定', '.settings-screen'], ['timeline', '行程', '.timeline-day'],
 ];
-
-function delay(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function probe(url) {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 900);
-  try {
-    const response = await fetch(url, { signal: controller.signal });
-    return response.ok;
-  } catch {
-    return false;
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
-async function ensureServer() {
-  if (await probe(baseUrl)) return null;
-  if (baseUrl !== defaultBaseUrl) {
-    throw new Error(`COMPACT_CONTACT_SHEET_BASE_URL is not reachable: ${baseUrl}`);
-  }
-
-  const npx = process.platform === 'win32' ? 'npx.cmd' : 'npx';
-  const server = spawn(npx, ['vite', '--host', '127.0.0.1', '--port', '8903'], {
-    cwd: appRoot,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, FORCE_COLOR: '0' },
-  });
-
-  let output = '';
-  server.stdout.on('data', (chunk) => { output += String(chunk); });
-  server.stderr.on('data', (chunk) => { output += String(chunk); });
-
-  for (let i = 0; i < 80; i += 1) {
-    if (await probe(baseUrl)) return server;
-    await delay(250);
-  }
-
-  server.kill('SIGTERM');
-  throw new Error(`Timed out waiting for compact dev server at ${baseUrl}\n${output.slice(-2000)}`);
-}
-
-function weatherPayload() {
-  return {
-    ok: true,
-    provider: 'weatherapi',
-    location: { name: 'Nagoya', country: 'Japan', localtime: '2026-05-08 12:30' },
-    current: {
-      temp_c: 22,
-      feelslike_c: 23,
-      condition: { text: 'Partly cloudy' },
-      humidity: 65,
-      wind_kph: 12,
-    },
-    forecast: {
-      forecastday: [{
-        date: '2026-05-08',
-        day: {
-          avgtemp_c: 22,
-          maxtemp_c: 25,
-          mintemp_c: 18,
-          condition: { text: 'Partly cloudy' },
-        },
-        hour: [],
-      }],
-    },
-  };
-}
-
-function seedScript(themePreference) {
-  const now = Date.now();
-  const userId = '11111111-1111-4111-8111-111111111111';
-  localStorage.clear();
-  localStorage.setItem('travel-expense-react:device-trust:v1', JSON.stringify({ ok: true, exp: now + 31_536_000_000 }));
-  localStorage.setItem('boss-japan-tracker:credential-session:v1', JSON.stringify({
-    credentialSession: 'visual-proof-session',
-    credentialSessionExpiresAt: now + 60_000,
-  }));
-  localStorage.setItem('travel-expense:supabase-auth:v1', JSON.stringify({
-    access_token: 'fake-access-token',
-    refresh_token: 'fake-refresh-token',
-    token_type: 'bearer',
-    expires_in: 3600,
-    expires_at: Math.floor(now / 1000) + 3600,
-    user: {
-      id: userId,
-      aud: 'authenticated',
-      role: 'authenticated',
-      email: 'visual@example.com',
-      app_metadata: { provider: 'email', providers: ['email'] },
-      user_metadata: {},
-      created_at: new Date(now).toISOString(),
-      updated_at: new Date(now).toISOString(),
-    },
-  }));
-
-  const state = {
-    lastTab: 'dashboard',
-    autoSync: false,
-    schemaVersion: 4,
-    themePreference,
-    budget: 50_000,
-    tripDateRange: { start: '2026-05-08', end: '2026-05-13' },
-    trips: [{
-      id: 'visual_trip',
-      name: '名古屋手帳 2026',
-      destinationSummary: '名古屋 / 京都',
-      startDate: '2026-05-08',
-      endDate: '2026-05-13',
-      budget: 50_000,
-      homeCurrency: 'HKD',
-      currencies: ['HKD', 'JPY'],
-      timezones: ['Asia/Tokyo'],
-      active: true,
-      createdAt: now,
-      updatedAt: now,
-    }],
-    customItinerary: [{
-      date: '2026-05-08',
-      day: 1,
-      region: '名古屋市區',
-      timezone: 'Asia/Tokyo',
-      spots: [
-        { time: '09:30', name: '名古屋站地下街', type: 'transport', address: 'Nagoya Station', note: '到埗後先買 IC card。' },
-        { time: '12:30', name: '手羽先午餐', type: 'food' },
-        { time: '18:00', name: '榮町夜景散步', type: 'shopping' },
-      ],
-    }, {
-      date: '2026-05-09',
-      day: 2,
-      region: '京都',
-      timezone: 'Asia/Tokyo',
-      spots: [
-        { time: '10:00', name: '伏見稻荷大社', type: 'sightseeing' },
-        { time: '15:00', name: '祇園咖啡休息', type: 'food' },
-      ],
-    }],
-    persons: [
-      { id: 'p_boss', name: 'Boss', emoji: 'B', color: '#cc2929' },
-      { id: 'p_may', name: 'May', emoji: 'M', color: '#2d5a8e' },
-    ],
-    shareRatios: { p_boss: 1, p_may: 1 },
-    receipts: [
-      { id: 'r1', sourceId: 'visual_r1', store: 'Nagoya Station Bento', total: 2800, date: '2026-05-08', time: '10:45', category: 'food', payment: 'credit', personId: 'p_boss', splitMode: 'shared', createdAt: now - 5000 },
-      { id: 'r2', sourceId: 'visual_r2', store: 'JR Ticket Counter', total: 8800, date: '2026-05-08', time: '14:10', category: 'transport', payment: 'cash', personId: 'p_may', splitMode: 'private', createdAt: now - 4000 },
-      { id: 'r3', sourceId: 'visual_r3', store: 'Hotel Deposit', total: 22_000, date: '2026-05-09', category: 'lodging', payment: 'credit', personId: 'p_boss', splitMode: 'shared', createdAt: now - 3000 },
-      { id: 'r4', sourceId: 'visual_r4', store: 'Gion Coffee', total: 1600, date: '2026-05-09', category: 'food', payment: 'cash', personId: 'p_may', splitMode: 'shared', createdAt: now - 2000 },
-    ],
-  };
-
-  localStorage.setItem('boss-japan-tracker', JSON.stringify(state));
-  localStorage.setItem(`boss-japan-tracker:state:supabase:${userId}`, JSON.stringify(state));
+function seed(themePreference) {
   window.__disable_supabase_configured = true;
-}
-
-async function stubExternalRequests(page) {
-  await page.route('**/secrets.local.js', (route) => route.fulfill({
-    status: 200,
-    contentType: 'application/javascript',
-    body: 'window.DEV_SECRETS = {};',
-  }));
-  await page.route('https://travel-expense-credential-broker.ftjdfr.workers.dev/weather/forecast', (route) => route.fulfill({
-    status: 200,
-    contentType: 'application/json',
-    body: JSON.stringify(weatherPayload()),
-  }));
-  await page.route('https://open.er-api.com/**', (route) => route.fulfill({
-    status: 200,
-    contentType: 'application/json',
-    body: JSON.stringify({ result: 'success', provider: 'qa-rate', rates: { HKD: 1, JPY: 20.5, USD: 0.13, KRW: 170 } }),
-  }));
-  await page.route('https://api.weatherapi.com/**', (route) => route.fulfill({
-    status: 200,
-    contentType: 'application/json',
-    body: JSON.stringify(weatherPayload()),
-  }));
-  await page.route('https://api.open-meteo.com/**', (route) => route.fulfill({
-    status: 200,
-    contentType: 'application/json',
-    body: JSON.stringify({
-      current: { temperature_2m: 22, apparent_temperature: 23, weather_code: 2 },
-      daily: {
-        time: ['2026-05-08'],
-        temperature_2m_max: [25],
-        temperature_2m_min: [18],
-        apparent_temperature_max: [26],
-        apparent_temperature_min: [19],
-        weather_code: [2],
-      },
-    }),
-  }));
-  await page.route('**/notion/request', async (route) => {
-    let payload = {};
-    try {
-      payload = route.request().postDataJSON();
-    } catch {}
-    const pathText = String(payload?.path || '');
-    const data = pathText.endsWith('/query') ? { results: [], has_more: false } : { properties: {} };
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, data }) });
-  });
-  await page.route('https://*.supabase.co/**', (route) => route.fulfill({
-    status: 200,
-    contentType: 'application/json',
-    body: JSON.stringify([]),
+  const itinerary = [
+    { date: '2026-12-03', day: 1, region: '名古屋市區', country: 'JP', timezone: 'Asia/Tokyo', currency: 'JPY',
+      lodging: { name: '名古屋花園酒店', address: '名古屋市中村區', checkIn: '15:00', checkOut: '11:00', bookingRef: 'EXAMPLE-STAY' },
+      spots: [
+        { id: 'arrive', name: '香港 HKG → 名古屋 NGO', type: 'flight', time: '08:30', timeEnd: '11:50', address: '中部國際機場', note: '抵埗後先買交通卡。' },
+        { id: 'lunch', name: '名古屋站・手羽先午餐', type: 'food', time: '13:30', address: 'Nagoya Station' },
+        { id: 'walk', name: '榮町夜景散步', type: 'sightseeing', time: '18:00' },
+      ] },
+    { date: '2026-12-04', day: 2, region: '京都', timezone: 'Asia/Tokyo', spots: [{ name: '清水寺', type: 'sightseeing', time: '10:00' }] },
+    { date: '2026-12-05', day: 3, region: '嵐山', timezone: 'Asia/Tokyo', spots: [] },
+    { date: '2026-12-06', day: 4, region: '大阪', timezone: 'Asia/Tokyo', spots: [] },
+    { date: '2026-12-07', day: 5, region: '關西機場', timezone: 'Asia/Tokyo', spots: [] },
+  ];
+  const trip = { id: 'visual_trip', name: '名古屋・京都慢遊', destinationSummary: '名古屋 / 京都', startDate: itinerary[0].date,
+    endDate: itinerary.at(-1).date, budget: 12000, homeCurrency: 'HKD', currencies: ['JPY', 'HKD'], timezones: ['Asia/Tokyo'],
+    itinerary, version: 1, active: true, createdAt: 1, updatedAt: 1 };
+  localStorage.setItem('travel-expense-react:device-trust:v1', JSON.stringify({ ok: true, exp: Date.now() + 86400000 }));
+  localStorage.setItem('boss-japan-tracker', JSON.stringify({
+    schemaVersion: 4, lastTab: 'dashboard', autoSync: false, themePreference, activeTripId: trip.id, trips: [trip],
+    customItinerary: itinerary, tripDateRange: { start: trip.startDate, end: trip.endDate },
+    budget: trip.budget, rate: 20, rateMode: 'fixed', tripCurrency: 'JPY',
+    persons: [{ id: 'a', name: '阿晴', color: '#286774' }, { id: 'b', name: '小明', color: '#674974' }],
+    shareRatios: { a: 1, b: 1 },
+    receipts: [['名古屋駅弁', 2800, 'food', '10:45'], ['JR Ticket Counter', 8800, 'transport', '14:10'],
+      ['名古屋花園酒店', 22000, 'lodging', '15:30'], ['榮町珈琲店', 1600, 'food', '17:30']].map(([store, total, category, time], i) =>
+      ({ id: 'r' + i, sourceId: 'visual_r' + i, tripId: trip.id, store, total, category, time, date: trip.startDate,
+        payment: i % 2 ? 'credit' : 'cash', personId: i % 2 ? 'a' : 'b', currency: 'JPY', hkdAmount: total / 20, splitMode: 'shared', createdAt: i + 1 })),
   }));
 }
 
-async function captureTabs() {
-  const startedServer = await ensureServer();
-  const browser = await chromium.launch();
-  const context = await browser.newContext({
-    viewport,
-    deviceScaleFactor: 2,
-    isMobile: true,
-    hasTouch: true,
-    reducedMotion: 'reduce',
-    userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/125 Mobile Safari/537.36',
+const browser = await chromium.launch();
+try {
+  await mkdir(output, { recursive: true });
+  const page = await browser.newPage({ viewport, isMobile: mobile, hasTouch: mobile, reducedMotion, serviceWorkers: 'block' });
+  const failures = [];
+  page.on('pageerror', e => failures.push(e.message));
+  page.on('console', msg => {
+    if (['warning', 'error'].includes(msg.type()) && !/Reduced Motion enabled|NO_COLOR/.test(msg.text())) failures.push(msg.text());
   });
-  const page = await context.newPage();
-  const consoleProblems = [];
-  const badResponses = [];
-
-  page.on('console', (msg) => {
-    const text = msg.text();
-    if (
-      ['error', 'warning'].includes(msg.type())
-      && !text.includes('NO_COLOR')
-      && !text.includes('Reduced Motion enabled')
-    ) {
-      consoleProblems.push(`${msg.type()}: ${text}`);
-    }
+  page.on('response', r => { if (r.status() >= 400) failures.push(r.status() + ' ' + new URL(r.url()).pathname); });
+  const date = '2026-12-03';
+  const time = Array.from({ length: 24 }, (_, i) => date + 'T' + String(i).padStart(2, '0') + ':00');
+  await page.clock.setFixedTime(new Date(date + 'T02:00:00Z'));
+  await page.route('**/*', route => {
+    const target = new URL(route.request().url());
+    if (target.origin === url.origin) return route.continue();
+    if (target.hostname === 'api.open-meteo.com') return route.fulfill({ json: {
+      timezone: 'Asia/Tokyo',
+      hourly: { time, temperature_2m: time.map((_, i) => 14 + Math.round(8 * Math.sin(i / 8))), weather_code: time.map(() => 2),
+        precipitation_probability: time.map(() => 10), relative_humidity_2m: time.map(() => 65), wind_speed_10m: time.map(() => 12) },
+      daily: { time: [date], temperature_2m_min: [14], temperature_2m_max: [22], weather_code: [2], sunrise: [date + 'T06:42'], sunset: [date + 'T16:41'] },
+    } });
+    return route.fulfill({ json: {} });
   });
-  page.on('response', (response) => {
-    if (response.status() >= 400 && !response.url().includes('/favicon')) {
-      badResponses.push(`${response.status()}: ${response.url()}`);
-    }
-  });
-  page.on('pageerror', (error) => consoleProblems.push(`pageerror: ${error.message}`));
-
-  try {
-    await fs.rm(outDir, { recursive: true, force: true });
-    await fs.mkdir(outDir, { recursive: true });
-    await stubExternalRequests(page);
-    await page.addInitScript(seedScript, themePreference);
-    await page.goto(baseUrl, { waitUntil: 'networkidle' });
-    await page.locator('.app-floating-dock-mobile[aria-label="主要分頁"]').waitFor({ state: 'visible', timeout: 15000 });
-
-    const captures = [];
-    const nav = page.locator('.app-floating-dock-mobile[aria-label="主要分頁"]');
-    for (const tab of tabs) {
-      await nav.getByRole('button', { name: tab.label, exact: true }).click();
-      if (tab.expected === '紀錄中心' || tab.expected === '設定控制中心') {
-        await page.locator('.compact-mobile-title-art').waitFor({ state: 'visible', timeout: 7000 });
-      } else {
-        // filter(visible) — plain .first() used to lock onto the HIDDEN Shell subtitle
-        // (行程時間線總覽) that precedes the visible heading in the DOM, deadlocking the wait.
-        await page.getByText(tab.expected).filter({ visible: true }).first().waitFor({ state: 'visible', timeout: 7000 });
-      }
-      await page.locator(tab.selector).first().waitFor({ state: 'visible', timeout: 9000 });
-      await page.evaluate(() => window.scrollTo(0, 0));
-      await page.waitForTimeout(1000);
-
-      const file = path.join(outDir, `${tab.id}.png`);
-      await page.screenshot({ path: file, fullPage: false });
-      const metrics = await page.evaluate(() => {
-        const dockNode = Array.from(document.querySelectorAll('.app-floating-dock-mobile, .tabbar, [aria-label="主要分頁"]'))
-          .find((node) => {
-            const rect = node.getBoundingClientRect();
-            const style = getComputedStyle(node);
-            return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
-          });
-        const dock = dockNode?.getBoundingClientRect();
-        const rail = document.querySelector('.timeline-rail-beam')?.getBoundingClientRect();
-        const timelineMain = document.querySelector('.timeline-main')?.getBoundingClientRect();
-        return {
-          tab: location.hash.replace('#', '') || 'dashboard',
-          appTheme: document.documentElement.dataset.appTheme,
-          viewport: window.innerWidth,
-          docScrollWidth: document.documentElement.scrollWidth,
-          bodyScrollWidth: document.body.scrollWidth,
-          dockVisible: Boolean(dock && dock.top < window.innerHeight && dock.bottom > 0),
-          dockTop: dock ? Math.round(dock.top) : null,
-          timelineRailClear: !rail || !timelineMain || rail.right <= timelineMain.left + 1,
-          timelineRailRight: rail ? Math.round(rail.right) : null,
-          timelineMainLeft: timelineMain ? Math.round(timelineMain.left) : null,
-        };
+  await page.addInitScript(seed, selectedTheme);
+  await page.goto(url.href, { waitUntil: 'networkidle' });
+  const captures = [];
+  async function capture(id, label) {
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.evaluate(() => document.fonts.ready);
+    await page.waitForTimeout(reducedMotion === 'reduce' ? 100 : 480);
+    if (id === 'dashboard') {
+      const motion = await page.locator('.journey-cover').first().evaluate(async cover => {
+        const style = getComputedStyle(cover, '::after');
+        const flight = cover.getAnimations({ subtree: true }).find(a => a.animationName === 'journey-flyover');
+        if (flight) { flight.pause(); await flight.ready; flight.currentTime = 2100; }
+        return { name: style.animationName, asset: style.backgroundImage.includes('sky-express'), lite: document.documentElement.classList.contains('fx-lite') };
       });
-      captures.push({ id: tab.id, label: tab.label, file, ...metrics });
+      const enabled = reducedMotion !== 'reduce' && !motion.lite;
+      if (enabled !== motion.asset || enabled !== (motion.name === 'journey-flyover')) failures.push('cover: incorrect motion preference');
     }
-
-    const contactHtml = path.join(outDir, 'contact.html');
-    const contactSheet = path.join(outDir, 'mobile-contact-sheet.png');
-    const html = `<!doctype html><html><head><meta charset="utf-8"><style>
-body{margin:0;background:#f4ecdf;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#2a2119}.wrap{padding:18px;display:grid;grid-template-columns:repeat(4,390px);gap:18px;align-items:start}.shot{background:#fffaf0;border:1px solid rgba(128,99,63,.18);border-radius:18px;padding:10px;box-shadow:0 14px 34px rgba(67,46,24,.08)}.title{font-size:15px;font-weight:900;margin:0 0 8px}.shot img{width:390px;height:844px;object-fit:cover;border-radius:14px;display:block}
-</style></head><body><div class="wrap">${captures.map((capture) => `<figure class="shot"><figcaption class="title">${capture.label} · ${capture.id}</figcaption><img src="file://${capture.file}" /></figure>`).join('')}</div></body></html>`;
-    await fs.writeFile(contactHtml, html, 'utf8');
-
-    const contactPage = await context.newPage();
-    await contactPage.goto(`file://${contactHtml}`);
-    await contactPage.setViewportSize({ width: 1650, height: 1840 });
-    await contactPage.screenshot({ path: contactSheet, fullPage: true });
-
-    const failures = [];
-    for (const capture of captures) {
-      if (themePreference !== 'auto' && capture.appTheme !== themePreference) {
-        failures.push(`${capture.id}: expected theme ${themePreference}, received ${capture.appTheme || 'none'}`);
-      }
-      if (capture.docScrollWidth > viewport.width + 1 || capture.bodyScrollWidth > viewport.width + 1) {
-        failures.push(`${capture.id}: horizontal overflow doc=${capture.docScrollWidth} body=${capture.bodyScrollWidth}`);
-      }
-      if (!capture.dockVisible) failures.push(`${capture.id}: bottom dock is not visible`);
-      if (capture.id === 'timeline' && !capture.timelineRailClear) {
-        failures.push(`timeline: rail overlaps content railRight=${capture.timelineRailRight} mainLeft=${capture.timelineMainLeft}`);
-      }
-    }
-    if (consoleProblems.length) failures.push(`console problems: ${consoleProblems.join(' | ')}`);
-    if (badResponses.length) failures.push(`bad responses: ${badResponses.join(' | ')}`);
-
-    const summary = {
-      baseUrl,
-      themePreference,
-      outDir,
-      contactSheet,
-      captures: captures.map(({ id, appTheme, docScrollWidth, bodyScrollWidth, dockVisible, dockTop, timelineRailClear, timelineRailRight, timelineMainLeft }) => ({
-        id,
-        appTheme,
-        docScrollWidth,
-        bodyScrollWidth,
-        dockVisible,
-        dockTop,
-        timelineRailClear,
-        timelineRailRight,
-        timelineMainLeft,
-      })),
-      consoleProblems,
-      badResponses,
-      failures,
-    };
-    console.log(JSON.stringify(summary, null, 2));
-    if (failures.length) process.exitCode = 1;
-  } finally {
-    await browser.close();
-    if (startedServer) startedServer.kill('SIGTERM');
+    const file = id + '.png';
+    await page.screenshot({ path: path.join(output, file) });
+    const metrics = await page.evaluate(() => {
+      const dock = Array.from(document.querySelectorAll('[aria-label="主要分頁"]')).find(n => n.offsetWidth)?.getBoundingClientRect();
+      const rail = document.querySelector('.timeline-rail-beam')?.getBoundingClientRect();
+      const main = document.querySelector('.timeline-main')?.getBoundingClientRect();
+      return { theme: document.documentElement.dataset.appTheme, scrollWidth: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth),
+        dockVisible: Boolean(dock && dock.top < innerHeight && dock.bottom > 0),
+        timelineRailClear: !rail || !main || rail.right <= main.left + 1 };
+    });
+    captures.push({ id, label, file, ...metrics });
+    if (selectedTheme !== 'auto' && metrics.theme !== selectedTheme) failures.push(id + ': wrong theme');
+    if (metrics.scrollWidth > viewport.width + 1 || !metrics.dockVisible || !metrics.timelineRailClear) failures.push(id + ': layout');
   }
+  for (const [id, label, selector] of tabs) {
+    await openTab(page, label);
+    await expectCurrentTab(page, id);
+    await page.locator(selector).first().waitFor({ state: 'visible', timeout: 10000 });
+    await capture(id, label);
+    if (id === 'dashboard') {
+      // This five-day fixture must fit before any touch. Longer trips still scroll.
+      const visible = await page.locator('.journey-overview .journey-day-rail').evaluate(rail => {
+        const box = rail.getBoundingClientRect();
+        return [...rail.querySelectorAll('button')].filter(item => {
+          const rect = item.getBoundingClientRect();
+          return rect.left >= box.left - 1 && rect.right <= box.right + 1 && rect.width >= 44;
+        }).length;
+      });
+      if (viewport.width >= 320 && visible !== 5) failures.push('home: visible date targets ' + visible);
+    }
+    if (id === 'history') {
+      const contrast = await page.locator('.history-chip.active').first().evaluate(chip => {
+        const luma = css => {
+          const ctx = document.createElement('canvas').getContext('2d');
+          ctx.fillStyle = css;
+          ctx.fillRect(0,0,1,1);
+          const rgb = [...ctx.getImageData(0,0,1,1).data].slice(0,3).map(v => v / 255)
+            .map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
+          return .2126 * rgb[0] + .7152 * rgb[1] + .0722 * rgb[2];
+        };
+        const style = getComputedStyle(chip), a = luma(style.color), b = luma(style.backgroundColor);
+        return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+      });
+      if (!(contrast >= 4.5)) failures.push('history: active category contrast ' + contrast.toFixed(2));
+    }
+    if (id === 'weather') {
+      const sunlight = page.locator('.wx-sunlight');
+      await sunlight.waitFor({ state: 'visible', timeout: 6000 });
+      if ((await sunlight.locator('time').allTextContents()).join('/') !== '06:42/16:41') failures.push('weather: daylight');
+      await page.locator('.wx-overview').first().evaluate(card => card.scrollIntoView({ block: 'center', behavior: 'instant' }));
+      await page.locator('.wx-overview').first().screenshot({ path: path.join(output, 'daylight.png'), animations: 'disabled' });
+      await page.locator('.wx-trend').first().screenshot({ path: path.join(output, 'trend.png'), animations: 'disabled' });
+    }
+    if (id === 'scan') {
+      await page.getByRole('button', { name: '手動', exact: true }).click();
+      await page.getByRole('dialog', { name: '手動記一筆' }).waitFor();
+      await capture('editor', '手動記帳');
+      await page.keyboard.press('Escape');
+    }
+  }
+  for (const [id, label] of [['calendar', '多日'], ['map', '地圖'], ['flights', '航班'], ['stays', '住宿'], ['list', '清單'], ['play', '小遊戲']]) {
+    const group = ['calendar', 'map'].includes(id) ? page.getByLabel('行程工具', { exact: true }) : await openTripTools(page);
+    await group.getByRole('button', { name: label, exact: true }).click();
+    await page.getByRole('dialog', { name: '旅程工具面板' }).waitFor({ state: 'hidden' });
+    await capture(id, label);
+  }
+  const columns = mobile ? 4 : 2;
+  const thumb = Math.min(640, viewport.width);
+  const html = '<!doctype html><meta charset="utf-8"><title>沿途</title><style>body{margin:16px;background:#e2e9eb;color:#203f44;font:600 16px/2 system-ui;display:grid;gap:16px;grid-template-columns:repeat(' + columns + ',' + thumb + 'px)}figure{margin:0}img{width:100%;display:block}</style>' +
+    captures.map(x => '<figure><figcaption>' + x.label + '</figcaption><img src="' + x.file + '"></figure>').join('');
+  const contactHtml = path.join(output, 'contact.html');
+  await writeFile(contactHtml, html);
+  const sheet = await browser.newPage({ viewport: { width: (thumb + 16) * columns + 16, height: 600 } });
+  await sheet.goto('file://' + path.resolve(contactHtml));
+  const contactSheet = path.join(output, 'mobile-contact-sheet.png');
+  await sheet.screenshot({ path: contactSheet, fullPage: true });
+  console.log(JSON.stringify({ viewport, contactSheet, captures, failures }, null, 2));
+  if (failures.length) process.exitCode = 1;
+} finally {
+  await browser.close();
 }
-
-await captureTabs();

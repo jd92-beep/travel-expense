@@ -71,7 +71,8 @@ function modelFixture({ dates = [TODAY, TOMORROW], timezone = 'Asia/Hong_Kong', 
       cloud_cover: time.map(() => 35),
       uv_index: time.map(() => 2),
     },
-    daily: { time: dates, temperature_2m_min: dates.map(() => 16), temperature_2m_max: dates.map(() => 24), weather_code: dates.map(() => 2) },
+    daily: { time: dates, temperature_2m_min: dates.map(() => 16), temperature_2m_max: dates.map(() => 24), weather_code: dates.map(() => 2),
+      sunrise: dates.map(date => date + 'T06:13'), sunset: dates.map(date => date + 'T18:46') },
   };
 }
 
@@ -147,6 +148,8 @@ test('HKO daily and observation retain their sources while real model hours rema
   await expect(page.locator('.wx-temperature')).toHaveText('28°');
   await expect(page.locator('.wx-temperature-range')).toContainText('最低 23°');
   await expect(page.locator('.wx-temperature-range')).toContainText('最高 31°');
+  await expect(page.locator('.wx-sunlight time')).toHaveText(['06:13', '18:46']);
+  await expect(page.locator('.wx-provenance')).toContainText('日出、日落時間來自 Open-Meteo');
   await expect(page.getByRole('region', { name: '每日氣象摘要' })).toContainText('顯著降雨概率：高');
   await expect(page.locator('.wx-bulletin').getByRole('link', { name: /香港天文台 HKO/ })).toHaveAttribute('href', 'https://www.hko.gov.hk/tc/');
   await expect(page.locator('.wx-forecast-credit')).toContainText('Open-Meteo');
@@ -187,12 +190,14 @@ test('HKO daily and observation retain their sources while real model hours rema
   if (process.env.COMPACT_CAPTURE_DIR) {
     const path = require('node:path');
     require('node:fs').mkdirSync(process.env.COMPACT_CAPTURE_DIR, { recursive: true });
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.evaluate(() => window.scrollTo(0, 0));
-    await page.screenshot({ path: path.join(process.env.COMPACT_CAPTURE_DIR, 'weather-mobile.png'), fullPage: true });
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await page.evaluate(() => window.scrollTo(0, 0));
-    await page.screenshot({ path: path.join(process.env.COMPACT_CAPTURE_DIR, 'weather-desktop.png'), fullPage: true });
+    for (const [size, width, height] of [['mobile', 390, 844], ['desktop', 1280, 900]]) {
+      await page.setViewportSize({ width, height });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.screenshot({ path: path.join(process.env.COMPACT_CAPTURE_DIR, 'weather-' + size + '.png'), fullPage: true });
+      const overview = page.locator('.wx-overview');
+      await overview.evaluate(node => node.scrollIntoView({ block: 'center' }));
+      await overview.screenshot({ path: path.join(process.env.COMPACT_CAPTURE_DIR, 'weather-daylight-' + size + '.png') });
+    }
   }
 });
 
@@ -249,7 +254,7 @@ test('JMA daily-only bulletin never invents hourly temperatures or rain percenta
   await expect(page.locator('.wx-bulletin')).toContainText('名古屋は晴れ');
   await expect(page.locator('.wx-temperature-range')).toContainText('最高 25°');
   await expect(page.locator('.wx-temperature')).toHaveText('—°');
-  await expect(page.locator('.wx-forecast')).toContainText('此來源未提供所選日期的逐時預報');
+  await expect(page.locator('.wx-forecast')).toContainText('未有逐時預報');
   await expect(page.locator('.wx-hour')).toHaveCount(0);
   await expect(page.locator('.wx-trend')).toHaveCount(0);
   await expect(page.locator('.wx-station')).not.toContainText('0%');
@@ -268,6 +273,8 @@ test('US keeps native NWS hours, Fahrenheit conversion and destination-local dat
   await expect(page.locator('.wx-hours time')).toHaveText(['18:00', '19:00', '20:00']);
   await expect(page.locator('.wx-hours strong')).toHaveText(['20°', '22°', '25°']);
   await expect(page.locator('.wx-forecast-credit')).toContainText('美國 NWS');
+  await expect(page.locator('.wx-sunlight time')).toHaveText([/^07:0\d$/, /^18:[45]\d$/]);
+  await expect(page.locator('.wx-sunlight')).toContainText('本機估算');
   await expect(page.locator('.wx-zone')).toContainText('America/Los_Angeles');
   await expect(page.locator('.wx-hours time').first()).toHaveAttribute('datetime', `${localDate}T18:00`);
   await expect(page.locator('.wx-reading-label')).toHaveText('所選時段預報');
@@ -275,6 +282,26 @@ test('US keeps native NWS hours, Fahrenheit conversion and destination-local dat
   await expect(page.locator('.wx-metrics > div').filter({ hasText: '降雨機率' }).locator('dd')).toHaveText('—');
   await expect(page.locator('.wx-metrics > div').filter({ hasText: '風速' }).locator('dd')).toHaveText('13 km/h');
   expect(modelCalls).toHaveLength(0);
+});
+
+test('the two 1 AM forecasts across a daylight-saving rollback are independent and the live hour is selected', async ({ page }) => {
+  const date = '2026-11-01';
+  await seed(page, [day('New York', 'US', 'America/New_York', date, [{ time: '09:00', name: 'New York', lat: 40.71, lon: -74 }])]);
+  await page.clock.setFixedTime(new Date(date + 'T06:20:00Z'));
+  await page.route('https://api.weather.gov/points/**', route => route.fulfill({ json: { properties: {
+    forecastHourly: 'https://api.weather.gov/gridpoints/OKX/1,1/forecast/hourly', timeZone: 'America/New_York',
+  } } }));
+  await page.route('https://api.weather.gov/gridpoints/**', route => route.fulfill({ json: { properties: {
+    periods: ['-04:00', '-05:00'].map((offset, index) => ({
+      startTime: date + 'T01:00:00' + offset, temperature: 20 - index, temperatureUnit: 'C', shortForecast: 'Clear',
+    })),
+  } } }));
+  await openWeather(page);
+  await expect(page.locator('.wx-hour[aria-pressed="true"]')).toHaveCount(1);
+  await expect(page.locator('.wx-temperature')).toHaveText('19°');
+  await page.locator('.wx-hour').first().click();
+  await expect(page.locator('.wx-temperature')).toHaveText('20°');
+  await expect(page.locator('.wx-hour[aria-pressed="true"]')).toHaveCount(1);
 });
 
 test('Singapore observation and current two-hour notice do not become invented model hours', async ({ page }) => {
@@ -304,6 +331,7 @@ test('Canada uses native MSC hours and a dated nearby station observation', asyn
   await openWeather(page);
   await expect(page.locator('.wx-temperature')).toHaveText('14°');
   await expect(page.locator('.wx-overview-foot')).toContainText('Vancouver Harbour');
+  await expect(page.locator('.wx-sunlight')).toContainText('本機估算');
   await expect(page.locator('.wx-hours time')).toHaveText(['19:00', '20:00']);
   await expect(page.locator('.wx-forecast-credit')).toContainText('加拿大 ECCC / MSC');
   expect(modelCalls).toHaveLength(0);
@@ -330,6 +358,23 @@ test('offline refresh retains saved official and model provenance with a stale-d
   await expect(page.locator('.wx-temperature')).toHaveText('27°');
   const after = await page.evaluate(() => Object.fromEntries(Object.entries(localStorage).filter(([key]) => key.startsWith('wx_compact_v5:'))));
   expect(after).toEqual(before);
+});
+
+test('returning to a long-open weather view refreshes only expired data', async ({page}) => {
+  await seed(page);
+  const calls = await routeHko(page);
+  await routeModel(page);
+  await openWeather(page);
+  await expect(page.locator('.wx-overview')).toBeVisible();
+  const resume = async minutes => {
+    await page.clock.setFixedTime(new Date(Date.parse(NOW) + minutes * 60000));
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  };
+  await resume(10);
+  expect(calls).toHaveLength(2);
+  await resume(21);
+  await expect.poll(() => calls.length).toBe(4);
+  await expect(page.locator('.wx-overview-top')).toContainText('資料已更新');
 });
 
 test('explicit refresh bypasses report and HTTP caches', async ({ page }) => {
@@ -404,6 +449,84 @@ test('a regional model without the selected date falls back with honest attribut
   await expect(page.locator('.wx-forecast-credit').getByRole('link')).toHaveText('Open-Meteo（新分頁）');
   await expect(page.locator('.wx-provenance')).toContainText('KMA 模型 暫無此日期的可用預報');
   expect(calls.map((request) => new URL(request.url()).searchParams.get('models'))).toEqual(['kma_seamless', null]);
+});
+
+test('a rate limit stops the model chain and does not trigger an automatic trip outlook or broker call', async ({ page }) => {
+  await seed(page, [day('首爾', 'KR', 'Asia/Seoul')]);
+  let calls = 0;
+  await page.route('https://api.open-meteo.com/**', route => {
+    calls++;
+    return route.fulfill({ status: 429, json: {} });
+  });
+  await openWeather(page);
+  await expect(page.locator('.wx-state')).toContainText('已達查詢上限');
+  expect(calls).toBe(1);
+});
+
+test('a partial HKO rate limit keeps valid observations but stops secondary lookups', async ({ page }) => {
+  await seed(page, [day('香港', 'HK', 'Asia/Hong_Kong'), day('首爾', 'KR', 'Asia/Seoul', TOMORROW)]);
+  const calls = await routeModel(page);
+  await routeHko(page);
+  await page.route('https://data.weather.gov.hk/**', route =>
+    route.request().url().includes('dataType=fnd') ? route.fulfill({status:429,json:{}}) : route.fallback());
+  await openWeather(page);
+  await expect(page.locator('.wx-overview-top')).toContainText('部分資料受限');
+  await expect(page.locator('.wx-provenance')).toContainText('已達查詢上限');
+  await expect(page.locator('.wx-overview-foot')).toContainText('香港天文台');
+  expect(calls).toHaveLength(1);
+});
+
+test('limited supplementary rain data preserves regional hours without an outlook retry', async ({ page }) => {
+  await seed(page, [day('首爾', 'KR', 'Asia/Seoul')]);
+  const calls = [];
+  await page.route('https://api.open-meteo.com/**', route => {
+    const model = new URL(route.request().url()).searchParams.get('models');
+    calls.push(model);
+    if (!model) return route.fulfill({ status: 429, json: {} });
+    const data = modelFixture({ timezone: 'Asia/Seoul' });
+    delete data.hourly.precipitation_probability;
+    return route.fulfill({ json: data });
+  });
+  await openWeather(page);
+  await expect(page.locator('.wx-overview-top')).toContainText('部分資料受限');
+  await expect(page.locator('.wx-forecast-credit')).toContainText('KMA 模型');
+  await expect(page.locator('.wx-provenance')).toContainText('已達查詢上限');
+  await expect(page.getByRole('button', { name: /^13:00 預報/ })).toContainText('—');
+  expect(calls).toEqual(['kma_seamless', null]);
+});
+
+test('city-only trips support Chinese countries, geocode retry, per-place dates and valid daylight only', async ({ page }) => {
+  const laDate = '2026-10-02';
+  await seed(page, [
+    { ...day('洛杉磯', '美國', 'America/Los_Angeles', laDate), city: '洛杉磯' },
+    { ...day('開羅', '埃及', 'Africa/Cairo'), city: '開羅', day: 2 },
+  ]);
+  const lookups = [];
+  await page.route('https://geocoding-api.open-meteo.com/**', route => {
+    const code = new URL(route.request().url()).searchParams.get('countryCode');
+    lookups.push(code);
+    const city = code === 'EG'
+      ? { name: 'Cairo', latitude: 30.04, longitude: 31.23, timezone: 'Africa/Cairo' }
+      : { name: 'Los Angeles', latitude: 34.05, longitude: -118.25, timezone: 'America/Los_Angeles' };
+    return route.fulfill({ json: { results: lookups.length < 3 ? [] : [{ ...city, country_code: code }] } });
+  });
+  await routeModel(page, url => {
+    expect(url.searchParams.get('daily')).toContain('sunrise,sunset');
+    const data = modelFixture({ dates: [laDate, TODAY], timezone: url.searchParams.get('timezone') });
+    data.daily.sunrise[0] = TODAY + 'T06:20'; // wrong date: hide rather than manufacture an event
+    return data;
+  });
+  await openWeather(page);
+  await expect(page.locator('.wx-state')).toContainText('未能確認「洛杉磯」');
+  await page.getByRole('button', { name: '重新查詢地點' }).click();
+  await expect(page.locator('#wx-place-heading')).toHaveText('洛杉磯');
+  await expect(page.locator('.wx-date-today')).toContainText('10/02');
+  await expect(page.locator('.wx-sunlight')).toHaveCount(0);
+  await page.locator('.wx-places').getByRole('button', { name: '開羅' }).click();
+  await expect(page.locator('#wx-place-heading')).toHaveText('開羅');
+  await expect(page.locator('.wx-date-today')).toContainText('10/03');
+  await expect(page.locator('.wx-sunlight time')).toHaveText(['06:13', '18:46']);
+  expect(lookups.sort()).toEqual(['EG', 'EG', 'US', 'US']);
 });
 
 test('current location requests permission only on click, shows accuracy and country, and keeps coordinates out of storage', async ({ page, context }) => {

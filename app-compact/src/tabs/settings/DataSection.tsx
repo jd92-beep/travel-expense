@@ -35,7 +35,7 @@ export function DataSection({ ctx, session, syncState, storageScope, brokerReady
     try {
       await onReset();
       setShowClearLocalPreview(false);
-      setStatus('已清除 React 本地紀錄、broker session、裝置信任同快取。');
+      setStatus('已清除本機紀錄、連線、裝置信任同快取。');
     } catch (error) {
       setStatus(`清除失敗：${redactedError(error)}`);
     } finally {
@@ -58,7 +58,7 @@ export function DataSection({ ctx, session, syncState, storageScope, brokerReady
     try {
       const result = await pushBackupSnapshot(state, safeBackupState());
       const omitted = result.photosOmitted
-        ? `，略過 ${result.photosOmitted} 張相片縮圖（相片行自己嘅 mirror）`
+        ? `，略過 ${result.photosOmitted} 張縮圖（相片另行備份）`
         : '';
       setStatus(`已備份到 Notion：${result.receipts} 筆記錄${omitted}。資料連圖片請下載旅程 ZIP。`);
     } catch (error) {
@@ -71,7 +71,7 @@ export function DataSection({ ctx, session, syncState, storageScope, brokerReady
   function previewTripShareExport() {
     const preview = buildTripSharePreview(state, currentTrip, persons);
     setTripSharePreview(preview);
-    setStatus(`Trip-share preview ready：${preview.payload.summary.receipts} receipts，安全預覽後可 copy/download`);
+    setStatus(`Trip-share preview ready：${preview.payload.summary.receipts} 筆紀錄，可預覽、複製或下載`);
   }
 
   function previewDiagnosticsExport() {
@@ -82,31 +82,31 @@ export function DataSection({ ctx, session, syncState, storageScope, brokerReady
 
   async function copyTripSharePreview() {
     if (!tripSharePreview) return;
-    await copyText(tripSharePreview.copiedText, '已複製 private trip-share summary');
+    await copyText(tripSharePreview.copiedText, '已複製私人旅程摘要');
   }
 
   function downloadTripSharePreview() {
     if (!tripSharePreview) return;
     downloadJson(tripSharePreview.filename, tripSharePreview.payload);
-    setStatus('已下載 private trip-share JSON');
+    setStatus('已下載私人旅程 JSON');
   }
 
   async function copyDiagnosticsPreview() {
     if (!diagnosticsPreview) return;
-    await copyText(diagnosticsPreview.copiedText, '已複製 public-safe diagnostics summary');
+    await copyText(diagnosticsPreview.copiedText, '已複製公開版診斷摘要');
   }
 
   function downloadDiagnosticsPreview() {
     if (!diagnosticsPreview) return;
     downloadJson(diagnosticsPreview.filename, diagnosticsPreview.payload);
-    setStatus('已下載 public-safe diagnostics JSON');
+    setStatus('已下載公開版診斷 JSON');
   }
 
   async function importBackup(file?: File) {
     if (!file) return;
     try {
       const payload = JSON.parse(await file.text()) as Partial<AppState>;
-      if (!validateBackupSchema(payload)) throw new Error('Backup JSON 格式無效或結構損壞');
+      if (!validateBackupSchema(payload)) throw new Error('JSON 備份格式無效或已損壞');
       const preview = buildBackupImportPreview(file.name, payload, state, currentTrip);
       setBackupPreview(preview);
       setStatus(`Backup preview ready：${preview.receiptCount} 筆，確認後先匯入`);
@@ -140,7 +140,7 @@ export function DataSection({ ctx, session, syncState, storageScope, brokerReady
   function cancelBackupPreview() {
     setBackupPreview(null);
     if (backupInput.current) backupInput.current.value = '';
-    setStatus('已取消 backup 匯入，未有改動本地資料');
+    setStatus('已取消匯入，本機資料不變');
   }
 
   return (
@@ -148,8 +148,8 @@ export function DataSection({ ctx, session, syncState, storageScope, brokerReady
     <AccordionCard id="settings-data" title="資料管理" icon={<ShieldCheck />} defaultOpen={false}>
       <input ref={backupInput} hidden type="file" accept="application/json,.json" onChange={(e) => importBackup(e.target.files?.[0])} />
       <ExportDownloads ctx={ctx} session={session} />
-      <p className="muted">單獨下載文字資料：CSV 適合試算表；Backup JSON 可匯入 App。</p>
-      <div className="action-row wrap">
+      <p className="muted">CSV 用於試算表，JSON 用於還原。</p>
+      <div className="action-row wrap settings-data-actions">
         <button className="secondary" type="button" onClick={() => exportCsv(state)}><Download size={18} /> 匯出 CSV</button>
         <button className="secondary" type="button" onClick={() => downloadJson(`${exportFilename(currentTrip.name)}-backup.json`, safeBackupState())}><Download size={18} /> 匯出 Backup</button>
         <button className="secondary" type="button" disabled={!!busy} onClick={backupToNotion}><Upload size={18} /> 備份到 Notion</button>
@@ -165,7 +165,7 @@ export function DataSection({ ctx, session, syncState, storageScope, brokerReady
         <button className="secondary" type="button" onClick={previewTripShareExport}><Copy size={18} /> Preview trip share</button>
         <button className="secondary" type="button" onClick={previewDiagnosticsExport}><ShieldCheck size={18} /> Preview diagnostics</button>
         <button className="danger" type="button" onClick={() => { clearCredentialSession(); updateState({ credentialSession: '', credentialSessionExpiresAt: 0 }); }}><KeyRound size={18} /> 清除 broker session</button>
-        <button className="danger" type="button" onClick={() => { clearDeviceTrust(); void clearTrustedDevice(); clearCredentialSession(); updateState({ credentialSession: '', credentialSessionExpiresAt: 0 }); setStatus('已清除此裝置信任，下次開 app 會重新鎖定。'); }}><ShieldCheck size={18} /> 清除裝置信任</button>
+        <button className="danger" type="button" onClick={() => { clearDeviceTrust(); void clearTrustedDevice(); clearCredentialSession(); updateState({ credentialSession: '', credentialSessionExpiresAt: 0 }); setStatus('已移除裝置信任，下次開啟需解鎖。'); }}><ShieldCheck size={18} /> 清除裝置信任</button>
       </div>)}
       {showStressPanel && tripSharePreview && (
         <div className="settings-trip-share-preview" role="region" aria-label="Private trip-share preview">
@@ -196,7 +196,7 @@ export function DataSection({ ctx, session, syncState, storageScope, brokerReady
           <div className="action-row wrap">
             <button className="primary" type="button" onClick={() => void copyTripSharePreview()}><Copy size={16} /> Copy summary</button>
             <button className="secondary" type="button" onClick={downloadTripSharePreview}><Download size={16} /> Download safe JSON</button>
-            <button className="secondary" type="button" onClick={() => { setTripSharePreview(null); setStatus('已關閉 trip-share preview'); }}>Close preview</button>
+            <button className="secondary" type="button" onClick={() => { setTripSharePreview(null); setStatus('已關閉旅程預覽'); }}>Close preview</button>
           </div>
         </div>
       )}
@@ -229,7 +229,7 @@ export function DataSection({ ctx, session, syncState, storageScope, brokerReady
           <div className="action-row wrap">
             <button className="primary" type="button" onClick={() => void copyDiagnosticsPreview()}><Copy size={16} /> Copy diagnostics</button>
             <button className="secondary" type="button" onClick={downloadDiagnosticsPreview}><Download size={16} /> Download diagnostics JSON</button>
-            <button className="secondary" type="button" onClick={() => { setDiagnosticsPreview(null); setStatus('已關閉 diagnostics preview'); }}>Close preview</button>
+            <button className="secondary" type="button" onClick={() => { setDiagnosticsPreview(null); setStatus('已關閉診斷預覽'); }}>Close preview</button>
           </div>
         </div>
       )}
@@ -292,10 +292,10 @@ export function DataSection({ ctx, session, syncState, storageScope, brokerReady
         </div>
       </details>)}
       <div className="settings-backup-safety" aria-label="Backup safety scope">
-        <span><ShieldCheck size={15} /> CSV / Backup JSON 只包含目前旅程，不會匯出其他旅程紀錄。</span>
-        <span><Download size={15} /> ZIP 亦只包含目前旅程；圖片以獨立檔案匯出，JSON 不嵌入圖片。</span>
-        <span><KeyRound size={15} /> Backup 不包含 API key、Notion token、broker session 或解鎖 secret。</span>
-        <span><AlertTriangle size={15} /> 匯入 Backup 時會丟棄外部 cloud IDs、sync queue、舊 Trip links 同 credential 欄位。</span>
+        <span><ShieldCheck size={15} /> 只匯出目前旅程</span>
+        <span><Download size={15} /> 圖片獨立存於 ZIP，不附於 JSON</span>
+        <span><KeyRound size={15} /> 備份不含金鑰、憑證或登入資料</span>
+        <span><AlertTriangle size={15} /> 匯入時移除雲端 ID、同步佇列、舊旅程連結同憑證</span>
       </div>
     </AccordionCard>
 
@@ -314,7 +314,7 @@ export function DataSection({ ctx, session, syncState, storageScope, brokerReady
           </div>
           <h2>清除本地資料前預覽</h2>
           <p>
-            將會清除此裝置嘅 React 本地紀錄、broker session、裝置信任同快取。
+            將清除本機紀錄、連線、裝置信任同快取。
           </p>
           <div className="settings-restore-preview-grid">
             <span>
@@ -331,7 +331,7 @@ export function DataSection({ ctx, session, syncState, storageScope, brokerReady
             </span>
           </div>
           <p className="muted">
-            Supabase / Notion 雲端資料不會刪除；重新登入或 pull cloud 後可以再同步。建議先匯出 Backup JSON 或 private trip-share。
+            雲端同 Notion 資料會保留。請先匯出 JSON，以免遺失未同步資料。
           </p>
           <div className="modal-actions">
             <button className="secondary" type="button" disabled={!!busy} onClick={() => setShowClearLocalPreview(false)}>

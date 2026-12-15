@@ -1,5 +1,9 @@
 import type { AppState } from './types';
 
+export function isSignedStorageUrl(url?: string): boolean {
+  return typeof url === 'string' && /^https?:\/\/[^/]+\/storage\/v1\/object\/sign\//i.test(url.trim());
+}
+
 type LegacySecretFields = {
   notionToken?: unknown;
   apiKey?: unknown;
@@ -41,7 +45,7 @@ export function stripSensitiveState<T extends Partial<AppState>>(state: T): T {
   // the account-bound cloud pull renews access from supabasePhotoPath after reload.
   if (Array.isArray(sanitized.receipts)) {
     sanitized.receipts = sanitized.receipts.map((receipt) => {
-      if (!receipt.photoUrl || !/^https?:\/\/[^/]+\/storage\/v1\/object\/sign\//i.test(receipt.photoUrl)) return receipt;
+      if (!isSignedStorageUrl(receipt.photoUrl)) return receipt;
       const { photoUrl: _photoUrl, ...rest } = receipt;
       return rest;
     });

@@ -20,7 +20,9 @@ export type JournalResult = {
   error: string;
 };
 
-const terminalError = (error: string) => /40001|version conflict|版本衝突/i.test(error);
+export const isVersionConflictError = (error?: string) => /40001|version conflict|版本衝突/i.test(error || '');
+export const canManuallyRetry = (item: SyncQueueItem) =>
+  (item.status === 'failed' || item.status === 'error') && !isVersionConflictError(item.error);
 export function isTransientSyncErrorMessage(error: unknown): boolean {
   const raw = (error instanceof Error
     ? error.message
@@ -64,8 +66,15 @@ export function enqueueChange(
   // Explicit `undefined` payload values must not wipe link metadata an earlier item captured
   // (call sites pass `supabaseId: receipt.supabaseId` even when it is undefined).
   const mergedPayload: Record<string, unknown> = { ...(supersededReceipt?.payload || {}), ...(previous?.payload || {}) };
+  // An acknowledgement or observed conflict belongs to one mutation, not the entity.
+  if (!keepTerminal) {
+    delete mergedPayload.cloudSaved;
+    delete mergedPayload.conflictVersion;
+  }
   for (const [key, value] of Object.entries(change.payload || {})) {
-    if (value !== undefined) mergedPayload[key] = value;
+    if (value === undefined) continue;
+    if (keepTerminal && (key === 'updatedAt' || key === 'cloudSaved' || key === 'conflictVersion')) continue;
+    mergedPayload[key] = value;
   }
   const next: SyncQueueItem = {
     ...previous,
@@ -84,6 +93,10 @@ export function enqueueChange(
     queueKey(item) !== queueKey(change) && item !== supersededReceipt), next];
 }
 
+export function retryFailedChange(item: SyncQueueItem): SyncQueueItem {
+  return canManuallyRetry(item) ? { ...item, status: 'queued', attempts: 0, error: undefined } : item;
+}
+
 export function settleChange(
   queue: SyncQueueItem[],
   itemId: string,
@@ -95,7 +108,7 @@ export function settleChange(
   // newer local edit (same id, bumped updatedAt). This includes 'syncing': without the
   // guard a stale push marks the NEW item 'syncing' and the later succeeded/retryable
   // settle no-ops on the updatedAt mismatch, leaving it stuck in 'syncing'.
-  // 'manual-retry' callers omit expectedUpdatedAt and still force-apply.
+  // Bulk retries are not a choice of version: only the resolver may clear a conflict.
   if (outcome.expectedUpdatedAt !== undefined
     && current.updatedAt !== outcome.expectedUpdatedAt) {
     return summarize(queue);
@@ -109,11 +122,11 @@ export function settleChange(
       return { ...item, status: 'syncing', error: undefined };
     }
     if (outcome.kind === 'manual-retry') {
-      return { ...item, status: 'queued', attempts: 0, error: undefined };
+      return retryFailedChange(item);
     }
     const attempts = item.attempts + 1;
     const terminal = outcome.kind === 'terminal-error'
-      || terminalError(outcome.error)
+      || isVersionConflictError(outcome.error)
       || attempts >= MAX_SYNC_RETRY_ATTEMPTS;
     return {
       ...item,
@@ -127,7 +140,7 @@ export function settleChange(
 
 export function restoreJournal(queue: SyncQueueItem[] | undefined): JournalResult {
   const restored = (queue || []).map((item): SyncQueueItem => {
-    if (item.status !== 'synced' && (terminalError(item.error || '') || item.attempts >= MAX_SYNC_RETRY_ATTEMPTS)) {
+    if (item.status !== 'synced' && (isVersionConflictError(item.error || '') || item.attempts >= MAX_SYNC_RETRY_ATTEMPTS)) {
       return { ...item, status: 'error', error: item.error || 'Sync retry limit reached' };
     }
     const failed = item.status === 'error' || item.status === 'failed';
@@ -135,7 +148,7 @@ export function restoreJournal(queue: SyncQueueItem[] | undefined): JournalResul
     // in-flight items). Exhausted and terminal failures stay visible across
     // reloads — resurrecting them with a wiped error hides real breakage.
     const retryable = failed
-      && !terminalError(item.error || '')
+      && !isVersionConflictError(item.error || '')
       && item.attempts < MAX_SYNC_RETRY_ATTEMPTS
       && isTransientSyncErrorMessage(item.error);
     return item.status === 'syncing' || retryable

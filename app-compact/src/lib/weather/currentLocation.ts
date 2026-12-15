@@ -1,4 +1,4 @@
-import { weatherRequest } from './http';
+import { WeatherRateLimit, weatherRequest } from './http';
 import { validWeatherCoord } from './locations';
 import type { WeatherCoord } from './types';
 
@@ -67,8 +67,9 @@ export async function requestCurrentWeatherLocation(): Promise<CurrentWeatherLoc
     result.coord.countryCode = countryCode;
     const informative = data.localityInfo?.informative;
     result.coord.timezone = validTimezone(Array.isArray(informative) ? informative.find((item) => item?.description === 'time zone')?.name : undefined);
-  } catch {
-    result.notices.push('已取得裝置位置，但未能確認國家／地區；暫用 Open-Meteo 天氣資料。');
+  } catch (error) {
+    if (error instanceof WeatherRateLimit) throw error;
+    result.notices.push('未能確認地區，暫用 Open-Meteo 預報。');
   }
   if (!result.coord.timezone) {
     try {
@@ -76,7 +77,7 @@ export async function requestCurrentWeatherLocation(): Promise<CurrentWeatherLoc
       const params = new URLSearchParams({ latitude: String(lat), longitude: String(lon), timezone: 'auto', forecast_days: '1' });
       const data = await weatherRequest<{ timezone?: unknown }>(`https://api.open-meteo.com/v1/forecast?${params}`, { cache: false });
       result.coord.timezone = validTimezone(data?.timezone);
-    } catch { /* Preserve the coordinate, but callers must not guess the local date. */ }
+    } catch (error) { if (error instanceof WeatherRateLimit) throw error; }
     if (!result.coord.timezone) result.notices.push('未能判定目前位置嘅時區，請稍後重新定位。');
   }
   return result;

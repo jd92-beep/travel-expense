@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import fs from 'node:fs/promises';
+import worker from '../src/index.js';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
@@ -61,19 +61,25 @@ async function liveJson(pathname, init = {}) {
   return { path: pathname, status: response.status, data };
 }
 
-const source = await fs.readFile('src/index.js', 'utf8');
-const sourceHasMimoRoute = source.includes("url.pathname === '/mimo/json'");
+// Exercise the dynamic provider dispatcher without credentials or a provider call.
+const localMimo = await worker.fetch(new Request('https://localhost/mimo/json', {
+  method: 'POST',
+  headers: { Origin: origin, 'Content-Type': 'application/json' },
+  body: '{}',
+}), { ALLOWED_ORIGINS: origin, APP_SESSION_SECRET: 'placeholder-synthetic-preflight-only' });
+const sourceHasMimoRoute = localMimo.status === 401;
 const checks = [];
 
 checks.push({
-  name: 'source mimo route',
+  name: 'local mimo route unauthenticated guard',
+  httpStatus: localMimo.status,
   status: sourceHasMimoRoute ? 'passed' : 'failed',
 });
 
 checks.push(await run('node syntax check', 'npm', ['run', 'check']));
 checks.push(await run('worker self-test', 'npm', ['run', 'self-test']));
 checks.push(await run('wrangler deploy dry-run', 'npx', ['wrangler', 'deploy', '--dry-run', '--outdir', '/tmp/travel-expense-credential-broker-dry-run']));
-checks.push(await run('wrangler whoami', 'npx', ['wrangler', 'whoami'], { keepOutput: true }));
+checks.push(await run('wrangler whoami', 'npx', ['wrangler', 'whoami']));
 
 const health = await liveJson('/health');
 checks.push({

@@ -25,7 +25,12 @@ export default defineConfig({
       output: {
         // The live deploy gate (smoke:deploy-live) proves the broker client shipped by its
         // own credentialBroker-*.js asset; keep it a named chunk regardless of lazy-load shape.
-        manualChunks: (id: string) => (id.includes('/src/lib/credentialBroker.') ? 'credentialBroker' : undefined),
+        manualChunks(id: string) {
+          if (id.includes('/src/lib/credentialBroker.')) return 'credentialBroker';
+          // Keep React cacheable across itinerary, UI and broker-only releases.
+          if (/[/]node_modules[/](react|react-dom|scheduler)[/]/.test(id)) return 'react-runtime';
+          return undefined;
+        },
       },
     },
   },
@@ -36,6 +41,8 @@ export default defineConfig({
     },
   },
   server: {
+    // Concurrent edits must not reload a fixture halfway through a user flow.
+    ...(process.env.COMPACT_SMOKE_SAFE_MODE === '1' ? { watch: null, hmr: false } : {}),
     fs: {
       allow: [srcPath, repoRoot],
       deny: [

@@ -70,7 +70,7 @@ export function ReceiptPhotoModal({ receipt, onClose }: { receipt: Receipt; onCl
               <span style={{ fontSize: '48px', marginBottom: '12px' }}>📷</span>
               <h4 className="text-white font-bold text-lg mb-2">收據相片加載失敗</h4>
               <p className="text-white/70 text-sm mb-6 leading-relaxed">
-                Notion 嘅安全圖片連結已失效（過期1小時）。<br />請到「設定」重新同步以刷新連結！
+                Notion 圖片連結已過期。<br />請到「設定」重新同步。
               </p>
               <div className="flex items-center gap-2 flex-wrap justify-center">
                 {photoSrc && (

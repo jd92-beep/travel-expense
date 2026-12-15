@@ -92,12 +92,21 @@ html:root[data-app-theme] .journey-shell .schedule-node-reminder .schedule-stop-
 html:root[data-app-theme] .journey-shell .timeline-day-head .timeline-day-title { min-width:0; }
 html:root[data-app-theme] .journey-shell .timeline-day-head .timeline-day-title :is(h2,p,small) { overflow-wrap:anywhere; }
 html:root[data-app-theme] .journey-shell .timeline-day-head .timeline-day-status { flex-shrink:0; }
-@container (max-width:205px) {
+/* Keep a duration together; switch to stacked labels before a final 鐘
+   would be orphaned beside the source link on a narrow phone. */
+@container (max-width:235px) {
   .itinerary-route-estimate__modes { grid-template-columns:minmax(0,1fr); }
   html:root[data-app-theme] .journey-shell .itinerary-route-estimate__mode {
     flex-direction:row; justify-content:space-between; align-items:center; gap:6px;
   }
-  .itinerary-route-estimate__mode strong { white-space:normal; }
+  .itinerary-route-estimate__tile { grid-template-columns:minmax(0,1fr) 44px; }
+  html:root[data-app-theme] .journey-shell .itinerary-route-estimate__attribution { width:44px; }
+  .itinerary-route-estimate__mode strong { text-wrap:balance; }
+}
+@container (max-width:191px) {
+  html:root[data-app-theme] .journey-shell .itinerary-route-estimate__mode {
+    flex-direction:column; justify-content:center; align-items:flex-start; gap:2px;
+  }
 }
 
 

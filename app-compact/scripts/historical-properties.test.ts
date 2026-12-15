@@ -85,13 +85,18 @@ await property('older statistics include large items and newer explicit preferen
 await property('historical FX and independent fixed-rate edits', s => {
   const current = state(trip('active'));
   const code = s.pick(SUPPORTED_CURRENCIES);
-  const rate = code === 'HKD' ? 1 : s.int(1, 25000) / s.pick([10, 1000, 100000]);
-  const amount = s.int(-100000, 100000) / 100;
+  const numerator = code === 'HKD' ? 1 : s.int(1, 25000);
+  const denominator = code === 'HKD' ? 1 : s.pick([10, 1000, 100000]);
+  const rate = numerator / denominator;
+  const cents = s.int(-100000, 100000);
+  const amount = cents / 100;
   const edited = { ...current, ...fixedRatePatch(current, code, rate) };
   assert.equal(edited.rate, code === 'JPY' ? rate : current.rate);
   const receipt = row('r', 'active', { currency: code.toLowerCase(), total: amount, exchangeRate: rate, exchangeRatePinned: true });
-  const expected = code === 'HKD' ? amount : Math.round(amount / rate);
+  const roundedCents = Math.floor((2 * Math.abs(cents) * denominator + numerator) / (2 * numerator));
+  const expected = roundedCents ? Math.sign(cents) * roundedCents / 100 : 0;
   assert.equal(getReceiptHkdAmount(receipt, current), expected);
+  assert.equal(stampReceiptForTrip(edited, receipt).hkdAmount, expected);
   assert.equal(getReceiptTripAmount(receipt, edited, code), amount);
   assert.ok(Math.abs(hkdToCurrency(amountToHkd(amount, code, edited), code, edited) - amount) < 1e-8);
 });

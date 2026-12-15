@@ -356,7 +356,7 @@ test('Settings expandable cards, safe broker actions, backup, restore, and trust
   await expect(tripNameInput).toHaveValue('M10 Trip Updated');
 
   await setAccordion(page, 'AI 行程更新');
-  await page.getByPlaceholder(/下次/).fill('2026-07-10 to 2026-07-12 Seoul, arrive Hongdae 18:00, stay near Hongdae.');
+  await page.getByLabel('行程及預訂原文').fill('2026-07-10 to 2026-07-12 Seoul, arrive Hongdae 18:00, stay near Hongdae.');
   await page.getByRole('button', { name: /用已選模型分析/ }).click();
   const tripConfirm = page.getByRole('dialog', { name: '確認 AI 行程更新' });
   await expect(tripConfirm).toBeVisible();
@@ -400,9 +400,9 @@ test('Settings expandable cards, safe broker actions, backup, restore, and trust
   await picker.getByRole('radio', {name:/Muse Spark/}).check();
   await setAccordion(page, '資料管理');
   const backupSafety = page.getByLabel('Backup safety scope');
-  await expect(backupSafety).toContainText('CSV / Backup JSON 只包含目前旅程');
-  await expect(backupSafety).toContainText('Backup 不包含 API key');
-  await expect(backupSafety).toContainText('匯入 Backup 時會丟棄外部 cloud IDs');
+  await expect(backupSafety).toContainText('只匯出目前旅程');
+  await expect(backupSafety).toContainText('備份不含金鑰、憑證或登入資料');
+  await expect(backupSafety).toContainText('匯入時移除雲端 ID、同步佇列、舊旅程連結同憑證');
   const deployRecovery = page.getByLabel('Maintainer deploy recovery note');
   await expect(deployRecovery).toBeVisible();
   await expect(deployRecovery).toContainText('Maintainer deploy recovery');
@@ -603,7 +603,7 @@ test('Settings expandable cards, safe broker actions, backup, restore, and trust
 
   await setAccordion(page, '資料管理');
   await page.locator('#settings-data-panel').getByRole('button', { name: /清除裝置信任/ }).click();
-  await expect(page.getByText(/已清除此裝置信任/)).toBeVisible();
+  await expect(page.getByText(/已移除裝置信任/)).toBeVisible();
   // Trust key is removed synchronously; poll until gone (and not re-seeded by a late effect).
   await page.waitForFunction(() => localStorage.getItem('travel-expense-react:device-trust:v1') == null);
   expect(await page.evaluate(() => localStorage.getItem('travel-expense-react:device-trust:v1'))).toBeNull();
@@ -617,7 +617,7 @@ test('Settings expandable cards, safe broker actions, backup, restore, and trust
   await expect(clearLocalPreview).toContainText('1');
   await expect(clearLocalPreview).toContainText('Cloud data');
   await expect(clearLocalPreview).toContainText('Not deleted');
-  await expect(clearLocalPreview).toContainText('Backup JSON');
+  await expect(clearLocalPreview).toContainText('請先匯出 JSON，以免遺失未同步資料');
   await clearLocalPreview.getByRole('button', { name: /Cancel clear/ }).click();
   await expect(clearLocalPreview).toBeHidden();
   const storageAfterClearCancel = await page.evaluate(() => localStorage.getItem('boss-japan-tracker') || '');
@@ -1369,7 +1369,7 @@ test('Trip update AI opens a day-by-day confirmation modal and applies a long Je
   await page.goto(`${APP_ORIGIN}/travel-expense/compact/#settings`);
   await expectSettingsReady(page);
   await setAccordion(page, 'AI 行程更新');
-  await page.getByPlaceholder(/下次/).fill('Day 1｜6月13日｜到步＋西線入住｜住 Hotel Fine Jeju\nDay 3｜6月15日｜牛島＋城山日出峰\nDay 8｜6月20日｜涯月慢遊＋機場回程');
+  await page.getByLabel('行程及預訂原文').fill('Day 1｜6月13日｜到步＋西線入住｜住 Hotel Fine Jeju\nDay 3｜6月15日｜牛島＋城山日出峰\nDay 8｜6月20日｜涯月慢遊＋機場回程');
   await page.getByRole('button', { name: /用已選模型分析/ }).click();
 
   const modal = page.getByRole('dialog', { name: '確認 AI 行程更新' });
@@ -1503,8 +1503,8 @@ test('Trip update AI falls back to local parser and still opens confirmation mod
   await page.goto(`${APP_ORIGIN}/travel-expense/compact/#settings`);
   await expectSettingsReady(page);
   await setAccordion(page, 'AI 行程更新');
-  await expect(page.locator('#settings-trip-update-panel')).toContainText('使用 DeepSeek: V4.1 Flash 1017');
-  await page.getByPlaceholder(/下次/).fill(longJeju);
+  await expect(page.locator('#settings-trip-update-panel')).toContainText('由 DeepSeek: V4.1 Flash 1214 整理');
+  await page.getByLabel('行程及預訂原文').fill(longJeju);
   await page.getByRole('button', { name: /用已選模型分析/ }).click();
 
   const modal = page.getByRole('dialog', { name: '確認 AI 行程更新' });
@@ -1616,7 +1616,7 @@ test('Trip update AI extracts markdown table itinerary when providers fail', asy
   await page.goto(`${APP_ORIGIN}/travel-expense/compact/#settings`);
   await expectSettingsReady(page);
   await setAccordion(page, 'AI 行程更新');
-  await page.getByPlaceholder(/下次/).fill(markdownJeju);
+  await page.getByLabel('行程及預訂原文').fill(markdownJeju);
   await page.getByRole('button', { name: /用已選模型分析/ }).click();
 
   const modal = page.getByRole('dialog', { name: '確認 AI 行程更新' });
@@ -1803,7 +1803,7 @@ test('Exchange live confirmation failure preserves the confirmed fixed rate and 
   await panel.getByRole('tab', { name: '即時匯率', exact: true }).click();
   expect(requests).toBe(0);
   await panel.getByRole('button', { name: '確認採用即時匯率', exact: true }).click();
-  await expect(panel.getByRole('alert')).toContainText('原設定已保留');
+  await expect(panel.getByRole('alert')).toContainText('已保留原設定');
   const stored = await storedExchangeState(page);
   expect(stored.rateMode).toBe('fixed');
   expect(stored.rateTable.JPY.perHkd).toBe(19.5);

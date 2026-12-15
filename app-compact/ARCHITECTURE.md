@@ -52,7 +52,7 @@ Mobile Chrome URL
 ## AI Flow
 
 - Task categories start collapsed and show the currently selected model. Expanding a category reveals collapsed provider groups with accessible radio choices. Photo choices are filtered by image support. Direct Kimi/MiMo/Volcano choices are hidden; validated OpenRouter and OpenCode choices are available.
-- All four task defaults (photo, voice text, email, itinerary) use only DeepSeek V4.1 Flash 1017. Legacy `auto` values resolve to that same single model; valid manual choices, including Qwen3.7 Flash and free Ling, remain selectable and are preserved. Errors and quota failures stay visible without switching to another model.
+- All four task defaults (photo, voice text, email, itinerary) use only DeepSeek V4.1 Flash 1214. Legacy `auto` values resolve to that same single model; valid manual choices, including Qwen3.7 Flash and free Ling, remain selectable and are preserved. Errors and quota failures stay visible without switching to another model.
 - The broker allows 24,000 output tokens for itinerary work and rejects `finish_reason=length` before JSON repair, preventing a truncated model response from becoming an accepted partial AI itinerary.
 - Voice uses browser speech transcription followed by text extraction. Translation language persists; original names accompany translations. Unknown dates/payment stay blank, and currency cents/line totals are retained.
 - Broker keys remain private. Health checks make one exact-model request with eight output tokens; Muse Contributor uses its required 16-token minimum, approved by Boss on 2026-10-10. These limits apply to availability probes only. Native response JSON and capability validation apply to normal tasks.

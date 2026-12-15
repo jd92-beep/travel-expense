@@ -1,11 +1,11 @@
-import { itineraryLeg, itineraryReminder, itineraryRouteLegs } from '../lib/journeyTools';
+import { isMapStop, itineraryLeg, itineraryReminder, itineraryRouteLegs } from '../lib/journeyTools';
 import { ItineraryRouteEstimate } from '../components/journey/ItineraryRouteEstimate';
 import { createPortal } from 'react-dom';
 import type { CSSProperties, Dispatch, FormEvent, SetStateAction } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeftRight, ArrowDownUp, CalendarDays, Check, Bell, Home, MapPin, PencilLine, Plus, RotateCcw, Trash2, Settings } from 'lucide-react';
 import { ActionSheet, GlassCard, StatusPill, Toast } from '../components/ui';
-import { applyItineraryEdit, categoryById, compareSpotsByTime, getItinerary, getScheduleSpots, mapsUrl, safeExternalUrl, setItineraryOverride, swapItineraryDays, todayForReceipts } from '../lib/domain';
+import { applyItineraryEdit, categoryById, compareSpotsByTime, getItinerary, getScheduleSpots, itineraryMapUrl, setItineraryOverride, swapItineraryDays, todayForReceipts } from '../lib/domain';
 import { activeTrip } from '../domain/trip/normalize';
 import type { SyncEngineState, AppState, ItineraryDay, ItinerarySpot } from '../lib/types';
 import { VisualIcon } from '../components/VisualIcon';
@@ -71,7 +71,7 @@ export function Timeline({ state, setState, selectedDate, onSelectDate, scope = 
   const today = todayForReceipts(state, itinerary);
   const [calendarJump, setCalendarJump] = useState(0);
   const [showAllDays, setShowAllDays] = useState(false);
-  const [routeDate, setRouteDate] = useState('');
+  const [routeConsent, setRouteConsent] = useState('');
   const routePilot = import.meta.env.VITE_GOOGLE_MAPS_MCP_ROUTES === '1';
   const routeAccount = scope.startsWith('supabase:') ? scope.slice('supabase:'.length) : '';
   const selectedDay = itinerary.find(day => day.date === selectedDate) || itinerary.find(day => day.date === today) || itinerary[0];
@@ -375,7 +375,7 @@ export function Timeline({ state, setState, selectedDate, onSelectDate, scope = 
       {['schedule', 'calendar', 'route'].includes(plannerView) && !(pocket && plannerView === 'calendar') && <DayRail pocket={pocket} days={itinerary} selected={selectedDay?.date || ''} onSelect={jumpToDay} />}
       <div className="planner-connected-layout"><div className="planner-schedule-pane" style={{ '--day-direction': dayDirection } as CSSProperties}>
       <JourneyPlanner pocket={pocket} days={itinerary} schedule={perDayBase} calendarJump={calendarJump} selectedPlace={selectedPlace} onSelectPlace={selectPlace} state={state} setState={setState} scope={scope} view={plannerView} onViewChange={view => onPlannerView?.(view)} selectedDay={selectedDay} onSelectDay={jumpToDay} onEditSpot={(date, idx, original) => setEditing({ date, idx, original })} scheduleActions={<div className="journey-day-view-options"><button className="journey-text-action" type="button" aria-pressed={showAllDays} onClick={() => setShowAllDays(value => !value)}>{showAllDays ? '只看選定日子' : '顯示全部日子'}</button>{itinerary.some(day => day.date === today) && <button className="journey-text-action" type="button" onClick={() => selectDay(today)}>回到今日</button>}</div>} />
-      {plannerView === 'schedule' && !itinerary.length && <div className="journey-empty"><CalendarDays size={32} /><h2>未有每日行程</h2><p>匯入旅行安排，開始規劃每日路線。</p><a className="primary" href="#settings">去設定匯入行程</a></div>}
+      {plannerView === 'schedule' && !itinerary.length && <div className="journey-empty"><CalendarDays size={32} /><h2>未有每日行程</h2><p>匯入行程開始規劃。</p><a className="primary" href="#settings">去設定匯入行程</a></div>}
 
       {plannerView === 'schedule' && perDayTimeline.filter(entry => showAllDays || entry.day.date === selectedDay?.date).map(({ day, spots, rail, cursor,min,max,at,previewing }) => {
         const dayDate = new Date(`${day.date}T00:00:00`);
@@ -385,9 +385,13 @@ export function Timeline({ state, setState, selectedDate, onSelectDate, scope = 
         const dayWeekday = dayDateValid ? zhWeekdayShortFmt.format(dayDate) : '';
         const sliderTime = Math.min(max, Math.max(min, at));
         const routeLegs=itineraryRouteLegs(day,spots,nowTick);
-        const firstStop=spots.findIndex(spot=>!itineraryReminder(spot));
+        const firstStop=spots.findIndex(isMapStop);
         const displayedSelection=selectedPlace || (firstStop >= 0 ? placeIdentity(spots[firstStop],firstStop) : '');
-        const routeEnabled = routePilot && routeDate === day.date && selectedDay?.date === day.date;
+        // A date alone is neither trip identity nor consent to send a newly edited destination.
+        const routeScope = routePilot && routeAccount && selectedDay?.date === day.date
+          ? JSON.stringify([routeAccount, activeTrip(state).id, day.date, [...routeLegs.values()].map(({ origin, destination, departureTime }) => [origin, destination, departureTime])])
+          : '';
+        const routeEnabled = !!routeScope && routeConsent === routeScope;
         return (
         <div key={day.date} className="timeline-day-reveal planner-day-enter" tabIndex={pocket ? 0 : undefined} role={pocket ? 'region' : undefined} aria-label={pocket ? `第 ${day.day} 天時間軸` : undefined}>
         <GlassCard className={`timeline-day ${day.date === today ? 'today' : ''}`} data-date={day.date}>
@@ -427,8 +431,8 @@ export function Timeline({ state, setState, selectedDate, onSelectDate, scope = 
           {routePilot && routeAccount && routeLegs.size && selectedDay?.date === day.date ? <div className="itinerary-route-consent">
             <strong>車程估算</strong>
             <button className="secondary" type="button" aria-pressed={routeEnabled} onClick={()=>{
-              if (routeEnabled) setRouteDate('');
-              else if (window.confirm('開啟車程估算？本日可見路段嘅起點、終點同出發時間會送到 Google Maps。只建議用於公開地點。')) setRouteDate(day.date);
+              if (routeEnabled) setRouteConsent('');
+              else if (window.confirm('開啟車程估算？所選日期可見路段嘅起點、終點同出發時間會送到 Google Maps，建議只用公開地點。')) setRouteConsent(routeScope);
             }} aria-label={routeEnabled?'關閉本日車程估算':'開啟本日車程估算'}>{routeEnabled?'關閉估算':'開啟估算'}</button>
           </div> : null}
           <ScheduleRail stops={spots} cursor={cursor} {...rail}>
@@ -436,6 +440,7 @@ export function Timeline({ state, setState, selectedDate, onSelectDate, scope = 
               const progress = timelineProgress(day, nowPartsForZone(at, normalizeTimelineTimezone(day.timezone)), spots, idx);
               const stateLabel = timelineStateLabel(progress);
               const reminder = itineraryReminder(spot);
+              const mappable = isMapStop(spot);
               const category = categoryById(spot.type);
               const startTime = clockLabel(spot.time);
               const finishTime = endLabel(spot, day.date, day.timezone);
@@ -444,7 +449,7 @@ export function Timeline({ state, setState, selectedDate, onSelectDate, scope = 
               const stableKey = spotStableKey(day.date, spot, idx);
               const routeLeg = routeLegs.get(idx);
               return (
-              <div className="planner-stop-group" data-timed={!!startTime} style={{ '--station-color': `var(--rail-color-${idx % 4 + 1})` } as CSSProperties} key={stableKey}>{routeLeg && <ItineraryRouteEstimate leg={routeLeg} enabled={routeEnabled} accountId={routeAccount} brokerUrl={state.credentialBrokerUrl} />}<article className={`timeline-event ${progress}${displayedSelection === placeIdentity(spot, idx) && day.date === selectedDay?.date && !reminder ? ' is-selected' : ''}`} data-category={spot.type} data-reminder={reminder || undefined} data-spot-key={stableKey} key={stableKey} onClick={pocket && !reminder ? event => {
+              <div className="planner-stop-group" data-timed={!!startTime} style={{ '--station-color': `var(--rail-color-${idx % 4 + 1})` } as CSSProperties} key={stableKey}>{routeLeg && <ItineraryRouteEstimate leg={routeLeg} enabled={routeEnabled} accountId={routeAccount} brokerUrl={state.credentialBrokerUrl} />}<article className={`timeline-event ${progress}${displayedSelection === placeIdentity(spot, idx) && day.date === selectedDay?.date && mappable ? ' is-selected' : ''}`} data-category={spot.type} data-reminder={reminder || undefined} data-spot-key={stableKey} key={stableKey} onClick={pocket && mappable ? event => {
                 if (!(event.target as HTMLElement).closest('button, a')) selectPlace(day, spot, idx);
               } : undefined} onDoubleClick={pocket && canEditItinerary && spot._spotIdx >= 0 ? event => {
                 if (!(event.target as HTMLElement).closest('.timeline-route-actions')) setEditing({ date: day.date, idx: spot._spotIdx, original: spot });
@@ -452,7 +457,7 @@ export function Timeline({ state, setState, selectedDate, onSelectDate, scope = 
                 <div className="timeline-time">
                   <span><time dateTime={startTime && !startTime.startsWith('翌日') ? spot.time : undefined}>{startTime || '待定'}</time></span>
                 </div>
-                {reminder ? <span className="schedule-node-hit schedule-node-reminder" aria-hidden="true"><span className="schedule-stop-node"><Bell size={11}/></span></span> :
+                {!mappable ? <span className="schedule-node-hit schedule-node-reminder" aria-hidden="true"><span className="schedule-stop-node">{reminder && <Bell size={11}/>}</span></span> :
                 <button className="schedule-node-hit" type="button" aria-label={`選取站點：${spot.name}`}
                   aria-pressed={day.date === selectedDay?.date && displayedSelection === placeIdentity(spot, idx)}
                   onClick={() => selectPlace(day, spot, idx)}>
@@ -463,7 +468,7 @@ export function Timeline({ state, setState, selectedDate, onSelectDate, scope = 
                 <strong className="timeline-main">
                   {pocket && <span className="pocket-category">{reminder ? '提醒' : spot.type === 'sightseeing' ? '景點' : category.name}</span>}
                   <span className="timeline-title-row">
-                    {reminder ? <span className="timeline-title">{spot.name}</span> : <button type="button" className="timeline-title planner-select-place" aria-label={`在行程地圖查看 ${spot.name}`} aria-pressed={day.date === selectedDay?.date && displayedSelection === placeIdentity(spot, idx)} onClick={() => selectPlace(day, spot, idx)}>{spot.name}</button>}
+                    {!mappable ? <span className="timeline-title">{spot.name}</span> : <button type="button" className="timeline-title planner-select-place" aria-label={`在行程地圖查看 ${spot.name}`} aria-pressed={day.date === selectedDay?.date && displayedSelection === placeIdentity(spot, idx)} onClick={() => selectPlace(day, spot, idx)}>{spot.name}</button>}
                     <em className={`timeline-now timeline-state-${progress}`}>{stateLabel}</em>
                   </span>
                   {(finishTime || spot.timezone && spot.timezone !== day.timezone) && <small className="schedule-time-detail">
@@ -472,11 +477,11 @@ export function Timeline({ state, setState, selectedDate, onSelectDate, scope = 
                   {spot.note && <small>{spot.note}</small>}
                   {!reminder && spot.address && <small>{spot.address}</small>}
                 </strong>
-                {(!reminder || spot._spotIdx >= 0) && <div className="timeline-route-actions" aria-label={`Route actions for ${spot.name}`}>
+                {(mappable || spot._spotIdx >= 0) && <div className="timeline-route-actions" aria-label={`Route actions for ${spot.name}`}>
                 <ActionSheet>
-                  {!reminder && <a
+                  {mappable && <a
                     className="secondary mini"
-                    href={safeExternalUrl(spot.mapUrl, mapsUrl(spot.name, spot.address))}
+                    href={itineraryMapUrl(spot, day)}
                     target="_blank"
                     rel="noopener noreferrer"
                   >
@@ -489,7 +494,7 @@ export function Timeline({ state, setState, selectedDate, onSelectDate, scope = 
                 </div>}
                 </div>
               </article>
-              {spot.type === 'transport' && !routeLeg && ((leg) => leg && <div className="planner-between-stops"><a href={leg.href} target="_blank" rel="noopener noreferrer">{leg.origin} → {leg.destination} · 查看車程</a></div>)(itineraryLeg(spots,idx))}
+              {spot.type === 'transport' && !routeLeg && ((leg) => leg && <div className="planner-between-stops"><a href={leg.href} target="_blank" rel="noopener noreferrer">{leg.origin} → {leg.destination} · 查看車程</a></div>)(itineraryLeg(spots,idx,'transit',day))}
               {gap !== null && <div className="planner-between-stops"><span />{durationLabel(gap)} 空檔 · 可安排交通或休息</div>}
               </div>
             );})}
@@ -502,7 +507,7 @@ export function Timeline({ state, setState, selectedDate, onSelectDate, scope = 
         <small>{canEditItinerary ? '單擊預覽・雙擊編輯' : '單擊預覽'}</small>
       </footer>}
       </div>
-      {['schedule', 'calendar', 'route'].includes(plannerView) && <JourneyMap tripId={activeTrip(state).supabaseId} credentialBrokerUrl={state.credentialBrokerUrl} day={selectedDay} spots={perDayTimelineByDate.get(selectedDay?.date || '')?.spots || []} selectedPlace={selectedPlace} onSelect={(spot, index) => selectedDay && selectPlace(selectedDay, spot, index)} onEdit={spot => selectedDay && setEditing({ date: selectedDay.date, idx: spot._spotIdx, original: spot })} canEdit={canEditItinerary} />}
+      {['schedule', 'calendar', 'route'].includes(plannerView) && <JourneyMap key={JSON.stringify([scope, activeTrip(state).id])} tripId={activeTrip(state).supabaseId} credentialBrokerUrl={state.credentialBrokerUrl} day={selectedDay} spots={perDayTimelineByDate.get(selectedDay?.date || '')?.spots || []} selectedPlace={selectedPlace} onSelect={(spot, index) => selectedDay && selectPlace(selectedDay, spot, index)} onEdit={spot => selectedDay && setEditing({ date: selectedDay.date, idx: spot._spotIdx, original: spot })} canEdit={canEditItinerary} />}
       </div>
       <TripTools open={toolsOpen} onClose={onCloseTools} state={state} syncState={syncState} onView={view => onPlannerView?.(view)} onSettings={onSettings} />
       {status && <Toast tone="info">{status}</Toast>}
@@ -601,7 +606,7 @@ export function Timeline({ state, setState, selectedDate, onSelectDate, scope = 
           <div className="modal-head">
             <div>
               <h2>對調行程日</h2>
-              <p className="muted">Day {itinerary.find((d) => d.date === swapSource)?.day} 會同你揀嘅日子交換全部行程內容（日期不變）</p>
+              <p className="muted">Day {itinerary.find((d) => d.date === swapSource)?.day} 交換兩日嘅全部行程，日期不變</p>
             </div>
             <button type="button" className="icon-btn" onClick={() => setSwapSource(null)}>×</button>
           </div>

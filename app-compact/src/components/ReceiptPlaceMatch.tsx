@@ -70,7 +70,7 @@ export function ReceiptPlaceMatch({state, accountId, merchant}: {
       </button>
       {expanded && (
         <div id={panelId} className="receipt-place-match__panel">
-          <p>撳「送去 Google Maps 核對」只會將下面嘅公開店名同地點送畀 Google，唔會送收據相、金額或你影相嘅位置。</p>
+          <p>確認後只會將店名同地點送到 Google，不包括收據相、金額或拍攝位置。</p>
           <p><strong>店名：</strong>{merchant || '請先填上面嘅店名。'}</p>
           <label>城市或店舖公開地址
             <input value={locality} maxLength={160} autoComplete="off" placeholder="例如：尖沙咀，香港"
@@ -85,7 +85,7 @@ export function ReceiptPlaceMatch({state, accountId, merchant}: {
             {message && <p>{message}</p>}
             {placeId && (
               <div className="receipt-place-match__result">
-                <p>有一個建議配對，請開地圖確認係咪同一間分店。</p>
+                <p>請開地圖核對分店。</p>
                 <a href={mapsSearch(merchant, publicLocality, placeId)} target="_blank" rel="noopener noreferrer" translate="no">喺 Google Maps 查看建議地點</a>
                 <div>資料來源：<span translate="no">Google Maps</span></div>
               </div>

@@ -10,6 +10,10 @@ if (separatorIndex === -1 || separatorIndex === process.argv.length - 1) {
 }
 
 const command = process.argv.slice(separatorIndex + 1);
+// Direct invocations do not get npm's local binary PATH.
+if (command[0] === 'playwright') {
+  command.splice(0, 1, process.execPath, fileURLToPath(new URL('../node_modules/@playwright/test/cli.js', import.meta.url)));
+}
 const cloudFixtures = process.argv.slice(2, separatorIndex).includes('--cloud-fixtures');
 let smokeCache;
 const appPath = '/travel-expense/compact/';

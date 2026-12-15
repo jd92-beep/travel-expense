@@ -39,7 +39,7 @@ export function AiModelsSection({ ctx }: { ctx: SettingsContext }) {
   async function runModelScan() {
     if (modelScanProgress) return;
     if (!session) {
-      setStatus('模型掃描需要用 Google 登入並保存供應商金鑰。');
+      setStatus('掃描模型前，請用 Google 登入並儲存金鑰。');
       return;
     }
     const visibleIds = AI_MODELS.map((model) => model.id);
@@ -117,19 +117,19 @@ export function AiModelsSection({ ctx }: { ctx: SettingsContext }) {
           catch (error) { setStatus(redactedError(error)); }
           finally { setSaving(false); }
         }}>
-          <p className="muted">{session.user.email} · 用返呢個 Google 帳戶就可以喺本機重用金鑰。</p>
+          <p className="muted">{session.user.email} · 同一 Google 帳戶可在本機重用金鑰。</p>
           <label>供應商<select value={provider} disabled={saving} onChange={e=>setProvider(e.target.value as AiProvider)}>
             {['openrouter','opencode','google','kimi','mimo','volcano'].map(p=><option key={p} value={p}>{p}</option>)}
           </select></label>
           <label>{hasPersonalKey(session,provider) ? '已儲存 · 更換金鑰' : 'API key'}<input name="personalKey" type="password" autoComplete="off" maxLength={2048} required disabled={saving} /></label>
           <div className="action-row wrap"><button className="primary" disabled={saving}>{saving ? '加密中…' : '加密並儲存'}</button>
             {hasPersonalKey(session,provider) && <button type="button" className="secondary" disabled={saving} onClick={()=>{forgetPersonalKey(session,provider); refresh(n=>n+1);}}>移除本機金鑰</button>}</div>
-        </form> : <p className="muted">請用 Google 帳戶登入，再喺呢度加入你嘅供應商金鑰。</p>}
+        </form> : <p className="muted">請用 Google 登入，再加入供應商金鑰。</p>}
       </section>
       {aiScanSummary && (
         <p className="muted">
           上次掃描:{aiScanSummary.atLabel} · {aiScanSummary.ok}/{aiScanSummary.total} 個連接到
-          {aiScanSummary.hiddenCount ? ` · ${aiScanSummary.hiddenCount} 個暫時隱藏(再掃描會自動測試同恢復)` : ''}
+          {aiScanSummary.hiddenCount ? ` · ${aiScanSummary.hiddenCount} 個暫時隱藏，重新掃描可恢復` : ''}
         </p>
       )}
       <label>AI 翻譯語言

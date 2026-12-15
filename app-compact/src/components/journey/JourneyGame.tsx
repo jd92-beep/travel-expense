@@ -22,7 +22,7 @@ export function JourneyGame({ days }: { days: ItineraryDay[] }) {
   const rounds = useMemo(() => routeRounds(days), [days]);
   const [mode, setMode] = useState<'quiz' | 'route' | 'memory'>(() => days.some(day => day.quiz?.length) ? 'quiz' : 'memory');
   return <section className="journey-game" aria-label="旅途小遊戲">
-    <header className="journey-section-heading"><div><h2>旅途小遊戲</h2><p>用這趟旅程的地點與時間出題，候車時也可以離線玩。</p></div></header>
+    <header className="journey-section-heading"><div><h2>旅途小遊戲</h2><p>根據行程出題，離線都玩得。</p></div></header>
     <nav className="game-picker" aria-label="選擇小遊戲">
       {([['quiz', '行程小測驗'], ['route', '行程排排看'], ['memory', '旅途翻翻卡']] as const).map(([id, label]) =>
         <button type="button" key={id} aria-pressed={mode === id} onClick={() => setMode(id)}>{label}</button>)}
@@ -39,7 +39,7 @@ function TripQuiz({ questions }: { questions: JourneyQuestion[] }) {
   const [index, setIndex] = useState(0);
   const [choice, setChoice] = useState('');
   const [score, setScore] = useState(0);
-  if (!deck.length) return <p className="journey-empty-inline">加入有時間或地點的行程，就可以玩這趟旅程的小測驗。</p>;
+  if (!deck.length) return <p className="journey-empty-inline">加入時間或地點即可開始測驗。</p>;
   const current = deck[index];
   return <section className="trip-game-round" aria-label="行程小測驗">
     {current ? <>
@@ -60,7 +60,7 @@ function RouteGame({ rounds }: { rounds: ReturnType<typeof routeRounds> }) {
   const [hint, setHint] = useState('');
   const round = rounds[roundIndex];
   const options = useMemo(() => round ? shuffle(round.stops) : [], [round]);
-  if (!round) return <p className="journey-empty-inline">同一日至少有兩個不同時間、同一時區的地點，就可以排列當日路線。</p>;
+  if (!round) return <p className="journey-empty-inline">同日同時區至少要有兩個不同時間嘅站點。</p>;
   const done = picked === round.stops.length;
   return <section className="trip-game-round" aria-label="行程排排看">
     <p className="game-progress">{round.date} · {round.region} · {picked} / {round.stops.length} 站</p>

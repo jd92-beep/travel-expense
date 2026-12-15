@@ -5,6 +5,7 @@ import { displayStore, getPersons, getReceiptHkdAmount, receiptRegion } from './
 import { getDirectNotionToken } from './storage';
 import { isReceiptTombstoned } from './syncMerge';
 import { currentSupabaseUserEmail } from './supabase';
+import { isSignedStorageUrl } from './sanitizeState';
 
 export function hasDirectNotionToken(): boolean {
   if (typeof window === 'undefined') return false;
@@ -1155,8 +1156,14 @@ export async function pushReceipt(state: AppState, receipt: Receipt): Promise<Re
   const activeDb = getActiveNotionDb(notionState);
   if (!activeDb) return receipt;
 
+  // Storage links are short-lived bearer capabilities, not public Notion assets.
+  // Keep the local preview, but never put the link in a property or image block.
+  const localPhotoUrl = receipt.photoUrl;
+  receipt = { ...receipt, photoUrl: isSignedStorageUrl(localPhotoUrl) ? undefined : localPhotoUrl };
+  const schema = await ensureWritableSchema(notionState);
+  const fileColumn = schemaCache?.propertyTypes?.[propName(schema, 'photoUrl')] === 'files';
   // 1. Upload photo to Notion native storage first if we have a local thumb and haven't uploaded yet.
-  if (receipt.photoThumb && !receipt.notionFileUploadId && !receipt.photoUrl) {
+  if (fileColumn && receipt.photoThumb && !receipt.notionFileUploadId && !receipt.photoUrl) {
     try {
       const safeName = (receipt.store || 'receipt').replace(/[\\/:*?"<>|]/g, '_').slice(0, 40);
       const filename = `${safeName}_${receipt.date || 'nodate'}.jpg`;
@@ -1170,7 +1177,6 @@ export async function pushReceipt(state: AppState, receipt: Receipt): Promise<Re
     }
   }
 
-  const schema = await ensureWritableSchema(notionState);
   const properties = buildProps(notionState, receipt, schema);
   const sourceId = receipt.sourceId || receipt.id;
   let pageId: string | null | undefined = receipt.notionPageId;
@@ -1184,11 +1190,12 @@ export async function pushReceipt(state: AppState, receipt: Receipt): Promise<Re
     }
   }
 
-  if (!pageId) pageId = await findPageBySourceId(notionState, schema, sourceId, receipt.tripId).catch(() => null);
-
-  if (pageId) {
-    await notionFetch(notionState, `/pages/${pageId}`, { method: 'PATCH', body: JSON.stringify({ properties }) });
-  } else {
+  if (!pageId) {
+    // A failed lookup is not proof of absence. Retry rather than creating a duplicate.
+    pageId = await findPageBySourceId(notionState, schema, sourceId, receipt.tripId);
+    if (pageId) await notionFetch(notionState, `/pages/${pageId}`, { method: 'PATCH', body: JSON.stringify({ properties }) });
+  }
+  if (!pageId) {
     const page = await notionFetch<{ id: string }>(notionState, '/pages', {
       method: 'POST',
       body: JSON.stringify({ parent: { database_id: activeDb }, properties }),
@@ -1199,7 +1206,7 @@ export async function pushReceipt(state: AppState, receipt: Receipt): Promise<Re
   receipt.notionPageId = pageId || undefined;
 
   // 2. Append Image Block to Page Body for direct visualization in Notion App
-  if (pageId) {
+  if (pageId && !receipt._photoBodyBlockAdded && (receipt.photoThumb || receipt.photoUrl)) {
     let alreadyHasImageBlock = false;
     try {
       const existingBlocks = await notionFetch<{ results?: Array<{ type?: string }> }>(notionState, `/blocks/${pageId}/children?page_size=100`, { method: 'GET' });
@@ -1247,7 +1254,7 @@ export async function pushReceipt(state: AppState, receipt: Receipt): Promise<Re
     }
   }
 
-  return receipt;
+  return { ...receipt, photoUrl: localPhotoUrl };
 }
 
 export async function pushTripPage(state: AppState, trip: TripProfile): Promise<TripProfile> {
@@ -1320,7 +1327,7 @@ export async function pushTripPage(state: AppState, trip: TripProfile): Promise<
     }
   }
 
-  if (!pageId) pageId = await findPageBySourceId(tempState, schema, sourceId).catch(() => null);
+  if (!pageId) pageId = await findPageBySourceId(tempState, schema, sourceId);
 
   if (pageId) {
     await notionFetch(tempState, `/pages/${pageId}`, { method: 'PATCH', body: JSON.stringify({ properties }) });
@@ -1603,7 +1610,7 @@ export async function archiveReceipt(state: AppState, receipt: Receipt) {
   const activeDb = getActiveNotionDb(notionState);
   if (!activeDb) return;
   const schema = await ensureWritableSchema(notionState);
-  const pageId = receipt.notionPageId || await findPageBySourceId(notionState, schema, receipt.sourceId || receipt.id, receipt.tripId).catch(() => null);
+  const pageId = receipt.notionPageId || await findPageBySourceId(notionState, schema, receipt.sourceId || receipt.id, receipt.tripId);
   if (!pageId) return;
   await notionFetch(notionState, `/pages/${pageId}`, { method: 'PATCH', body: JSON.stringify({ archived: true }) });
 }

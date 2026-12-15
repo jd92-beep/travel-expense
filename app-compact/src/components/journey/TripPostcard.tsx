@@ -10,7 +10,7 @@ export function TripPostcard({tripId, date, credentialBrokerUrl}: {tripId?: stri
   const pending = useRef(false);
   const hint = !session ? '用 Google 登入後可生成旅程明信片。' : !hasPersonalKey(session,'openrouter') ? '請先喺設定儲存個人 OpenRouter 金鑰。' : !tripId ? '請先同步行程。' : '';
   return <details className="trip-postcard"><summary>旅程明信片</summary>
-    <p>{hint || '用呢一日已同步嘅地點畫一張 1K 明信片。每張約 US$0.009，由你嘅 OpenRouter 帳戶支付。'}</p>
+    <p>{hint || '用已同步嘅地點生成 1K 明信片。每張約 US$0.009，由你嘅 OpenRouter 帳戶支付。'}</p>
     <button type="button" className="secondary" disabled={!!hint || busy} onClick={async () => {
       if (!tripId || pending.current || hint) return;
       pending.current = true; setBusy(true); setMessage('');

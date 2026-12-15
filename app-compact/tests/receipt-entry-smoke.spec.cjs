@@ -125,8 +125,13 @@ test('saved rates survive non-monetary edits, amount correction refreshes HKD, c
   await editor.getByLabel('貨幣', { exact: true }).selectOption('USD');
   await editor.getByLabel('金額', { exact: true }).fill('12.34');
   await editor.getByRole('button', { name: '儲存', exact: true }).click();
-  // Existing HKD snapshots round to whole dollars: 12.34 / 0.128 = 96.40625 -> 96.
-  expect((await saved(page)).receipts.find(r => r.id === savedCafe.id)).toMatchObject({ total: 12.34, originalAmount: 12.34, currency: 'USD', originalCurrency: 'USD', exchangeRate: 0.128, hkdAmount: 96, sourceId: savedCafe.sourceId, tripId: savedCafe.tripId });
+  // New monetary edits keep cents: 12.34 / 0.128 = 96.40625 -> 96.41.
+  expect((await saved(page)).receipts.find(r => r.id === savedCafe.id)).toMatchObject({ total: 12.34, originalAmount: 12.34, currency: 'USD', originalCurrency: 'USD', exchangeRate: 0.128, hkdAmount: 96.41, sourceId: savedCafe.sourceId, tripId: savedCafe.tripId });
+  await page.reload();
+  await page.getByLabel('搜尋紀錄').fill('96.41');
+  await expect(page.locator('.history-ledger-amount strong')).toHaveText('US$12.34');
+  await expect(page.locator('.history-ledger-amount small')).toHaveText('HKD $96.41');
+  await expect(page.locator('.history-day-subtotal strong')).toHaveText('¥1,928.2 · HKD $96.41');
 });
 
 for (const viewport of [{ width: 320, height: 640 }, { width: 390, height: 844 }, { width: 1280, height: 900 }]) {
@@ -301,4 +306,38 @@ test('photo preview closes back to the editor and read-only records keep disable
     expect(await editor.evaluate(e => e.contains(document.activeElement) && !document.activeElement.matches(':disabled'))).toBe(true);
   }
   expect((await saved(page)).receipts.find(r => r.id === savedCafe.id)).toMatchObject({ total: 680, hkdAmount: 68, sourceId: savedCafe.sourceId });
+});
+
+test('ledger rows stay separated through narrow scrolling and resizes', async ({ page }, info) => {
+  const list = [33.33, 54.45, 247.5, 9999999.99].map((total, i) => ({
+    ...savedCafe, id: 'bill-' + i, sourceId: 'local-' + i, supabaseId: undefined, store: '京都駅・珈琲店 ' + i,
+    originalAmount: total, total, hkdAmount: total / 10,
+  }));
+  await seed(page, list);
+  await page.getByLabel('主要分頁').getByRole('button', { name: '紀錄', exact: true }).click();
+  const rows = page.locator('.history-ledger-row');
+  await expect(rows).toHaveCount(4);
+  for (const width of [320, 412, 320]) {
+    await page.setViewportSize({ width, height: width === 320 ? 580 : 824 });
+    await rows.last().scrollIntoViewIfNeeded();
+    // Minification can change which backdrop property survives. Check the
+    // built WebView too: nonintersecting DOM boxes alone missed ghost tiles.
+    await expect(page.locator('.history-expandable-group')).toHaveCSS('backdrop-filter', 'none');
+    await expect(page.locator('.history-filter-deck')).toHaveCSS('position', 'static');
+    const clean = await page.evaluate(() => {
+      const rect = el => el.getBoundingClientRect();
+      const title = document.querySelector('.history-date-title h2');
+      return title.scrollWidth <= title.clientWidth + 1 &&
+        rect(document.querySelector('.history-filter-deck')).bottom <= rect(title).top &&
+        [...document.querySelectorAll('.history-ledger-row')].every((row, i, list) => {
+          const amount = row.querySelector('.history-ledger-amount');
+          return getComputedStyle(row).contentVisibility === 'visible'
+            && (!i || rect(list[i - 1]).bottom <= rect(row).top + 1)
+            && rect(row.querySelector('.history-ledger-main')).right <= rect(amount).left
+            && amount.scrollWidth <= amount.clientWidth + 1;
+        });
+    });
+    expect(clean).toBe(true);
+  }
+  await page.screenshot({ path: info.outputPath('narrow-ledger-after-resize.png') });
 });

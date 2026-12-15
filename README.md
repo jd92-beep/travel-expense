@@ -60,7 +60,7 @@ The packing checklist uses the same fixed 52-item template in every theme. AI it
 
 In **設定 → AI 模型選擇**, expand a task category, then a provider, to choose a model. The category header shows the current model without expanding it.
 
-- **Default for photos, voice text, email and itinerary:** DeepSeek V4.1 Flash 1017.
+- **Default for photos, voice text, email and itinerary:** DeepSeek V4.1 Flash 1214.
 - Qwen3.7 Flash and free models such as Ling 3.2 Flash remain selectable for each supported task.
 - Each request uses only its default or explicitly selected model and shows failures. HTTP `429`, quota and daily-limit errors stop the request.
 - Availability tests use the exact selected model, no fallback, and an eight-output-token budget; Muse Contributor requires 16 tokens. Normal task budgets are separate.

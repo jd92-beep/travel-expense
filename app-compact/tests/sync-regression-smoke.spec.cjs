@@ -576,8 +576,11 @@ test('successful stale trip push retains newer local content and applies the Sup
   expect(tripPosts).toHaveLength(2);
 });
 
-test('successful stale receipt push retains newer local content and applies the Supabase identity', async ({ page }) => {
+for (const conflict of [false, true]) test(conflict
+  ? '40001 followed by a newer pull retains the receipt draft until explicit resolution'
+  : 'successful stale receipt push retains newer local content and applies the Supabase identity', async ({ page }) => {
   const tripUuid = '33333333-3333-4333-8333-333333333333';
+  let receiptWrites = 0, receiptReads = 0;
   const receiptUuid = '55555555-5555-4555-8555-555555555555';
   const now = Date.now();
   const serverTrip = {
@@ -653,7 +656,17 @@ test('successful stale receipt push retains newer local content and applies the 
     const table = url.pathname.split('/').pop();
     const method = route.request().method();
     if (table === 'upsert_shared_trip_receipt' && method === 'POST') {
+      receiptWrites++;
+      if (conflict) {
+        await route.fulfill({ status: 409, json: { code: '40001', message: 'Concurrent update' } });
+        return;
+      }
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(serverReceipt) });
+      return;
+    }
+    if (conflict && table === 'receipts' && method === 'GET') {
+      receiptReads++;
+      await route.fulfill({ json: [{ ...serverReceipt, version: 7, store: 'Different device', updated_at: new Date(now + 10_000).toISOString() }] });
       return;
     }
     if (table === 'trips' && method === 'GET') {
@@ -694,6 +707,24 @@ test('successful stale receipt push retains newer local content and applies the 
   }, { session: sessionPayload(), key: scopedStorageKey, now, tripUuid });
 
   await page.goto(`${APP_ORIGIN}/travel-expense/compact/`);
+  if (conflict) {
+    await expect.poll(() => page.evaluate((key) => {
+      const state = JSON.parse(localStorage.getItem(key) || '{}');
+      const receipt = state.receipts?.find((entry) => entry.id === 'receipt_identity');
+      const item = state.syncQueue?.find((entry) => entry.entityId === 'receipt_identity');
+      return [receipt?.store, receipt?.version, receipt?.supabaseId, item?.status, item?.payload?.conflictVersion];
+    }, scopedStorageKey)).toEqual(['Newer local store', 1, receiptUuid, 'error', 7]);
+    const banner = page.locator('.sync-problem-notice');
+    await expect(banner).toContainText('版本有衝突');
+    const reads = receiptReads;
+    await banner.getByRole('button', {name:'手動重試'}).click();
+    await expect.poll(() => receiptReads).toBeGreaterThan(reads);
+    await expect(banner).toContainText('版本有衝突');
+    expect(receiptWrites).toBe(1);
+    const failed = await page.evaluate(key => JSON.parse(localStorage.getItem(key)).syncQueue.find(item => item.entityId === 'receipt_identity'), scopedStorageKey);
+    expect([failed.status, failed.attempts, failed.payload.conflictVersion]).toEqual(['error', 1, 7]);
+    return;
+  }
   await expect.poll(async () => page.evaluate((key) => {
     const state = JSON.parse(localStorage.getItem(key) || '{}');
     const receipt = state.receipts?.find((entry) => entry.id === 'receipt_identity');
@@ -804,6 +835,8 @@ test('photo upload abort becomes terminal after three retries', async ({ page })
   const tripUuid = '11111111-1111-4111-8111-111111111111';
   const receiptUuid = '22222222-2222-4222-8222-222222222222';
   let uploadAttempts = 0;
+  let receiptWrites = 0;
+  let storedPhoto;
   let manualUploadInFlight = false;
   let pullOverlappedManualUpload = false;
   const now = Date.now();
@@ -887,10 +920,13 @@ test('photo upload abort becomes terminal after three retries', async ({ page })
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ Key: 'receipt-photos/upload-cut.jpg' }) });
   });
   await page.route('https://test-travel-expense.supabase.co/storage/v1/object/sign/**', async (route) => {
+    const paths = route.request().postDataJSON()?.paths;
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ signedURL: '/object/sign/receipt-photos/upload-cut.jpg?token=test' }),
+      body: JSON.stringify(paths
+        ? paths.map((path) => ({ path, signedURL: '/object/sign/receipt-photos/' + path + '?token=test' }))
+        : { signedURL: '/object/sign/receipt-photos/upload-cut.jpg?token=test' }),
     });
   });
   await page.route('https://test-travel-expense.supabase.co/rest/v1/**', async (route) => {
@@ -902,6 +938,10 @@ test('photo upload abort becomes terminal after three retries', async ({ page })
     const body = route.request().postDataJSON?.() || {};
     const response = (value) => JSON.stringify(single ? value : [value]);
     if (table === 'upsert_shared_trip_receipt' && method === 'POST') {
+      // The real RPC advances updated_at and version on every accepted edit.
+      receiptWrites++;
+      serverReceipt.updated_at = new Date(now + receiptWrites * 1000).toISOString();
+      serverReceipt.version++;
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
@@ -918,7 +958,12 @@ test('photo upload abort becomes terminal after three retries', async ({ page })
       return;
     }
     if (table === 'receipt_photos' && method === 'POST') {
+      storedPhoto = body;
       await route.fulfill({ status: 201, contentType: 'application/json', body: response(body) });
+      return;
+    }
+    if (table === 'receipt_photos' && method === 'GET') {
+      await route.fulfill({ json: storedPhoto ? [storedPhoto] : [] });
       return;
     }
     if (table === 'profiles' && method === 'GET') {
@@ -1003,6 +1048,7 @@ test('photo upload abort becomes terminal after three retries', async ({ page })
   }, scopedStorageKey)).toEqual([
     expect.objectContaining({ status: 'error', attempts: 3, error: expect.any(String) }),
   ]);
+  expect(receiptWrites).toBe(1);
   await page.getByRole('button', { name: '手動重試' }).click();
   await expect.poll(() => uploadAttempts).toBe(4);
   await expect.poll(async () => page.evaluate((key) => {
@@ -1015,4 +1061,5 @@ test('photo upload abort becomes terminal after three retries', async ({ page })
     };
   }, scopedStorageKey)).toEqual({ queue: [], photoSynced: true, photoAttempts: 0 });
   expect(pullOverlappedManualUpload).toBe(false);
+  expect(receiptWrites).toBe(1);
 });

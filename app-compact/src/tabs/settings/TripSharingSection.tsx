@@ -91,11 +91,11 @@ export function TripSharingSection({ ctx, sharingSession }: { ctx: SettingsConte
       return;
     }
     if (!cloudSyncAvailable || !sharingSession) {
-      setStatus('旅程共享需要先登入 Supabase。');
+      setStatus('登入後即可共享旅程。');
       return;
     }
     if (!canManageTripSharing) {
-      setStatus('只有 owner/admin 可以邀請新成員。');
+      setStatus('只有擁有者或管理員可邀請成員。');
       return;
     }
     const draft: TripSharingInviteDraft = {
@@ -127,17 +127,17 @@ export function TripSharingSection({ ctx, sharingSession }: { ctx: SettingsConte
       setSharingInviteName('');
       setSharingInviteRole('editor');
       setSharingInvitePerson(true);
-      return link ? `已建立 ${invite.email} 邀請；可複製 invite link。` : `已建立 ${invite.email} 邀請。`;
+      return link ? `已建立 ${invite.email} 邀請，可複製連結。` : `已建立 ${invite.email} 邀請。`;
     });
   }
 
   async function regenerateSharingInviteLink(invite: TripInviteSummary) {
     if (!cloudSyncAvailable || !sharingSession) {
-      setStatus('旅程共享需要先登入 Supabase。');
+      setStatus('登入後即可共享旅程。');
       return;
     }
     if (!canManageTripSharing) {
-      setStatus('只有 owner/admin 可以管理邀請。');
+      setStatus('只有擁有者或管理員可管理邀請。');
       return;
     }
     await run('重新產生邀請連結', async () => {
@@ -212,7 +212,7 @@ export function TripSharingSection({ ctx, sharingSession }: { ctx: SettingsConte
       setStatus('請先登入 Supabase。');
       return;
     }
-    if (!window.confirm(`確定移除 ${label || 'this member'}？對方會即時失去此旅程存取權，但歷史記帳仍會保留。`)) return;
+    if (!window.confirm(`確定移除 ${label || 'this member'}？對方會即時失去存取權，過往記帳會保留。`)) return;
     await run('移除旅程成員', async () => {
       await removeSupabaseTripMember(sharingSession, currentTrip, userId);
       patchCurrentTripSharing((sharing) => {
@@ -233,7 +233,7 @@ export function TripSharingSection({ ctx, sharingSession }: { ctx: SettingsConte
       setStatus('請先登入 Supabase。');
       return;
     }
-    if (!window.confirm(`確定退出「${currentTrip.name}」？你會即時失去呢個旅程嘅存取權；已同步嘅記帳會保留喺旅程入面。`)) return;
+    if (!window.confirm(`確定退出「${currentTrip.name}」？你會即時失去存取權，已同步嘅記帳會保留。`)) return;
     await run('退出旅程', async () => {
       await leaveSupabaseTrip(sharingSession, currentTrip);
       const leftTripId = currentTrip.id;
@@ -299,15 +299,15 @@ export function TripSharingSection({ ctx, sharingSession }: { ctx: SettingsConte
     >
       <div className="mini-list">
         <span>目前角色：{tripSharing.role}</span>
-        <span>{cloudSyncAvailable ? '已登入雲端，可以邀請朋友一齊記帳。' : '登入雲端帳號之後就可以邀請朋友。'}</span>
-        <span>{canManageTripSharing ? '你可以邀請、撤回邀請、管理成員角色。' : '你可以查看共享狀態；只有 owner/admin 可以管理成員。'}</span>
+        <span>{cloudSyncAvailable ? '可邀請旅伴一齊記帳。' : '登入後即可邀請旅伴。'}</span>
+        <span>{canManageTripSharing ? '可管理邀請同成員角色。' : '只有擁有者或管理員可管理成員。'}</span>
       </div>
 
       <GlassCard className="settings-account-card">
         <div className="settings-account-copy">
           <span className="eyebrow">邀請朋友</span>
           <strong>新增共享成員</strong>
-          <small>Editor 可以新增自己嘅 expense；Viewer 只可查看共享帳簿。</small>
+          <small>編輯者可新增自己嘅開支，檢視者只可查閱。</small>
         </div>
         <div className="form-grid">
           <label>Email
@@ -420,7 +420,7 @@ export function TripSharingSection({ ctx, sharingSession }: { ctx: SettingsConte
             </span>
           );
         })}
-        {!sharingMembers.length && <span>登入並 pull cloud 後會顯示成員列表。</span>}
+        {!sharingMembers.length && <span>登入並同步後即可查看成員。</span>}
       </div>
 
       {tripSharing.isShared && tripSharing.role !== 'owner' && (

@@ -1,14 +1,16 @@
 import { serializeLineItems } from './receiptItems';
 import { packingSuggestions, dayQuestions } from './journeyActivities';
 import type { TravelTask } from './credentialBroker';
-import { activeTrip, normalizeItinerary, normalizeTripIntelligence, tripFromLegacyState } from '../domain/trip/normalize';
+import { activeTrip, normalizeItinerary, normalizeTripIntelligence } from '../domain/trip/normalize';
+import { cleanItinerarySource, isTripDate, isTripName } from '../domain/trip/itineraryInput';
 import { resolveTripContext } from '../domain/trip/context';
 import { brokerAiJson, redactedError } from './credentialBroker';
 import { DEFAULT_AI_MODEL_ID, DEFAULT_GOOGLE_BACKUP_MODEL, AI_MODELS } from './constants';
 // @ts-expect-error TS5097: Node's strip-types runner needs the extension.
 import { resolveCatalogAiModelId } from './providerCatalog.ts';
 import type { AppState, CategoryId, ItineraryDay, PaymentId, Receipt, ReceiptLineItem, TripDraft, TripExtractionReport, TripIntelligence, TripProfile } from './types';
-import { compressPhoto, prepareForOCR } from './domain';
+import { validateItinerary } from './domain';
+import { prepareScan } from './receiptImage';
 import { isCurrencyCode, SUPPORTED_CURRENCIES } from './currency';
 
 
@@ -139,12 +141,8 @@ function parseLineItems(raw: unknown): ReceiptLineItem[] {
   return items;
 }
 
-function slug(value: string): string {
-  return String(value || '')
-    .toLowerCase()
-    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, '_')
-    .replace(/^_+|_+$/g, '')
-    .slice(0, 40) || 'trip';
+function ignoredSourceWarning(count: number) {
+  return '已略過 ' + count + ' 項廣告、無關內容或空白地點。請核對行程。';
 }
 
 function validCategory(value: unknown): CategoryId {
@@ -358,18 +356,6 @@ export function heuristicReceiptFromText(text: string, state: AppState): Receipt
   };
 }
 
-export async function fileToBase64(file: File): Promise<{ base64: string; mime: string }> {
-  const dataUrl = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(reader.error || new Error('讀取圖片失敗'));
-    reader.readAsDataURL(file);
-  });
-  const [, meta = '', body = ''] = dataUrl.match(/^data:([^;]+);base64,(.*)$/) || [];
-  if (!body) throw new Error('無法將圖片轉換為 base64：data URL 格式不符預期');
-  return { base64: body, mime: meta || file.type || 'image/jpeg' };
-}
-
 interface ModelAttempt {
   provider: 'kimi' | 'google' | 'mimo' | 'volcano' | 'openrouter' | 'opencode';
   model?: string;
@@ -380,7 +366,7 @@ const TRIP_PRIMARY_TIMEOUT_MS = 15_000;
 const TRIP_FALLBACK_TIMEOUT_MS = 12_000;
 const TRIP_NO_LOCAL_TIMEOUT_MS = 30_000;
 
-function isQuotaOrRateLimitError(error: unknown): boolean {
+export function isQuotaOrRateLimitError(error: unknown): boolean {
   const status = Number((error as { status?: unknown } | null | undefined)?.status);
   if (status === 429) return true;
   const message = error instanceof Error ? error.message : String(error || '');
@@ -392,9 +378,18 @@ function isBrokerRouteUnavailable(error: unknown): boolean {
   return /(?:\b404\b|not found|route|endpoint|Network error)/i.test(message);
 }
 
+function hasTravelPlan(day: ItineraryDay): boolean {
+  return isTripName(day?.lodging?.name) || (Array.isArray(day?.spots) && day.spots.some(spot => isTripName(spot?.name)));
+}
+
 export function hasUsefulTripItinerary(draft: TripDraft): boolean {
-  return Array.isArray(draft.trip.itinerary)
-    && draft.trip.itinerary.some(day => day.lodging?.name?.trim() || day.spots.some(spot => String(spot.name || '').trim()) || day.packing?.length || day.quiz?.length);
+  return Array.isArray(draft.trip.itinerary) && draft.trip.itinerary.some(hasTravelPlan);
+}
+
+function missingPlannedDates(extracted: unknown, current: ItineraryDay[] = []): boolean {
+  if (!Array.isArray(extracted)) return false;
+  const planned = new Set(extracted.filter(hasTravelPlan).map(day => day.date));
+  return current.some(day => (day.spots?.length || day.lodging?.name) && !planned.has(day.date));
 }
 
 function configuredTripAttemptTimeoutMs(): number | null {
@@ -477,7 +472,7 @@ const ENGLISH_MONTHS: Record<string, string> = {
 };
 
 function normalizeTripInputText(text: string): string {
-  return String(text || '')
+  return toHalfWidthDigits(String(text || ''))
     .replace(/<\/(tr|div|p|li|h[1-6])>/gi, '\n')
     .replace(/<\/td>/gi, ' | ')
     .replace(/<br\s*\/?>/gi, '\n')
@@ -530,11 +525,12 @@ function splitTimeRange(raw: string): { start: string; end: string } {
 }
 
 function classifyTripSpot(name: string): ItineraryDay['spots'][number]['type'] {
-  if (/航班|flight\s*#?\w*|airline|\b(NH|CX|JL|OZ|KE|BR|CI|TR|SQ|UA|AA|BA|AF|LH)\s?\d{2,4}\b|起飛|抵達|boarding|gate\s*\d/i.test(name)) return 'flight';
-  if (/機場|airport|還車|租車|check-?in|check\s*out|退房|出發|回到|開車|搭船|船票|港|地鐵|metro|jr\s|巴士|bus|taxi|的士|uber|train|rail|shinkansen|新幹線/i.test(name)) return 'transport';
-  if (/hotel|resort|酒店|住宿|inn|民宿|旅館|hostel|check-?in|入住/i.test(name)) return 'lodging';
-  if (/午餐|晚餐|早餐|早午餐|下午茶|宵夜|cafe|coffee|restaurant|市場|麵|飯|甜點|bakery|lunch|dinner|breakfast|brunch|eat|food|拉麵|壽司|烤肉|食堂|居酒屋/i.test(name)) return 'food';
-  if (/mart|shopping|購物|免稅|手信|街|小店|market|shop|souvenir|outlet|mall|藥妝|唐吉訶德|donki/i.test(name)) return 'shopping';
+  if (/航班|\b(?:flight|airline)s?\b|\b[A-Z][A-Z0-9]\s?\d{2,4}\b.*(?:→|->|離港|抵達)|\b(NH|CX|JL|OZ|KE|BR|CI|TR|SQ|UA|AA|BA|AF|LH)\s?\d{2,4}\b|起飛|boarding|gate\s*\d/i.test(name)) return 'flight';
+  if (/hotel|resort|酒店|住宿|\binn\b|民宿|旅館|hostel|入住|退房/i.test(name)) return 'lodging';
+  if (/機場|airport|還車|租車|出發|回到|開車|搭船|船票|碼頭|地鐵|metro|\b(?:jr|ktx)\b|巴士|的士|\b(?:bus|taxi|uber|train|rail|railway|shinkansen)\b|新幹線/i.test(name)) return 'transport';
+  if (/check[ -]?(?:in|out)\b/i.test(name)) return 'lodging';
+  if (/午餐|晚餐|早餐|早午餐|下午茶|宵夜|cafe|coffee|restaurant|市場|麵|飯|甜點|bakery|lunch|dinner|breakfast|brunch|\beat\b|food|拉麵|壽司|烤肉|食堂|居酒屋/i.test(name)) return 'food';
+  if (/mart|shopping|購物|免稅|手信|街|小店|market|\bshop\b|souvenir|outlet|\bmall\b|藥妝|唐吉訶德|donki/i.test(name)) return 'shopping';
   if (/ticket|門票|入場|admission/i.test(name)) return 'ticket';
   if (/tour|導覽|一日遊|day\s*tour/i.test(name)) return 'localtour';
   if (/park|museum|瀑布|山|海岸|沙灘|公園|水族館|自然|castle|temple|shrine|garden|peak|island|城|寺|神社|展望|viewpoint|美術館|博物館/i.test(name)) return 'sightseeing';
@@ -548,10 +544,12 @@ interface LocalDayHeader {
   tail: string;
 }
 
-export function collectLocalDayHeaders(text: string, year: string): LocalDayHeader[] {
+export function collectLocalDayHeaders(text: string, year: string, tripStart = year + '-01-01'): LocalDayHeader[] {
   const headers: LocalDayHeader[] = [];
-  const push = (index: number | undefined, dayNo: string, date: string, tail: string) => {
+  const inferredYear = new Set<number>();
+  const push = (index: number | undefined, dayNo: string, date: string, tail: string, implicitYear = false) => {
     if (index == null) return;
+    if (implicitYear && date) inferredYear.add(index);
     // Normalize "10" → 10; Chinese numerals handled separately below.
     headers.push({ index, dayNo: Number(dayNo) || headers.length + 1, date, tail: String(tail || '') });
   };
@@ -560,14 +558,14 @@ export function collectLocalDayHeaders(text: string, year: string): LocalDayHead
   // Use [ \t] not \s* so a following newline cannot swallow the next day header.
   const dayWithOptionalDate = /(?:^|\n)[ \t]*#{0,6}[ \t]*(?:Day|D)[ \t]*(\d{1,2})[ \t]*(?:[｜|:\-–—.]?[ \t]*)?(?:(20\d{2})[年\/.-][ \t]*)?(\d{1,2})[ \t]*(?:月|\/|-)[ \t]*(\d{1,2})[ \t]*(?:日)?([^\n]*)/gi;
   for (const match of text.matchAll(dayWithOptionalDate)) {
-    push(match.index, match[1], dateFromMonthDay(match[3], match[4], match[2] || year), match[5] || '');
+    push(match.index, match[1], dateFromMonthDay(match[3], match[4], match[2] || year), match[5] || '', !match[2]);
   }
   const chineseDay = /(?:^|\n)[ \t]*#{0,6}[ \t]*(?:第[ \t]*(\d{1,2})[ \t]*(?:天|日))[ \t]*(?:[｜|:\-–—][ \t]*)?(?:(20\d{2})[年\/.-][ \t]*)?(\d{1,2})?[ \t]*(?:月|\/|-)?[ \t]*(\d{1,2})?[ \t]*(?:日)?([^\n]*)/gi;
   for (const match of text.matchAll(chineseDay)) {
     const date = match[3] && match[4]
       ? dateFromMonthDay(match[3], match[4], match[2] || year)
       : '';
-    push(match.index, match[1], date, match[5] || '');
+    push(match.index, match[1], date, match[5] || '', !match[2]);
   }
   // English Day 1 – Jun 13, 2026
   const english = /(?:^|\n)[ \t]*#{0,6}[ \t]*(?:Day|D)[ \t]*(\d{1,2})[ \t]*[-–—:｜|]?[ \t]*([A-Za-z]{3,9})[ \t]+(\d{1,2}),?[ \t]*(20\d{2})([^\n]*)/gi;
@@ -575,18 +573,22 @@ export function collectLocalDayHeaders(text: string, year: string): LocalDayHead
     const month = ENGLISH_MONTHS[String(match[2] || '').toLowerCase()];
     if (month) push(match.index, match[1], `${match[4]}-${month}-${String(match[3]).padStart(2, '0')}`, match[5] || '');
   }
+  // Undated "Day 2" is relative to the trip start or another explicitly dated day.
+  for (const match of text.matchAll(/(?:^|\n)[ \t]*#{0,6}[ \t]*(?:Day|D)[ \t]*(\d{1,2})(?!\d)[ \t]*[：:\-–—｜|]?[ \t]*([^\n]*)/gi)) {
+    if (!headers.some(header => header.index === match.index)) push(match.index, match[1], '', match[2] || '');
+  }
   // Date-only headers (no "Day N"): 2026-07-10 / 2026年7月10日 / 7月10日 / Jul 10 2026 / 7/10/2026
-  const isoDate = /(?:^|\n)[ \t]*#{0,6}[ \t]*(20\d{2})-(\d{1,2})-(\d{1,2})(?:[ \t]*[｜|:\-–—][ \t]*([^\n]+))?/g;
+  const isoDate = /(?:^|\n)[ \t]*#{0,6}[ \t]*(20\d{2})[\/-](\d{1,2})[\/-](\d{1,2})(?!\d)[ \t]*[｜|:\-–—]?[ \t]*([^\n]*)/g;
   for (const match of text.matchAll(isoDate)) {
     push(match.index, String(headers.length + 1), `${match[1]}-${String(match[2]).padStart(2, '0')}-${String(match[3]).padStart(2, '0')}`, match[4] || '');
   }
-  const zhDateOnly = /(?:^|\n)[ \t]*#{0,6}[ \t]*(?:(20\d{2})[ \t]*年[ \t]*)?(\d{1,2})[ \t]*月[ \t]*(\d{1,2})[ \t]*日(?:[ \t]*[｜|:\-–—][ \t]*([^\n]+))?/g;
+  const zhDateOnly = /(?:^|\n)[ \t]*#{0,6}[ \t]*(?:(20\d{2})[ \t]*年[ \t]*)?(\d{1,2})[ \t]*月[ \t]*(\d{1,2})[ \t]*日[ \t]*[｜|:\-–—]?[ \t]*([^\n]*)/g;
   for (const match of text.matchAll(zhDateOnly)) {
     // Skip if this line already matched a Day header earlier at same index.
     if (headers.some((h) => h.index === match.index)) continue;
-    push(match.index, String(headers.length + 1), dateFromMonthDay(match[2], match[3], match[1] || year), match[4] || '');
+    push(match.index, String(headers.length + 1), dateFromMonthDay(match[2], match[3], match[1] || year), match[4] || '', !match[1]);
   }
-  const enDateOnly = /(?:^|\n)[ \t]*#{0,6}[ \t]*([A-Za-z]{3,9})[ \t]+(\d{1,2}),?[ \t]*(20\d{2})(?:[ \t]*[｜|:\-–—][ \t]*([^\n]+))?/g;
+  const enDateOnly = /(?:^|\n)[ \t]*#{0,6}[ \t]*([A-Za-z]{3,9})[ \t]+(\d{1,2}),?[ \t]*(20\d{2})[ \t]*[｜|:\-–—]?[ \t]*([^\n]*)/g;
   for (const match of text.matchAll(enDateOnly)) {
     const month = ENGLISH_MONTHS[String(match[1] || '').toLowerCase()];
     if (!month) continue;
@@ -594,28 +596,33 @@ export function collectLocalDayHeaders(text: string, year: string): LocalDayHead
     push(match.index, String(headers.length + 1), `${match[3]}-${month}-${String(match[2]).padStart(2, '0')}`, match[4] || '');
   }
 
-  // Fill missing dates sequentially from first known date (or trip year-01-01 if none).
-  const dated = headers.filter((h) => h.date);
-  const firstKnown = dated[0]?.date || `${year}-01-01`;
+  // Never invent January travel for an undated paste in the new-trip wizard.
+  headers.sort((a, b) => a.index - b.index);
+  // Only carry a missing year across a Dec → Jan boundary. Never rewrite an explicit year.
+  let previousDate = '';
+  for (const header of headers) {
+    if (!header.date) continue;
+    if (previousDate && inferredYear.has(header.index)) {
+      const rollover = previousDate.slice(5, 7) === '12' && header.date.slice(5, 7) === '01';
+      header.date = String(Number(previousDate.slice(0, 4)) + Number(rollover)) + header.date.slice(4);
+    }
+    previousDate = header.date;
+  }
+  const anchor = headers.find((h) => h.date);
+  const firstKnown = anchor?.date || tripStart;
+  if (!firstKnown) return [];
   const [fy, fm, fd] = firstKnown.split('-').map(Number);
   const base = Date.UTC(fy || Number(year), (fm || 1) - 1, fd || 1);
   const seenIndex = new Set<string>();
-  const seenDate = new Set<string>();
   const filled = headers
-    .sort((a, b) => a.index - b.index)
     .filter((header) => {
       if (seenIndex.has(String(header.index))) return false;
       seenIndex.add(String(header.index));
-      // Drop a second header that claims the same calendar date as an earlier one.
-      if (header.date) {
-        if (seenDate.has(header.date)) return false;
-        seenDate.add(header.date);
-      }
       return true;
     })
     .map((header, i) => {
       if (header.date) return header;
-      const dayOffset = Math.max(0, (header.dayNo || i + 1) - 1);
+      const dayOffset = (header.dayNo || i + 1) - (anchor?.dayNo || 1);
       const d = new Date(base + dayOffset * 86400000);
       const iso = d.toISOString().slice(0, 10);
       return { ...header, date: iso, dayNo: header.dayNo || i + 1 };
@@ -641,15 +648,19 @@ function splitCompoundSpotName(name: string): string[] {
   if (arrowParts.length >= 2 && arrowParts.every((p) => p.trim().length >= 2)) {
     return arrowParts.map((p) => p.trim());
   }
-  const parts = stripped.split(/\s*[＋+\/、·&｜|]\s*/).filter(p => p.trim().length > 0);
+  const parts = stripped.split(/\s*[＋+、｜|]\s*|\s+\/\s+/).filter(p => p.trim().length > 0);
   return parts.length > 1 ? parts.map(p => p.trim()) : [name.trim()];
 }
 
 function localSpotFromParts(time: string, name: string, sourceText: string, category = '', timezone = '', timeEnd = ''): ItineraryDay['spots'][number][] {
-  const names = splitCompoundSpotName(name);
+  // Do not split URLs into places or turn a trailing tracking link into a map destination.
+  const label = name.replace(/(?:https?:\/\/|www\.)\S+/gi, '').trim();
+  if (!isTripName(label)) return [];
+  // Flight routes and references are one event; e.g. CX500 HKG → NRT is not a stop at NRT.
+  const names = classifyTripSpot(category + ' ' + label) === 'flight' ? [label] : splitCompoundSpotName(label);
   return names.map(n => {
     const cleanName = cleanLocalSpotName(n);
-    if (!cleanName || /^[:：-]+$/.test(cleanName) || /^(時間|類別|地點名稱|建議停留)$/i.test(cleanName)) return null;
+    if (!isTripName(cleanName) || /^(時間|類別|地點名稱|建議停留|約?\d+分鐘)$/i.test(cleanName)) return null;
     const classifierText = `${category} ${cleanName}`;
     const type = classifyTripSpot(classifierText);
     const bookingMatch = cleanName.match(/(?:PNR|訂位|訂座|booking|確認號|confirmation)\s*[:：]?\s*([A-Z0-9-]{3,})/i);
@@ -659,7 +670,7 @@ function localSpotFromParts(time: string, name: string, sourceText: string, cate
       type,
       timezone: timezone || 'Asia/Hong_Kong',
       note: category ? cleanLocalSpotName(category) : cleanName,
-      sourceText: sourceText.trim(),
+      sourceText: sourceText.replace(/(?:https?:\/\/|www\.)\S+/gi, '').trim(),
       confidence: 'medium' as const,
     };
     if (timeEnd) spot.timeEnd = timeEnd;
@@ -675,6 +686,7 @@ function computeTimeEnd(time: string, durationMinutes: number): string {
   const totalMin = h * 60 + m + durationMinutes;
   // Keep next-day spill as 24h+ (e.g. 25:30) so callers can mark overnight flights.
   const endH = Math.floor(totalMin / 60);
+  if (!Number.isFinite(endH) || endH > 47) return '';
   const endM = totalMin % 60;
   return `${String(endH).padStart(2, '0')}:${String(endM).padStart(2, '0')}`;
 }
@@ -716,8 +728,10 @@ export function extractLocalDaySpots(block: string): ItineraryDay['spots'] {
       if (cells.length >= 2 && !cells.some((cell) => /^:?-{3,}:?$/.test(cell))) {
         const { start, end } = splitTimeRange(cells[0]);
         if (start) {
-          const name = cells.slice(2).join(' / ') || cells[1];
-          const duration = parseDuration(cells[2] || '', start);
+          const hasDuration = cells.length >= 3 && /^(?:約)?\d+(?:\s*[-–—]\s*\d+)?\s*分鐘/.test(cells.at(-1)!);
+          const columns = hasDuration ? cells.slice(0, -1) : cells;
+          const name = columns.slice(2).join(' / ') || columns[1];
+          const duration = parseDuration(hasDuration ? cells.at(-1)! : '', start);
           for (const spot of localSpotFromParts(start, name, rawLine, cells[1], '', end || duration.end)) {
             if (duration.note) spot.note = spot.note ? `${spot.note} (${duration.note})` : duration.note;
             addOne(spot);
@@ -747,14 +761,14 @@ export function extractLocalDaySpots(block: string): ItineraryDay['spots'] {
     }
 
     // 09:00-10:30 Place / 9:00am Place / 9時30分 Place / 0930 Place
-    const ranged = line.match(/^\s*(?:[-*•]\s*)?([0-2]?\d|3[0-1])\s*[:：.．時时]\s*([0-5]?\d)?\s*(?:分)?\s*(?:-|–|—|~|～|至)\s*([0-2]?\d|3[0-1])\s*[:：.．時时]\s*([0-5]?\d)?\s*(?:分)?\s*(am|pm)?\s*[:：\-–—]?\s*(.+?)\s*$/i);
+    const ranged = line.match(/^\s*(?:[-*•]\s*)?([0-2]?\d|3[0-1])\s*[:：.．時时]\s*([0-5]?\d)?\s*(?:分)?\s*(?:-|–|—|~|～|至)\s*([0-2]?\d|3[0-1])\s*[:：.．時时]\s*([0-5]?\d)?(?!\d)\s*(?:分)?\s*(am|pm)?\s*[:：\-–—]?\s*(.+?)\s*$/i);
     if (ranged) {
       const start = normalizeTripTime(ranged[1], ranged[2] || '00', ranged[5] || '');
       const end = normalizeTripTime(ranged[3], ranged[4] || '00', ranged[5] || '');
       add(localSpotFromParts(start, ranged[6], rawLine, '', '', end));
       continue;
     }
-    const plain = line.match(/^\s*(?:[-*•]\s*)?([01]?\d|2[0-3])\s*[:：.．時时]\s*([0-5]?\d)?\s*(?:分)?\s*(AM|PM|am|pm)?\s*[:：\-–—]?\s*(.+?)\s*$/i);
+    const plain = line.match(/^\s*(?:[-*•]\s*)?([01]?\d|2[0-3])\s*[:：.．時时]\s*([0-5]?\d)?(?!\d)\s*(?:分)?\s*(AM|PM|am|pm)?\s*[:：\-–—]?\s*(.+?)\s*$/i);
     if (plain && (plain[2] || plain[3] || /^\d{1,2}[:：.．時时]/.test(line))) {
       const time = normalizeTripTimeLoose(`${plain[1]}:${plain[2] || '00'}${plain[3] ? ` ${plain[3]}` : ''}`) || normalizeTripTime(plain[1], plain[2] || '00', plain[3] || '');
       add(localSpotFromParts(time, plain[4], rawLine));
@@ -859,13 +873,15 @@ function splitPreparation(text: string) {
 }
 
 export function localTripDraftFromParagraph(paragraph: string, state: AppState, warnings: string[] = []): TripDraft | null {
-  const text = normalizeTripInputText(paragraph);
+  const source = cleanItinerarySource(paragraph);
+  const text = normalizeTripInputText(source.text);
   if (!text) return null;
+  if (source.ignored) warnings = [ignoredSourceWarning(source.ignored), ...warnings];
   const year = inferTripYear(text, state);
-  const currency = inferTripCurrencyFromText(text, state.tripCurrency || 'JPY');
-  const context = resolveTripContext(text, currency);
-  const dayHeaders = collectLocalDayHeaders(text, year);
-  if (!dayHeaders.length) return null;
+  const current = activeTrip(state);
+  const dayHeaders = collectLocalDayHeaders(text, year, current.startDate || '');
+  if (!dayHeaders.length || dayHeaders.some(header => !isTripDate(header.date))) return null;
+  const context = resolveTripContext(text, inferTripCurrencyFromText(text, state.tripCurrency || 'JPY'));
 
   const itinerary: ItineraryDay[] = [];
   const tripWidePacking = splitPreparation(text.slice(0, dayHeaders[0].index)).items;
@@ -873,20 +889,27 @@ export function localTripDraftFromParagraph(paragraph: string, state: AppState, 
   for (let i = 0; i < dayHeaders.length; i += 1) {
     const header = dayHeaders[i];
     const next = dayHeaders[i + 1];
-    const prep = splitPreparation(text.slice(header.index, next?.index || text.length));
+    // The header is parsed separately below. Don't parse it a second time as a table or time.
+    const section = text.slice(header.index, next?.index || text.length).trimStart();
+    const prep = splitPreparation(section.split('\n').slice(1).join('\n'));
     const block = prep.text;
     const dayNo = header.dayNo || i + 1;
     const date = header.date;
     const headerTail = String(header.tail || '').replace(/[｜|]/g, ' ').trim();
+    const inlineTime = headerTail.search(/(?:^|\s)\d{1,2}[:：時][0-5]\d/);
+    const label = inlineTime < 0 ? headerTail : headerTail.slice(0, inlineTime);
+    const location = resolveTripContext(label, '');
+    const dayContext = location.countryCode === 'GLOBAL' ? context : location;
+    if (itinerary.length && itinerary.at(-1)?.country !== dayContext.countryName) prevLodging = undefined;
     const lodgingName = extractLodgingName(block) || extractLodgingName(headerTail);
     const lodging = lodgingName ? { name: lodgingName, confidence: 'medium' as const } : prevLodging;
     // Multi-night: keep previous hotel when the day block does not name a new one.
     if (lodgingName) prevLodging = lodging;
-    const region = headerTail
+    const region = label
       .replace(/(?:住宿|住|Stay|Hotel|酒店|check-?in|入住)[:：]?\s+.*/i, '')
       .replace(/^[：:\-–—\s]+/, '')
       .trim()
-      || (context.weatherRegion || context.countryName || `Day ${dayNo}`);
+      || (dayContext.weatherRegion || dayContext.countryName || `Day ${dayNo}`);
     const adviceLines: string[] = [];
     const noteLines: string[] = [];
     for (const blockLine of block.split('\n')) {
@@ -895,9 +918,9 @@ export function localTripDraftFromParagraph(paragraph: string, state: AppState, 
       if (adviceMatch) adviceLines.push(adviceMatch[1].trim());
     }
     const spots = sortSpotsByTime(
-      extractLocalDaySpots(block)
+      extractLocalDaySpots(inlineTime < 0 ? block : headerTail.slice(inlineTime) + '\n' + block)
         .map((spot) => {
-          const nextSpot = { ...spot, timezone: context.timezone || spot.timezone || 'Asia/Hong_Kong' };
+          const nextSpot = { ...spot, timezone: dayContext.timezone || spot.timezone || 'Asia/Hong_Kong' };
           // Overnight spill: 24:00+ means next-day arrival.
           const [eh] = String(nextSpot.timeEnd || '').split(':').map(Number);
           if (Number.isFinite(eh) && eh >= 24) {
@@ -911,14 +934,23 @@ export function localTripDraftFromParagraph(paragraph: string, state: AppState, 
     );
     // Infer city from region tail when possible (e.g. "東京" / "Seoul").
     const cityGuess = /([一-鿿]{2,8}|[A-Za-z][A-Za-z .'-]{2,20})/.exec(region)?.[1]?.trim();
+    const sameDay = itinerary.find(day => day.date === date);
+    if (sameDay) {
+      const seen = new Set(sameDay.spots.map(spot => spot.time + '|' + spot.name));
+      sameDay.spots = sortSpotsByTime([...sameDay.spots, ...spots.filter(spot => !seen.has(spot.time + '|' + spot.name))]);
+      sameDay.packing = packingSuggestions([...(sameDay.packing || []), ...prep.items]);
+      sameDay.note = [sameDay.note, ...adviceLines].filter(Boolean).join('；') || undefined;
+      if (lodgingName) sameDay.lodging = lodging;
+      continue;
+    }
     itinerary.push({
       date,
       day: dayNo,
       region,
-      city: /濟州|jeju/i.test(`${text} ${region}`) ? 'Jeju' : cityGuess || context.weatherRegion || context.countryName || '',
-      country: context.countryName || '',
-      timezone: context.timezone || 'Asia/Hong_Kong',
-      currency,
+      city: /濟州|jeju/i.test(block) ? 'Jeju' : cityGuess || dayContext.weatherRegion || dayContext.countryName || '',
+      country: dayContext.countryName || '',
+      timezone: dayContext.timezone || 'Asia/Hong_Kong',
+      currency: dayContext.primaryCurrency,
       highlight: region,
       packing: packingSuggestions(i === 0 ? [...tripWidePacking, ...prep.items] : prep.items),
       note: adviceLines.join('；') || noteLines.join('；') || undefined,
@@ -931,30 +963,31 @@ export function localTripDraftFromParagraph(paragraph: string, state: AppState, 
   itinerary.sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
   itinerary.forEach((day, idx) => { day.day = idx + 1; });
 
-  const usableDays = itinerary.filter(day => day.spots.length || day.lodging?.name || day.packing?.length);
-  if (!usableDays.length) return null;
+  if (!itinerary.some(day => day.spots.length || isTripName(day.lodging?.name))) return null;
+  const currency = itinerary[0].currency || context.primaryCurrency;
+  const primary = resolveTripContext(itinerary[0].country, currency);
 
   // Trip name from explicit header lines like "行程：xxx" / "Trip: xxx" / first Day tail.
   const nameMatch = text.match(/^(?:行程|旅程|Trip|Travel)\s*[:：]\s*(.+)$/im);
   const tripName = (nameMatch?.[1]?.trim()
-    || (/濟州|jeju/i.test(text) ? `濟州${year}` : `${context.weatherRegion || context.countryName || 'Trip'} ${year}`)).slice(0, 60);
+    || (/濟州|jeju/i.test(text) ? `濟州${year}` : `${primary.weatherRegion || primary.countryName || 'Trip'} ${year}`)).slice(0, 60);
 
   return normalizeTripDraft({
     trip: {
       name: tripName,
-      destinationSummary: context.weatherRegion || context.countryName || itinerary.map((day) => day.region).slice(0, 3).join(' / '),
+      destinationSummary: Array.from(new Set(itinerary.map(day => day.country || day.region))).join(' / '),
       startDate: itinerary[0].date,
       endDate: itinerary[itinerary.length - 1].date,
       homeCurrency: 'HKD',
       currencies: Array.from(new Set(['HKD', currency])),
       intelligence: {
-        countryCode: context.countryCode,
-        countryName: context.countryName,
+        countryCode: primary.countryCode,
+        countryName: primary.countryName,
         primaryCurrency: currency,
-        themeKey: context.themeKey,
-        locale: context.locale,
-        timezone: context.timezone,
-        weatherRegion: context.weatherRegion,
+        themeKey: primary.themeKey,
+        locale: primary.locale,
+        timezone: primary.timezone,
+        weatherRegion: primary.weatherRegion,
         confidence: 'medium',
       },
       itinerary,
@@ -978,7 +1011,8 @@ export function localTripDraftFromParagraph(paragraph: string, state: AppState, 
     summary: '已用本地 itinerary parser 抽取日程；請喺確認視窗檢查景點、酒店、餐廳同時間。',
     warnings,
     changes: ['已建立可確認嘅 day-by-day 行程草稿。'],
-  }, state, paragraph);
+  }, state, text, missingPlannedDates(itinerary, current.itinerary) ? 'partial'
+    : detectItineraryIntent(text, current.itinerary, state).intent);
 }
 
 function normalizeSourceQuality(value: unknown): TripExtractionReport['sourceQuality'] {
@@ -1106,14 +1140,9 @@ export async function testGoogleBackupConnection(state: AppState): Promise<strin
   return model + ' 個人模型連線正常';
 }
 
-export async function scanReceiptImage(file: File, state: AppState): Promise<Receipt> {
-  const image = await fileToBase64(file);
-  // Prepare for OCR (resize large image to avoid timeout and save token)
-  const imageForOCR = await prepareForOCR(image.base64, image.mime);
-
-  // Compress for local thumbnail storage (480px JPEG, ~30KB)
-  const photoThumb = await compressPhoto(image.base64, image.mime, 480);
-
+export async function scanReceiptImage(file: File, state: AppState, onPreview: (thumb: string) => void, isCurrentTrip: () => boolean): Promise<Receipt> {
+  const { image: imageForOCR, photoThumb } = await prepareScan(file, onPreview);
+  if (!isCurrentTrip()) throw new Error('旅程已切換，未有傳送相片。');
   const prompt: TravelTask = { task: 'scan', range: state.tripDateRange };
   const parsed = coerceModelJson(await callPreferredJson(state, prompt, 'scan', imageForOCR)) as Partial<Receipt> & { lineItems?: unknown };
   const lineItems = parseLineItems(parsed.lineItems);
@@ -1182,7 +1211,7 @@ export async function parseTextWithAi(text: string, state: AppState, source: str
   });
 }
 
-function normalizeTripDraft(raw: unknown, state: AppState, paragraph: string): TripDraft {
+function normalizeTripDraft(raw: unknown, state: AppState, paragraph: string, intent: ItineraryIntent): TripDraft {
   const current = activeTrip(state);
   const value = raw && typeof raw === 'object'
     ? raw as Partial<TripDraft> & {
@@ -1201,14 +1230,30 @@ function normalizeTripDraft(raw: unknown, state: AppState, paragraph: string): T
     : Array.isArray(value.itinerary)
       ? value.itinerary
       : null;
-  const itinerary = itineraryProvided || [];
+  // Filter before normalizeItinerary can turn an empty model placeholder into "Spot 1".
+  // Apply the same field allowlist and calendar checks as the JSON importer.
+  let ignored = 0;
+  const candidates = (itineraryProvided || []).map(day => {
+    const spots = Array.isArray(day?.spots) ? day.spots.filter(spot => isTripName(spot?.name)) : [];
+    const lodging = isTripName(day?.lodging?.name) ? day.lodging : undefined;
+    if (Array.isArray(day?.spots)) ignored += day.spots.length - spots.length;
+    if (day?.lodging?.name && !lodging) ignored++;
+    return { ...day, lodging, spots };
+  });
+  const result = candidates.length ? validateItinerary(candidates) : { ok: true as const, itinerary: [] };
+  if (!result.ok) throw new Error(result.error);
+  const itinerary = result.itinerary;
   const startDate = String(tripValue.startDate || itinerary[0]?.date || current.startDate || state.tripDateRange.start);
-  const endDate = String(tripValue.endDate || itinerary[itinerary.length - 1]?.date || current.endDate || state.tripDateRange.end);
-  const destinationSummary = String(tripValue.destinationSummary || value.summary || itinerary.map((day: ItineraryDay) => day.region).slice(0, 6).join(' / ') || current.destinationSummary || '未設定目的地');
-  const isNewTrip = startDate !== current.startDate || endDate !== current.endDate || !destinationSummary.includes(current.destinationSummary.slice(0, 6));
-  const tripId = isNewTrip
-    ? `trip_${startDate.replace(/-/g, '')}_${slug(destinationSummary)}`
-    : current.id;
+  const endDate = String(tripValue.endDate || itinerary.at(-1)?.date || current.endDate || state.tripDateRange.end);
+  if (itinerary.length && (!isTripDate(startDate) || !isTripDate(endDate) || startDate > endDate)) {
+    throw new Error('行程日期無效，請核對開始同結束日期。');
+  }
+  if (intent === 'full' && itinerary.some(day => day.date < startDate || day.date > endDate)) {
+    throw new Error('有日程超出旅程日期範圍，請核對日期。');
+  }
+  const destinationSummary = String(tripValue.destinationSummary || current.destinationSummary || itinerary.map(day => day.region).slice(0, 6).join(' / ') || '未設定目的地');
+  const isNewTrip = !current.id || (intent === 'full' && (startDate !== current.startDate || endDate !== current.endDate || !destinationSummary.includes(current.destinationSummary.slice(0, 6))));
+  const tripId = isNewTrip ? 'trip_' + crypto.randomUUID() : current.id;
   const currencies = Array.from(new Set([
     'HKD',
     ...(Array.isArray(tripValue.currencies) ? tripValue.currencies : []),
@@ -1223,15 +1268,15 @@ function normalizeTripDraft(raw: unknown, state: AppState, paragraph: string): T
     primaryCurrency,
     normalizedItinerary[0]?.timezone || current.timezones?.[0] || 'Asia/Hong_Kong',
   );
+  const budget = Number(tripValue.budget ?? (isNewTrip ? 0 : current.budget));
   const trip: TripProfile = {
-    ...current,
+    ...(isNewTrip ? {} : current),
     id: tripId,
     name: String(tripValue.name || (isNewTrip ? destinationSummary : current.name) || '新旅程').slice(0, 80),
     destinationSummary,
     startDate,
     endDate,
-    // Explicitly coerce budget — LLM may return string/undefined/null; preserve current budget if AI doesn't provide one
-    budget: Math.max(0, Number(tripValue.budget ?? current.budget) || 0),
+    budget: Number.isFinite(budget) ? Math.max(0, budget) : (isNewTrip ? 0 : current.budget),
     homeCurrency: String(tripValue.homeCurrency || current.homeCurrency || 'HKD'),
     currencies,
     timezones: Array.from(new Set(normalizedItinerary.map((day) => day.timezone || 'Asia/Hong_Kong'))),
@@ -1241,7 +1286,7 @@ function normalizeTripDraft(raw: unknown, state: AppState, paragraph: string): T
     active: true,
     archived: false,
     itinerary: normalizedItinerary,
-    sourceId: `trip_${tripId}`,
+    sourceId: (!isNewTrip && current.sourceId) || `trip_${tripId}`,
     createdAt: isNewTrip ? Date.now() : current.createdAt,
     updatedAt: Date.now(),
   };
@@ -1254,6 +1299,7 @@ function normalizeTripDraft(raw: unknown, state: AppState, paragraph: string): T
     trip,
     summary: String(value.summary || `已分析 ${paragraph.slice(0, 80)}`),
     warnings: [
+      ...(ignored ? [ignoredSourceWarning(ignored)] : []),
       ...(Array.isArray(value.warnings) ? value.warnings.map(String) : []),
       ...extractionReport.warnings,
     ].filter(Boolean),
@@ -1274,7 +1320,7 @@ function detectItineraryIntent(
 ): { intent: ItineraryIntent; pastedDates: Set<string>; existingDates: Set<string> } {
   const normalized = normalizeTripInputText(paragraph);
   const year = inferTripYear(normalized, stateForYear || ({} as AppState));
-  const dayHeaders = collectLocalDayHeaders(normalized, year);
+  const dayHeaders = collectLocalDayHeaders(normalized, year, stateForYear ? activeTrip(stateForYear).startDate || '' : '');
   const pastedDates = new Set(dayHeaders.map(h => h.date).filter(Boolean));
   const existingDates = new Set(
     (currentItinerary || []).map(d => d.date).filter(Boolean),
@@ -1303,8 +1349,9 @@ function detectItineraryIntent(
   return { intent: 'partial', pastedDates, existingDates };
 }
 
-function isQuotaHardStopError(error: unknown): boolean {
-  return isQuotaOrRateLimitError(error);
+function isTripHardStop(error: unknown): boolean {
+  // A broker rejection of non-travel content must not become a local schedule.
+  return isQuotaOrRateLimitError(error) || (error as { status?: number } | undefined)?.status === 422;
 }
 
 function mergeDaySpots(
@@ -1315,9 +1362,23 @@ function mergeDaySpots(
   const fallbackSpots = fallback || [];
   const key = (s: { time?: string; name?: string }) =>
     `${String(s.time || '').trim()}|${String(s.name || '').trim().toLowerCase()}`;
-  const seen = new Set(preferredSpots.map(key));
-  const extra = fallbackSpots.filter((s) => s.name && !seen.has(key(s)));
-  return [...preferredSpots, ...extra];
+  const remaining = new Set(fallbackSpots);
+  const updated = preferredSpots.map(spot => {
+    const old = fallbackSpots.find(s => remaining.has(s) && key(s) === key(spot)
+      && (!spot.bookingRef || !s.bookingRef || s.bookingRef === spot.bookingRef));
+    if (!old) return spot;
+    remaining.delete(old);
+    // A sparse partial edit must not erase the existing booking or detach its stable ID.
+    return {
+      ...old, ...spot, id: old.id || spot.id, spotId: old.spotId || spot.spotId,
+      bookingRef: spot.bookingRef || old.bookingRef, note: spot.note || old.note,
+      address: spot.address || old.address, mapUrl: spot.mapUrl || old.mapUrl,
+      timeEnd: spot.timeEnd || old.timeEnd, endDate: spot.endDate || old.endDate,
+      timezone: spot.timezone || old.timezone, endTimezone: spot.endTimezone || old.endTimezone,
+      lat: spot.lat ?? old.lat, lon: spot.lon ?? old.lon,
+    };
+  });
+  return [...updated, ...remaining];
 }
 
 function mergeTripDrafts(
@@ -1371,11 +1432,11 @@ function mergeTripDrafts(
 
     mergedDays.sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
     // Re-number after sort so Day tabs and Timeline stay aligned with chronological order.
-    mergedDays.forEach((day, index) => { day.day = index + 1; });
+    const itinerary = mergedDays.map((day, index) => ({ ...day, day: index + 1 }));
 
     return {
       ...llmDraft,
-      trip: { ...llmDraft.trip, itinerary: mergedDays },
+      trip: { ...llmDraft.trip, itinerary },
       warnings: [...llmDraft.warnings, ...(localDraft?.warnings || [])].filter(Boolean),
     };
   }
@@ -1435,7 +1496,7 @@ function clampPartialTripDraft(draft: TripDraft, current: TripProfile): TripDraf
 export async function parseNewTripParagraph(paragraph: string, state: AppState): Promise<TripDraft> {
   const now = Date.now();
   const id = `trip_${crypto.randomUUID()}`;
-  const currency = resolveTripContext(paragraph).primaryCurrency;
+  const currency = resolveTripContext(cleanItinerarySource(paragraph.slice(0, 28_000)).text).primaryCurrency;
   const emptyTrip: TripProfile = {
     id,
     name: '',
@@ -1483,6 +1544,10 @@ export async function parseNewTripParagraph(paragraph: string, state: AppState):
 
 export async function parseTripParagraph(paragraph: string, state: AppState): Promise<TripDraft> {
   if (paragraph.length > 28_000) throw new Error('每次可分析 28,000 字。請按日期分段貼上，再逐段套用。');
+  const source = cleanItinerarySource(paragraph);
+  paragraph = source.text;
+  if (!/[\p{L}\p{N}]/u.test(paragraph)) throw new Error('搵唔到可用行程，請貼上日期同地點或住宿。');
+  const sourceWarnings = source.ignored ? [ignoredSourceWarning(source.ignored)] : [];
   const current = activeTrip(state);
   const { intent } = detectItineraryIntent(paragraph, current.itinerary || [], state);
   const currentTrip = {
@@ -1493,8 +1558,10 @@ export async function parseTripParagraph(paragraph: string, state: AppState): Pr
     })) : undefined,
   };
   const organizePrompt: TravelTask = { task: 'organize', source: paragraph, trip: currentTrip, intent };
-  const fastLocalDraft = localTripDraftFromParagraph(paragraph, state);
   const explicitlySelected = !!state.tripUpdateModel && state.tripUpdateModel !== 'auto';
+  let fastLocalDraft: TripDraft | null = null;
+  try { fastLocalDraft = localTripDraftFromParagraph(paragraph, state); }
+  catch { sourceWarnings.push('未能在本機整理所有段落，請核對擷取結果。'); }
   const hasFastLocalDraft = !explicitlySelected && !!fastLocalDraft && hasUsefulTripItinerary(fastLocalDraft);
   const localDraftWithWarnings = (extraWarnings: string[]): TripDraft | null => {
     if (!hasFastLocalDraft || !fastLocalDraft) return null;
@@ -1515,7 +1582,7 @@ export async function parseTripParagraph(paragraph: string, state: AppState): Pr
     return clampPartialTripDraft(merged, current);
   };
   try {
-    const warnings: string[] = [];
+    const warnings = [...sourceWarnings];
     const attempts = modelAttemptsForKind(state, 'trip');
     let last: unknown;
     for (const [index, attempt] of attempts.entries()) {
@@ -1537,7 +1604,6 @@ export async function parseTripParagraph(paragraph: string, state: AppState): Pr
           organizedItinerary = organizedItineraryFromModel(coerceModelJsonSafe(organizedRaw), fastLocalDraft?.trip);
           if (!organizedItinerary || organizedItinerary.length < 20) {
             warnings.push(`${attempt.label} returned no usable organized itinerary.`);
-            console.warn(`[AI Routing] ${attempt.label} returned no usable organized itinerary; trying next trip model.`);
             continue;
           }
           extractionPrompt = { task: 'extract', source: organizedItinerary, trip: currentTrip, intent };
@@ -1550,10 +1616,16 @@ export async function parseTripParagraph(paragraph: string, state: AppState): Pr
         const parsedRecord = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
           ? parsed as Record<string, unknown>
           : {};
+        // The paste can mention every date while the model returns just one of them.
+        // Never let an incomplete response erase saved days during a "full" update.
+        const extracted = (parsedRecord.trip as Partial<TripProfile> | undefined)?.itinerary ?? parsedRecord.itinerary;
+        const incomplete = intent === 'full' && missingPlannedDates(extracted, current.itinerary);
+        const mergeIntent = incomplete ? 'partial' : intent;
+        if (incomplete) warnings.push('部分日子未有新行程，已保留原有安排。');
         const draft = normalizeTripDraft({
           ...parsedRecord,
           organizedItinerary: parsedRecord.organizedItinerary || organizedItinerary,
-        }, state, organizedItinerary);
+        }, state, organizedItinerary, mergeIntent);
         if (hasUsefulTripItinerary(draft)) {
           if (fastLocalDraft) {
             const localByDate = new Map(fastLocalDraft.trip.itinerary.map(day => [day.date, day]));
@@ -1562,48 +1634,43 @@ export async function parseTripParagraph(paragraph: string, state: AppState): Pr
               if (items?.length && !day.packing?.length) day.packing = items;
             }
           }
-          const merged = mergeTripDrafts(draft, explicitlySelected ? null : fastLocalDraft, intent, current.itinerary || []);
-          const safeMerged = intent === 'partial' ? finalizePartial(merged) : merged;
+          const safeMerged = mergeIntent === 'partial' ? finalizePartial(draft)
+            : mergeTripDrafts(draft, explicitlySelected ? null : fastLocalDraft);
           return {
             ...safeMerged,
             warnings: [...warnings, ...safeMerged.warnings].filter(Boolean),
           };
         }
         warnings.push(`${attempt.label} returned no usable itinerary spots.`);
-        console.warn(`[AI Routing] ${attempt.label} returned no usable itinerary spots; trying next trip model.`);
       } catch (error) {
         last = error;
         // Quota / 429 is a hard stop — do not fall through to other models or local extraction.
-        if (explicitlySelected || isQuotaHardStopError(error)) throw error;
+        if (explicitlySelected || isTripHardStop(error)) throw error;
         warnings.push(redactedError(error));
         const routeLabel = isBrokerRouteUnavailable(error) ? 'backend unavailable' : 'attempt failed';
-        console.warn(`[AI Routing] Trip update ${attempt.label} ${routeLabel}, trying next model:`, redactedError(error));
+        console.warn(`[AI Routing] Trip update ${attempt.label} ${routeLabel}:`, redactedError(error));
       }
     }
     if (explicitlySelected) throw new Error('所選模型冇返回可用行程。');
-    const localDraft = localDraftWithWarnings(warnings) || localTripDraftFromParagraph(paragraph, state, warnings);
+    const localDraft = localDraftWithWarnings(warnings);
     if (localDraft && hasUsefulTripItinerary(localDraft)) {
-      return intent === 'partial' ? finalizePartial(localDraft) : localDraft;
+      return intent === 'partial' || missingPlannedDates(localDraft.trip.itinerary, current.itinerary)
+        ? finalizePartial(localDraft) : localDraft;
     }
-    throw new Error([...warnings, redactedError(last), 'All trip LLM attempts returned no usable itinerary spots.'].filter(Boolean).join(' | '));
+    throw new Error([...new Set([...warnings, ...(last ? [redactedError(last)] : []), '未能提取可用行程，請核對日期同地點。'])].join(' | '));
   } catch (error) {
     // Preserve metering hard stops — do not paper over them with a local draft.
-    if (explicitlySelected || isQuotaHardStopError(error)) throw error;
+    if (explicitlySelected || isTripHardStop(error)) throw error;
     const safeError = redactedError(error);
-    const localDraft = localDraftWithWarnings([safeError])
-      || localTripDraftFromParagraph(paragraph, state, [safeError]);
+    const localDraft = localDraftWithWarnings([...sourceWarnings, safeError]);
     if (localDraft && hasUsefulTripItinerary(localDraft)) {
-      return intent === 'partial' ? finalizePartial(localDraft) : localDraft;
+      return intent === 'partial' || missingPlannedDates(localDraft.trip.itinerary, current.itinerary)
+        ? finalizePartial(localDraft) : localDraft;
     }
-    // Never wipe the existing itinerary on total failure — keep it for manual edit.
-    const fallback = tripFromLegacyState({
-      ...state,
-      tripName: current.name,
-      tripDateRange: { start: current.startDate, end: current.endDate },
-      customItinerary: current.itinerary,
-    });
+    // This is a non-applicable draft, not a successful extraction of the old trip.
+    // The underlying saved itinerary remains intact; callers keep the paste for editing.
     return {
-      trip: { ...fallback, itinerary: current.itinerary || [], version: current.version + 1, updatedAt: Date.now() },
+      trip: { ...current, itinerary: [] },
       summary: 'AI 暫時未能完整分析，已保留現有旅程供手動修改。',
       warnings: [safeError],
       changes: ['沒有自動套用新資料。'],

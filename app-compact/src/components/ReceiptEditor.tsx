@@ -2,13 +2,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { CATEGORIES, PAYMENTS } from '../lib/constants';
 import { parseItemsText, serializeLineItems } from '../lib/receiptItems';
-import { currencyPrefix, perHkdForCurrency, SUPPORTED_CURRENCIES } from '../lib/currency';
-import { canBePrivateReceipt, getItinerary, getPersons, safePhotoUrl, todayForReceipts, compressPhoto } from '../lib/domain';
+import { currencyPrefix, formatReceiptAmount, perHkdForCurrency, receiptHkd, receiptForeign, SUPPORTED_CURRENCIES } from '../lib/currency';
+import { canBePrivateReceipt, getItinerary, getPersons, safePhotoUrl, todayForReceipts } from '../lib/domain';
 import { activeTrip } from '../domain/trip/normalize';
 import type { AppState, CategoryId, PaymentId, Receipt, ReceiptLineItem, SplitMode } from '../lib/types';
+import { prepareAttachment } from '../lib/receiptImage';
+import { AmountCalculator, CalculatorButton } from './AmountCalculator';
 import { ReceiptPhotoModal } from './ReceiptPhotoModal';
 import { ReceiptPlaceMatch } from './ReceiptPlaceMatch';
-import { GradientButton } from './ui/gradient-button';
 import { SegmentedControl } from './ui';
 import { formatRate, knownLiveRate, settingsFixedRate } from '../lib/rateMode';
 import { useModalAccessibility } from '../lib/useModalAccessibility';
@@ -75,7 +76,7 @@ function parseItemLine(
   }
   let amount = prev.amount;
   const destChanged = destAmount != null && destAmount !== prev.amount;
-  const hkdChanged = hkdAmount != null && Math.abs(hkdAmount - hkdOf(prev.amount)) > 0.01;
+  const hkdChanged = hkdAmount != null && hkdAmount !== hkdOf(prev.amount);
   if (destChanged) amount = Math.min(destAmount as number, MAX_RECEIPT_AMOUNT);
   else if (hkdChanged) amount = Math.min(fromHkd(hkdAmount as number), MAX_RECEIPT_AMOUNT);
   else if (destAmount != null) amount = Math.min(destAmount, MAX_RECEIPT_AMOUNT);
@@ -125,6 +126,7 @@ function ItemLineInput({ item, prefix, hkdOf, fromHkd, onCommit, placeholder, ar
 export function ReceiptEditor({
   state,
   receipt,
+  startInCalculator = false,
   onCancel,
   onSave,
   onDelete,
@@ -133,6 +135,7 @@ export function ReceiptEditor({
 }: {
   state: AppState;
   receipt?: Receipt | null;
+  startInCalculator?: boolean;
   onCancel: () => void;
   onSave: (receipt: Receipt) => void;
   onDelete?: (receipt: Receipt) => void;
@@ -166,11 +169,15 @@ export function ReceiptEditor({
     || state.tripCurrency
     || 'JPY'
   );
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoError, setPhotoError] = useState('');
+  const photoRevision = useRef(0);
   const photoRef = useRef<HTMLInputElement | null>(null);
   const mountedRef = useRef(true);
   const [viewPhoto, setViewPhoto] = useState<Receipt | null>(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-  const editorRef = useModalAccessibility(!viewPhoto && !showDeleteConfirm, onCancel);
+  const [calculatingFirst, setCalculatingFirst] = useState(startInCalculator && !readOnly);
+  const editorRef = useModalAccessibility(!calculatingFirst && !viewPhoto && !showDeleteConfirm, onCancel);
   const deleteRef = useModalAccessibility(showDeleteConfirm, () => setShowDeleteConfirm(false));
   const dateRef = useRef<HTMLInputElement>(null);
   const amountRef = useRef<HTMLInputElement>(null);
@@ -218,6 +225,9 @@ export function ReceiptEditor({
   }, []);
 
   useEffect(() => {
+    photoRevision.current++;
+    setPhotoError('');
+    setPhotoBusy(false);
     setShowDeleteConfirm(false);
     const nextDraft = createDraft();
     setDraft(nextDraft);
@@ -257,15 +267,29 @@ export function ReceiptEditor({
   const savedPerHkd = editCurrencyCode === savedCurrency ? validDraftRate : 0;
   const parsedRate = validAmount(rateInput);
   const validPinnedRate = parsedRate != null && parsedRate > 0 && parsedRate <= 1_000_000 ? parsedRate : null;
-  const unsafeConversion = validPinnedRate != null && parsedTotal != null && !Number.isSafeInteger(Math.round(parsedTotal / validPinnedRate));
+  const unsafeConversion = validPinnedRate != null && parsedTotal != null && parsedTotal / validPinnedRate >= 1e12;
   const invalidPinnedRate = !!draft.exchangeRatePinned && editCurrencyCode !== 'HKD' && (validPinnedRate == null || unsafeConversion);
   const rateError = rateTouched && invalidPinnedRate
     ? unsafeConversion ? '折算金額超出可處理範圍，請檢查匯率。' : '請輸入大於 0、最多 1,000,000 嘅有效匯率。'
     : '';
   const pinnedPerHkd = draft.exchangeRatePinned ? validPinnedRate : 0;
   const editPerHkd = editCurrencyCode === 'HKD' ? 1 : pinnedPerHkd || savedPerHkd || currentPerHkd;
-  const hkdOfItem = (amount: number) => Math.round((amount / editPerHkd) * 100) / 100;
-  const fromHkdAmount = (hkdValue: number) => Math.round(hkdValue * editPerHkd * 100) / 100;
+  const hkdOfItem = (amount: number) => receiptHkd(amount, editPerHkd);
+  const fromHkdAmount = (hkdValue: number) => receiptForeign(hkdValue, editPerHkd);
+  const pinRate = (rate: number, text = String(rate)) => {
+    setRateInput(text);
+    setRateTouched(false);
+    setDraft(d => ({ ...d, exchangeRatePinned: true, exchangeRate: rate }));
+  };
+  const itemExchange = invalidPinnedRate ? undefined : {
+    state,
+    perHkd: editCurrencyCode === 'HKD' ? undefined : editPerHkd,
+    historical: !!(draft.exchangeRatePinned || savedPerHkd),
+  };
+  const amountExchange = !itemExchange || editCurrencyCode === 'HKD' ? itemExchange : {
+    ...itemExchange,
+    onRate: (rate: number) => { if (rate !== editPerHkd) pinRate(rate); },
+  };
   const effectivePayerId = draft.personId || first?.id || '';
   const privacyEligible = canBePrivateReceipt({ splitMode: draft.splitMode || 'shared', beneficiaryId: draft.beneficiaryId, personId: effectivePayerId });
   const validateDraft = (): number | null => {
@@ -295,26 +319,18 @@ export function ReceiptEditor({
   };
 
   async function attachPhoto(file?: File) {
-    if (!file) return;
+    if (!file || readOnly || photoBusy) return;
+    const revision = ++photoRevision.current;
+    setPhotoBusy(true);
+    setPhotoError('');
     try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.onerror = () => reject(reader.error || new Error('讀取相片失敗'));
-        reader.readAsDataURL(file);
-      });
-      if (!mountedRef.current) return;
-
-      const [, mime = '', base64 = ''] = dataUrl.match(/^data:([^;]+);base64,(.*)$/) || [];
-
-      // Auto compress to 800px width to keep localStorage lightweight (~50-80KB) and prevent size limit crashes
-      const compressed = await compressPhoto(base64, mime, 800);
-      if (!mountedRef.current) return;
+      const compressed = await prepareAttachment(file);
+      if (!mountedRef.current || revision !== photoRevision.current) return;
       // Replacing the photo must clear BOTH cloud paths/synced flags (Supabase and Notion),
       // otherwise sync sees the old flags and skips the re-upload of the new image.
       setDraft((d) => ({
         ...d,
-        photoThumb: compressed || base64,
+        photoThumb: compressed,
         photoUrl: '',
         _photoSyncedToSupabase: false,
         supabasePhotoPath: undefined,
@@ -323,13 +339,22 @@ export function ReceiptEditor({
         _photoBodyBlockAdded: false,
         notionFileUploadId: undefined,
       }));
-    } catch (error) {
-      console.warn('[ReceiptEditor] attachPhoto failed:', error);
+    } catch {
+      if (mountedRef.current && revision === photoRevision.current) setPhotoError('加相失敗，請揀 24 MB 以內嘅 JPG 或 PNG。');
     } finally {
-      if (photoRef.current) photoRef.current.value = '';
+      if (mountedRef.current && revision === photoRevision.current) {
+        setPhotoBusy(false);
+        if (photoRef.current) photoRef.current.value = '';
+      }
     }
   }
 
+
+  // Entering from Scan reserves this manual draft even if background OCR finishes.
+  if (calculatingFirst && !readOnly) {
+    return <AmountCalculator label="金額" currency={editCurrencyCode} exchange={amountExchange} onClose={onCancel}
+      onApply={value => { setTotalInput(value); setCalculatingFirst(false); }} />;
+  }
 
   return (
     <div ref={editorRef} className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="receipt-editor-title" onClick={onCancel}>
@@ -338,7 +363,7 @@ export function ReceiptEditor({
         onClick={(event) => event.stopPropagation()}
         onSubmit={(event) => {
           event.preventDefault();
-          if (readOnly) return;
+          if (readOnly || photoBusy) return;
           const total = validateDraft();
           if (total == null) return;
           // A filled 加新品項 row the user never confirmed with ＋ still counts.
@@ -378,7 +403,7 @@ export function ReceiptEditor({
             exchangeRate: editPerHkd,
             // Only an explicit monetary edit replaces the historical HKD snapshot.
             hkdAmount: totalCorrected || currencyChanged || editPerHkd !== Number(receipt?.exchangeRate)
-              ? Math.round(total / editPerHkd)
+              ? (editCurrencyCode === 'HKD' ? total : receiptHkd(total, editPerHkd))
               : receipt?.hkdAmount,
             exchangeRatePinned: draft.exchangeRatePinned && editCurrencyCode !== 'HKD' ? true : undefined,
             visibility: privacyEligible && draft.visibility === 'private' ? 'private' : undefined,
@@ -406,11 +431,11 @@ export function ReceiptEditor({
         </div>
         <div className="receipt-editor-fields">
         {foreignOwned && (
-          <p className="muted field-hint" style={{ margin: '0 0 8px' }}>👤 呢筆由 {ownerLabel} 記錄，全團可見，但只有建立者可以修改或刪除。</p>
+          <p className="muted field-hint" style={{ margin: '0 0 8px' }}>👤 呢筆由 {ownerLabel} 記錄，全團可見，僅建立者可修改或刪除。</p>
         )}
 
         <label>店名 / 項目
-          <input data-modal-initial-focus value={draft.store} onChange={(e) => set('store', e.target.value)} disabled={readOnly} />
+          <input data-modal-initial-focus={startInCalculator && window.matchMedia('(pointer: coarse)').matches ? undefined : true} value={draft.store} onChange={(e) => set('store', e.target.value)} disabled={readOnly} />
         </label>
         {import.meta.env.VITE_GOOGLE_MAPS_MCP === '1' && !readOnly && currentUserId && (
           <ReceiptPlaceMatch
@@ -420,49 +445,34 @@ export function ReceiptEditor({
             merchant={draft.store.trim()}
           />
         )}
-        <div className="form-grid form-grid--pair">
-          <label>日期
-            <input ref={dateRef} aria-label="日期" type="date" value={draft.date} aria-required="true" aria-invalid={!!dateError} aria-describedby={dateError ? 'receipt-date-error' : undefined} onChange={(e) => set('date', e.target.value)} disabled={readOnly} />
-            {dateError && <small id="receipt-date-error" className="receipt-field-error" role="alert">{dateError}</small>}
-          </label>
-          <label>時間
-            <input type="time" value={draft.time || ''} onChange={(e) => set('time', e.target.value)} disabled={readOnly} />
-          </label>
-        </div>
-        <div className="form-grid form-grid--pair">
-          <label>金額
-            <input ref={amountRef} aria-label="金額" type="text" inputMode="decimal" placeholder="例如 2,480" value={totalInput} disabled={readOnly} aria-required="true" aria-invalid={!!amountError} aria-describedby={amountError ? 'receipt-amount-error' : undefined} onChange={(e) => {
-              setTotalInput(e.target.value);
-            }} onBlur={() => setAmountTouched(true)} />
-            {amountError && <small id="receipt-amount-error" className="receipt-field-error" role="alert">{amountError}</small>}
-          </label>
-          <label>貨幣
-            {/* Explicit aria-label: a wrapping <label> gives the select an accessible name polluted
-                with every <option> text (貨幣JPYHKD...), breaking exact a11y queries. */}
+        <div className="receipt-money">
+          <label htmlFor="receipt-total">金額</label>
+          <div className="receipt-money-row">
             <select aria-label="貨幣" value={draft.currency || draft.originalCurrency || currencyForDate(draft.date)} disabled={readOnly} onChange={(e) => {
               setDraft((d) => ({ ...d, originalCurrency: e.target.value, currency: e.target.value, exchangeRate: undefined, exchangeRatePinned: undefined }));
             }}>
               {SUPPORTED_CURRENCIES.map((code) => <option key={code} value={code}>{code}</option>)}
             </select>
-          </label>
+            <input id="receipt-total" ref={amountRef} aria-label="金額" type="text" inputMode="decimal" placeholder="0.00"
+              value={totalInput} disabled={readOnly} aria-required="true" aria-invalid={!!amountError}
+              aria-describedby={amountError ? 'receipt-amount-error' : undefined} data-long={totalInput.length > 9}
+              onChange={e => setTotalInput(e.target.value)} onBlur={() => setAmountTouched(true)} />
+            {!readOnly && <CalculatorButton label="金額" currency={editCurrencyCode} exchange={amountExchange} initial={totalInput} onApply={setTotalInput} />}
+          </div>
+          {amountError && <small id="receipt-amount-error" className="receipt-field-error" role="alert">{amountError}</small>}
         </div>
         {editCurrencyCode !== 'HKD' && (() => {
           // Show the rate used by this draft, including an existing receipt's historical rate.
           const appFixed = settingsFixedRate(state, editCurrencyCode);
           const liveRate = knownLiveRate(state, editCurrencyCode);
-          const pinRate = (rate: number) => {
-            setRateInput(String(rate));
-            setRateTouched(false);
-            setDraft((d) => ({ ...d, exchangeRatePinned: true, exchangeRate: rate }));
-          };
           const presets = [
             appFixed ? { key: 'settings', label: '設定固定匯率', rate: appFixed } : null,
             liveRate ? { key: 'live', label: '即時匯率', rate: liveRate } : null,
             editCurrencyCode === savedCurrency && receipt?.exchangeRate && Number(receipt.exchangeRate) > 0 ? { key: 'saved', label: '此單原有匯率', rate: Number(receipt.exchangeRate) } : null,
           ].filter((preset): preset is { key: string; label: string; rate: number } => !!preset)
             .filter((preset, index, list) => list.findIndex((other) => Math.abs(other.rate - preset.rate) < 1e-9) === index);
-          const amountHkd = parsedTotal == null || invalidPinnedRate ? '—' : Math.round(parsedTotal / editPerHkd).toLocaleString('en-US');
-          const autoRateLabel = savedPerHkd > 0 ? '此單原有匯率' : appFixed ? '設定固定匯率' : '即時匯率';
+          const amountHkd = parsedTotal == null || invalidPinnedRate ? '—' : formatReceiptAmount(hkdOfItem(parsedTotal));
+          const autoRateLabel = savedPerHkd > 0 ? '此單原有匯率' : appFixed ? '設定固定匯率' : liveRate === editPerHkd ? '最新參考' : '參考匯率';
           return (
             <div className="receipt-rate-pin">
               <div className="receipt-rate-head">
@@ -478,15 +488,18 @@ export function ReceiptEditor({
               </div>
               {draft.exchangeRatePinned ? (
                 <div className="receipt-rate-locked">
-                  <label className="receipt-rate-input">
+                  <div className="receipt-rate-input">
                     <span>鎖定匯率</span>
-                    <input ref={rateRef} aria-label={`鎖定匯率（1 HKD = ${editCurrencyCode}）`} type="text" inputMode="decimal" value={rateInput} disabled={readOnly} aria-required="true" aria-invalid={!!rateError} aria-describedby={rateError ? 'receipt-rate-error' : undefined} onBlur={() => setRateTouched(true)} onChange={(e) => {
-                      setRateInput(e.target.value);
-                      const val = validAmount(e.target.value);
-                      set('exchangeRate', val != null && val > 0 && val <= 1_000_000 ? val : undefined);
-                    }} />
+                    <div className="calc-field-row">
+                      <input ref={rateRef} aria-label={`鎖定匯率（1 HKD = ${editCurrencyCode}）`} type="text" inputMode="decimal" value={rateInput} disabled={readOnly} aria-required="true" aria-invalid={!!rateError} aria-describedby={rateError ? 'receipt-rate-error' : undefined} onBlur={() => setRateTouched(true)} onChange={(e) => {
+                        setRateInput(e.target.value);
+                        const val = validAmount(e.target.value);
+                        set('exchangeRate', val != null && val > 0 && val <= 1_000_000 ? val : undefined);
+                      }} />
+                      {!readOnly && <CalculatorButton label="鎖定匯率" kind="rate" currency={editCurrencyCode} initial={rateInput} onApply={value => pinRate(Number(value), value)} />}
+                    </div>
                     {rateError && <small id="receipt-rate-error" className="receipt-field-error" role="alert">{rateError}</small>}
-                  </label>
+                  </div>
                   {presets.length > 0 && (
                     <div className="receipt-rate-presets" role="group" aria-label="快速選擇匯率">
                       {presets.map((preset) => (
@@ -498,7 +511,7 @@ export function ReceiptEditor({
                       ))}
                     </div>
                   )}
-                  <small className="muted field-hint">釘死咗 — 之後匯率點變呢張單都唔會改 · 折合約 HK$ {amountHkd}</small>
+                  <small className="muted field-hint">匯率已鎖定 · 約 HK$ {amountHkd}</small>
                 </div>
               ) : (
                 <p className="receipt-rate-current">
@@ -509,9 +522,15 @@ export function ReceiptEditor({
             </div>
           );
         })()}
-        <label>Booking Ref
-          <input value={draft.bookingRef || ''} onChange={(e) => set('bookingRef', e.target.value)} placeholder="KNR358047 / booking id" disabled={readOnly} />
-        </label>
+        <div className="form-grid form-grid--pair receipt-when">
+          <label>日期
+            <input ref={dateRef} aria-label="日期" type="date" value={draft.date} aria-required="true" aria-invalid={!!dateError} aria-describedby={dateError ? 'receipt-date-error' : undefined} onChange={(e) => set('date', e.target.value)} disabled={readOnly} />
+            {dateError && <small id="receipt-date-error" className="receipt-field-error" role="alert">{dateError}</small>}
+          </label>
+          <label>時間
+            <input type="time" value={draft.time || ''} onChange={(e) => set('time', e.target.value)} disabled={readOnly} />
+          </label>
+        </div>
         <div className="form-grid form-grid--pair">
           <label>類別
             <select value={draft.category} onChange={(e) => set('category', e.target.value as CategoryId)} disabled={readOnly}>
@@ -533,7 +552,7 @@ export function ReceiptEditor({
           </label>
           <label>分帳
             <select aria-label="分帳" value={draft.splitMode || 'shared'} onChange={(e) => set('splitMode', e.target.value as SplitMode)} disabled={readOnly}>
-              <option value="shared">Shared</option>
+              <option value="shared">共同分帳</option>
               <option value="private">私人 / 代付</option>
             </select>
           </label>
@@ -557,11 +576,14 @@ export function ReceiptEditor({
             <option value="trip">全團可見</option>
             <option value="private">🔒 只有自己</option>
           </select>
-          {!privacyEligible && <small className="muted field-hint">揀「私人」分帳（冇代付對象）先可以收起呢筆</small>}
-          {privacyEligible && draft.visibility === 'private' && <small className="muted field-hint">🔒 只會 sync 去你自己嘅戶口，唔會出現喺旅伴 app 或 Notion</small>}
+          {!privacyEligible && <small className="muted field-hint">揀「私人」並取消代付，先可以隱藏呢筆</small>}
+          {privacyEligible && draft.visibility === 'private' && <small className="muted field-hint">只同步至你嘅帳戶，旅伴同 Notion 都睇唔到。</small>}
         </label>
         <label>地址 / 地圖搜尋
           <input value={draft.address || ''} onChange={(e) => set('address', e.target.value)} placeholder="例：名古屋市中村区名駅4-6-25" disabled={readOnly} />
+        </label>
+        <label>訂位編號
+          <input value={draft.bookingRef || ''} onChange={(e) => set('bookingRef', e.target.value)} placeholder="例如 KNR358047" disabled={readOnly} />
         </label>
         {itemRowsMode ? (
           <div className="receipt-items-editor">
@@ -577,6 +599,8 @@ export function ReceiptEditor({
                   disabled={readOnly || invalidPinnedRate}
                   onCommit={(next) => updateItem(idx, next)}
                 />
+                {!readOnly && <CalculatorButton label={`品項 ${idx + 1}`} currency={editCurrencyCode} exchange={itemExchange} initial={String(item.amount)}
+                  disabled={invalidPinnedRate} onApply={value => updateItem(idx, { amount: Number(value) })} />}
                 <button type="button" className="icon-btn receipt-item-remove" aria-label={`刪除品項 ${idx + 1}`} disabled={readOnly} onClick={() => removeItem(idx)}>×</button>
               </div>
             ))}
@@ -591,6 +615,8 @@ export function ReceiptEditor({
                 disabled={readOnly || invalidPinnedRate}
                 onCommit={setNewItem}
               />
+              {!readOnly && <CalculatorButton label="新品項" currency={editCurrencyCode} exchange={itemExchange} initial={String(newItem.amount)}
+                disabled={invalidPinnedRate} onApply={value => setNewItem(current => ({ ...current, amount: Number(value) }))} />}
               <button type="button" className="icon-btn receipt-item-add" aria-label="新增品項" disabled={readOnly || (!newItem.desc.trim() && !newItem.amount)} onClick={appendNewItem}>＋</button>
             </div>
           </div>
@@ -603,12 +629,14 @@ export function ReceiptEditor({
           <textarea value={draft.note || ''} onChange={(e) => set('note', e.target.value)} rows={3} disabled={readOnly} />
         </label>
         <input ref={photoRef} hidden type="file" accept="image/*" onChange={(e) => attachPhoto(e.target.files?.[0])} />
+        {photoError && <p role="alert">{photoError}</p>}
+        {photoBusy && <p role="status">整理收據相片中…</p>}
         <div className="photo-tools">
           {(draft.photoThumb || draft.photoUrl) && (
             <button className="photo-thumb" type="button" onClick={() => setViewPhoto(draft)}>
               <img
                 src={safePhotoUrl(draft.photoUrl, draft.photoThumb)}
-                alt="receipt"
+                alt="收據相片"
                 onError={(e) => {
                   const thumbSrc = safePhotoUrl(draft.photoThumb);
                   if (thumbSrc && e.currentTarget.src !== thumbSrc) {
@@ -619,7 +647,7 @@ export function ReceiptEditor({
             </button>
           )}
           <div className="photo-tool-buttons">
-            {(draft.photoThumb || draft.photoUrl) && !readOnly && <button type="button" className="danger" onClick={() => setDraft((d) => ({
+            {(draft.photoThumb || draft.photoUrl) && !readOnly && <button type="button" className="danger" disabled={photoBusy} onClick={() => setDraft((d) => ({
               ...d,
               photoThumb: '',
               photoUrl: '',
@@ -630,8 +658,8 @@ export function ReceiptEditor({
               _photoBodyBlockAdded: false,
               notionFileUploadId: undefined,
             }))}>刪除相片</button>}
-            {!readOnly && <button type="button" className="secondary" onClick={() => photoRef.current?.click()}>加入 / 更換收據相</button>}
-            {onAddToItinerary && !readOnly && <button type="button" className="secondary" onClick={() => {
+            {!readOnly && <button type="button" className="secondary" disabled={photoBusy} onClick={() => photoRef.current?.click()}>加入 / 更換收據相</button>}
+            {onAddToItinerary && !readOnly && <button type="button" disabled={photoBusy} className="secondary" onClick={() => {
               const total = validateDraft();
               if (total == null) return;
               onAddToItinerary({ ...draft, store: draft.store.trim() || '未命名', total });
@@ -646,7 +674,7 @@ export function ReceiptEditor({
           <div className="receipt-final-actions">
             {readOnly
               ? <span className="muted" style={{ fontSize: '12px', alignSelf: 'center' }}>{viewerReadOnly ? '只可檢視（Viewer 權限）' : `由 ${ownerLabel} 記錄 · 只有建立者可以修改或刪除`}</span>
-              : <GradientButton type="submit" className="text-sm">儲存</GradientButton>}
+              : <button type="submit" disabled={photoBusy} className="primary">儲存</button>}
             <button type="button" className="secondary" onClick={onCancel}>取消</button>
           </div>
         </div>
@@ -666,7 +694,7 @@ export function ReceiptEditor({
               <h2 id="receipt-delete-confirm-title">確認刪除紀錄</h2>
             </div>
             <p id="receipt-delete-confirm-description" className="muted">
-              你即將刪除「{receipt.store || '未命名'}」。確認後會移除呢筆消費紀錄；按取消會返回編輯畫面。
+              確定刪除「{receipt.store || '未命名'}」？
             </p>
             <div className="modal-actions receipt-delete-confirm-actions">
               <button type="button" className="secondary" autoFocus onClick={() => setShowDeleteConfirm(false)}>取消</button>

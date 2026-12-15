@@ -40,7 +40,7 @@ export function ExportDownloads({ ctx, session }: { ctx: SettingsContext; sessio
       setResultMessage(message);
       setStatus(message);
     } catch {
-      const message = controller.signal.aborted ? '已取消匯出，未產生下載檔案。' : '匯出失敗；請重試或先下載 CSV / Backup JSON。';
+      const message = controller.signal.aborted ? '已取消匯出，未產生下載檔案。' : '匯出失敗，請重試或下載 CSV／JSON。';
       setResultMessage(message);
       setStatus(message);
     } finally {
@@ -54,12 +54,12 @@ export function ExportDownloads({ ctx, session }: { ctx: SettingsContext; sessio
 
   return <div className="settings-export-downloads" role="region" aria-label="下載旅程資料">
     <strong>下載旅程資料</strong>
-    <p className="muted">目前旅程：{currentTrip.name}。ZIP 內含旅程報告、開支／品項／分帳／行程 CSV，以及可匯入的 JSON 備份。</p>
+    <p className="muted">目前旅程：{currentTrip.name}。ZIP 包含旅程報告、明細 CSV 同 JSON 備份。</p>
     <label className="settings-export-photo-choice">
       <input type="checkbox" checked={includeImages} disabled={!!busy} onChange={(event) => setIncludeImages(event.target.checked)} />
-      <span>連同收據圖片下載<small>不勾選就只下載資料；圖片會放在獨立資料夾，並附對照清單。</small></span>
+      <span>連同收據圖片下載</span>
     </label>
-    <p className="muted">解壓 ZIP 後開啟 summary.html 閱讀報告，或用 Excel／Numbers 開啟 CSV。只有縮圖或圖片未能下載時會列明；還原 JSON 只還原文字資料。</p>
+    <p className="muted">解壓後開啟 summary.html 查看報告。缺圖或僅有縮圖會另註明，JSON 只還原文字資料。</p>
     <div className="action-row wrap">
       <button className="primary" type="button" disabled={!!busy} onClick={() => void exportTrip()}><Download size={18} />{includeImages ? '下載資料及收據圖片 ZIP' : '下載資料 ZIP'}</button>
       {active.current && <button className="secondary" type="button" onClick={() => active.current?.abort()}><X size={16} />取消匯出</button>}

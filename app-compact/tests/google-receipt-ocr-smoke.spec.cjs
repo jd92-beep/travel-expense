@@ -125,6 +125,11 @@ test('Google OCR is explicit and opens the existing review form without saving',
   await page.getByRole('button',{name:'開啟確認表'}).click();
   await expect(page.getByLabel('店名 / 項目')).toHaveValue('Test Cafe');
   await expect(page.getByLabel('金額',{exact:true})).toHaveValue('49.5');
+  await page.locator('.receipt-editor-sheet').getByRole('button',{name:'金額計數機',exact:true}).click();
+  await page.keyboard.type('+10%=');
+  await expect(page.locator('#receipt-total')).toHaveValue('49.5');
+  await page.getByRole('button',{name:'確認填入',exact:true}).click();
+  await expect(page.getByLabel('金額',{exact:true})).toHaveValue('54.45');
   await expect(page.getByLabel('可見度')).toHaveValue('private');
   await page.getByRole('button',{name:'取消',exact:true}).click();
   await nav.getByRole('button',{name:'紀錄',exact:true}).click();

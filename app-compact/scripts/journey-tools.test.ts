@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { AI_CHECKLIST_GROUP, aiChecklistItems, calendarInstant, calendarTime, checklistStorageKey, defaultChecklist, itineraryLeg, itineraryRouteLegs, itineraryRouteLink, pocketChecklist, reconcileChecklist, itineraryCalendar, mergeChecklist, parseChecklist, routeDirections } from '../src/lib/journeyTools.ts';
+import { AI_CHECKLIST_GROUP, aiChecklistItems, calendarInstant, calendarTime, checklistStorageKey, defaultChecklist, itineraryLeg, isMapStop, itineraryMapQuery, itineraryRouteLegs, itineraryRouteLink, pocketChecklist, reconcileChecklist, itineraryCalendar, mergeChecklist, parseChecklist, routeDirections } from '../src/lib/journeyTools.ts';
 import { dayAxisMinute, flightRoute, isFlightSpot } from '../src/lib/plannerLayout.ts';
 import type { ItineraryDay } from '../src/lib/types.ts';
 
@@ -123,7 +123,27 @@ const routeDay:ItineraryDay={day:1,date:'2027-01-09',region:'東京',timezone:'J
   {type:'flight',name:'CX500 航班',time:'12:00'},
   {type:'sightseeing',name:'鰂魚涌公園',time:'18:00',address:'香港鰂魚涌'},
 ]};
+assert.equal(itineraryMapQuery({name:'Meeting point',lat:0,lon:103.79},routeDay),'0,103.79');
+assert.equal(itineraryMapQuery({name:'Meeting point',lat:95,lon:103.79},routeDay),'Meeting point, 東京');
+assert.equal(itineraryMapQuery({name:'Meeting point',lat:35,lon:139,address:'Station 2'},routeDay),'Station 2');
+assert.equal(itineraryMapQuery({name:'名古屋城',lat:35.1856,lon:136.8995},{city:'名古屋'}),'名古屋城');
+assert.equal(itineraryMapQuery({name:'me@example.invalid'},routeDay),'');
+assert.equal(isMapStop({name:'https://example.invalid/tracking',type:'other',time:''}),false);
+assert.equal(isMapStop(routeDay.spots[6]),false);
+assert.equal(itineraryLeg(routeDay.spots,1,'walking',routeDay),null);
+assert.equal(isMapStop({...routeDay.spots[1],address:'Shibuya'}),true);
 const routingPairs=itineraryRouteLegs(routeDay,routeDay.spots,Date.parse('2027-01-07T01:00:00Z'));
+assert.equal(routeDirections(routeDay.spots, routeDay, 'driving'), null, 'never drive through a flight');
+assert.equal(itineraryLeg(routeDay.spots, 7, 'transit', routeDay), null, 'a flight number is not an arrival address');
+const localStops = routeDay.spots.slice(0, 6);
+const dayNavigation = new URL(routeDirections(localStops, routeDay, 'walking')!);
+assert.deepEqual(Object.fromEntries(dayNavigation.searchParams), {
+  api: '1', origin: '上野公園, 東京', destination: '雷門, 東京', travelmode: 'walking',
+}, 'generic breaks, rail services and reminders are not intermediate stops');
+const legNavigation = new URL(itineraryLeg(localStops, 5, 'walking', routeDay)!.href);
+assert.equal(legNavigation.href, dayNavigation.href);
+const scoped = itineraryRouteLegs(routeDay, [{...localStops[0], name:'駅'}, {...localStops[5], name:'公園', timezone:'HKT'}], Date.now());
+assert.equal(scoped.size, 0, 'do not send a foreign stop using the first stop’s city');
 assert.deepEqual([...routingPairs.keys()],[5], 'skip generic, reminder and rail labels even when a reminder was imported as a sight; do not bridge a flight');
 const tokyoLeg=routingPairs.get(5)!;
 assert.equal(tokyoLeg.departureTime,'2027-01-09T00:00:00.000Z');

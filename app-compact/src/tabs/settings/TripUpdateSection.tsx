@@ -3,6 +3,8 @@ import { useState } from 'react';
 import { AccordionCard } from '../../components/AccordionCard';
 import { hasUsefulTripItinerary, parseTripParagraph } from '../../lib/ai';
 import { DEFAULT_TRIP_UPDATE_MODEL_ID } from '../../lib/constants';
+import { activeTrip } from '../../domain/trip/normalize';
+import { applyItineraryEdit } from '../../lib/domain';
 import {
   redactedError,
 } from '../../lib/credentialBroker';
@@ -11,11 +13,12 @@ import {
 } from '../../lib/notion';
 import type { TripDraft, TripProfile } from '../../lib/types';
 import { currenciesForTrip, type SettingsContext } from './shared';
-import { tripDraftPreviewStats } from './tripReview';
+import { tripDraftPreviewStats, tripReviewScope } from './tripReview';
 import { aiModelLabel } from './aiModels';
 
 export function TripUpdateSection({ ctx, tripDraft, setTripDraft, setTripDraftModalOpen, applyTripDraft, requireNotionMirror }: { ctx: SettingsContext; tripDraft: TripDraft | null; setTripDraft: (draft: TripDraft | null) => void; setTripDraftModalOpen: (open: boolean) => void; applyTripDraft: (draft: TripDraft) => void; requireNotionMirror: (label: string) => boolean }) {
-  const { state, updateState, busy, setStatus, run, currentTrip } = ctx;
+  const { state, setState, busy, setStatus, run, currentTrip, isTripCurrent } = ctx;
+  const readOnly = currentTrip.sharing?.role === 'viewer';
   const currenciesForTripLocal = (trip: Partial<TripProfile> | undefined) => currenciesForTrip(state, trip);
   const [tripParagraph, setTripParagraph] = useState('');
   const tripUpdateModelId = state.tripUpdateModel || DEFAULT_TRIP_UPDATE_MODEL_ID;
@@ -25,25 +28,30 @@ export function TripUpdateSection({ ctx, tripDraft, setTripDraft, setTripDraftMo
   return (
     <>
     <AccordionCard id="settings-trip-update" eyebrow="AI" title="AI 行程更新" icon={<Sparkles />} defaultOpen={false}>
-      <p className="muted">使用 {tripUpdateModelName}。貼上行程同預訂，確認後每日時間、地點、航班、住宿及行程小測驗會套用到目前旅程。固定用品清單保留，AI 額外用品建議另列在最下方。</p>
+      <p className="muted">貼上行程或預訂，由 {tripUpdateModelName} 整理。確認後先更新，固定清單不變。</p>
+      {readOnly && <p className="muted">你只可以查看呢個旅程。</p>}
       <textarea
-        rows={10}
+        aria-label="行程及預訂原文"
+        readOnly={readOnly || busy === '分析行程'}
+        rows={4}
         value={tripParagraph}
-        onChange={(e) => setTripParagraph(e.target.value)}
-        placeholder={`例：下次 2026-07-10 至 2026-07-15 去首爾，第一晚住弘大...\n\n支援貼上整份行程表，包含航班、酒店、景點、餐廳等，AI 會自動更新時間線同天氣！\n\nDay 1: 仁川機場 → 弘大商圈 → 烤肉晚餐\nDay 2: 景福宮 → 北村韓屋 → 明洞購物`}
+        onChange={(e) => { setTripParagraph(e.target.value); if (tripDraft) setTripDraft(null); }}
+        placeholder={`例：7 月 10 日抵達首爾，住弘大。翌日去景福宮。`}
       />
       <div className="action-row wrap">
         <button
           className="primary"
           type="button"
-          disabled={!tripParagraph.trim() || !!busy}
+          disabled={readOnly || !tripParagraph.trim() || !!busy}
           onClick={() => run('分析行程', async () => {
             try {
+              setTripDraft(null);
               const draft = await parseTripParagraph(tripParagraph, state);
+              if (!isTripCurrent()) throw new Error('旅程已更新，請重新分析。');
               const hasSpots = hasUsefulTripItinerary(draft);
               if (!hasSpots) {
                 const warningMsg = (draft && draft.warnings && draft.warnings.join(' | ')) || '';
-                throw new Error(warningMsg || 'AI 智能解析未成功提取任何日程景點，請檢查貼入嘅文字內容。');
+                throw new Error(warningMsg || '未搵到行程，請補上日期同地點。');
               }
               const stats = tripDraftPreviewStats(draft);
               setTripDraft(draft);
@@ -52,7 +60,6 @@ export function TripUpdateSection({ ctx, tripDraft, setTripDraft, setTripDraftMo
             } catch (err) {
               // Keep the user's pasted paragraph intact — surface the error via run()'s
               // status handler instead of overwriting their input with a debug dump.
-              console.error('[Settings] AI parse failed:', err);
               throw new Error(redactedError(err));
             }
           })}
@@ -68,20 +75,17 @@ export function TripUpdateSection({ ctx, tripDraft, setTripDraft, setTripDraftMo
           <button
             className="danger"
             type="button"
-            disabled={!!busy}
+            disabled={!!busy || readOnly || !currentTrip.id}
             onClick={() => {
-              if (!window.confirm('確定清空目前旅程嘅 AI 行程？其他設定會保留。')) return;
-            updateState({
-              customItinerary: [],
-              itineraryOverrides: {},
-            });
-            const tripsNext = (state.trips || []).map((trip) => trip.id === currentTrip.id
-              ? { ...trip, itinerary: [], version: (trip.version || 1) + 1, updatedAt: Date.now() }
-              : trip);
-            updateState({ trips: tripsNext });
-            setTripDraft(null);
-            setTripDraftModalOpen(false);
-            setStatus('已清空 AI 行程，可以重新貼入或手動編輯。');
+              if (!window.confirm('清空 AI 行程？其他設定會保留。')) return;
+              setState(prev => {
+                const active = activeTrip(prev);
+                if (tripReviewScope(active) !== tripReviewScope(currentTrip) || active.sharing?.role === 'viewer') return prev;
+                return { ...applyItineraryEdit(prev, []), itineraryOverrides: {} };
+              });
+              setTripDraft(null);
+              setTripDraftModalOpen(false);
+              setStatus('已清空，可重新匯入或手動編輯。');
             }}
           >
             <RotateCcw size={18} /> 清除 AI 行程
@@ -111,7 +115,7 @@ export function TripUpdateSection({ ctx, tripDraft, setTripDraft, setTripDraftMo
             <span>{tripDraft.trip.itinerary.length} 日 · {currenciesForTripLocal(tripDraft.trip).join(', ')}</span>
             {!!tripPreviewStats.lodgingNames.length && <span>酒店：{tripPreviewStats.lodgingNames.join('、')}</span>}
             {!!tripPreviewStats.foodNames.length && <span>餐飲：{tripPreviewStats.foodNames.join('、')}</span>}
-            <span>請開確認視窗逐日檢查；未按確認前唔會更新行程。</span>
+            <span>請逐日核對，確認前不會更新。</span>
           </div>
           <div className="trip-preview-days">
             {tripPreviewStats.days.map((day) => (
@@ -131,10 +135,11 @@ export function TripUpdateSection({ ctx, tripDraft, setTripDraft, setTripDraftMo
           </div>
           <div className="action-row wrap">
             <button className="primary" type="button" onClick={() => setTripDraftModalOpen(true)}>確認 / 編輯前檢查</button>
-            <button className="secondary" type="button" disabled={!!busy} onClick={() => {
+            <button className="secondary" type="button" disabled={!!busy || readOnly} onClick={() => {
               if (!requireNotionMirror('建立 Notion Trip')) return;
               void run('建立 Notion Trip', async () => {
               const synced = await pushTripPage(state, tripDraft.trip);
+              if (!isTripCurrent()) throw new Error('旅程已更新，未套用 Notion 結果。');
               applyTripDraft({ ...tripDraft, trip: synced });
               return `Notion trip note 已更新：${synced.name}`;
               });

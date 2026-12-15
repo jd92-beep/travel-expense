@@ -9,7 +9,7 @@ function readChecklist(key: string, packing: PackingSuggestion[]) {
     const result = reconcileChecklist(saved ? JSON.parse(saved) : null, packing);
     return { ...result, error: result.omitted ? `清單已滿，尚有 ${result.omitted} 項用品未加入。` : '', unreadable: false };
   } catch {
-    return { items: [] as ChecklistItem[], seen: [] as string[], unreadable: true, error: '未能讀取此裝置的清單。請重新載入並檢查已備份的清單。原有資料未被覆蓋。' };
+    return { items: [] as ChecklistItem[], seen: [] as string[], unreadable: true, error: '清單讀取失敗，原資料未被覆蓋。請重新載入或檢查備份。' };
   }
 }
 
@@ -48,7 +48,7 @@ export function JourneyChecklist({ scope, tripId, tripName, packing }: { scope: 
       setError('');
       return true;
     } catch {
-      setError('裝置儲存空間不足，剛才的修改未有儲存。請先匯出清單，再騰出空間。');
+      setError('空間不足，修改未儲存。請先匯出清單再騰出空間。');
       return false;
     }
   }
@@ -75,14 +75,14 @@ export function JourneyChecklist({ scope, tripId, tripName, packing }: { scope: 
   }
 
   return <section className="journey-checklist" aria-label="旅程清單">
-    <header className="journey-section-heading"><div><h2>出發前，逐樣準備好</h2><p>固定家庭旅行清單 · 數量以兩位成人、一位幼兒、八日七夜為例。AI 額外建議另列在最下方；勾選及個人修改按帳號、旅程儲存在此裝置。</p></div><Luggage size={32} strokeWidth={1.4} /></header>
+    <header className="journey-section-heading"><div><h2>出發前，逐樣準備好</h2><p>預設兩大一幼，八日七夜。每個帳戶嘅旅程清單只存喺本機。</p></div><Luggage size={32} strokeWidth={1.4} /></header>
     <div className="journey-check-progress"><span>已完成 <strong>{done} / {items.length}</strong></span><progress max={Math.max(1, items.length)} value={done} aria-label="清單完成進度" /></div>
     <div className="planner-check-filters"><label>搜尋用品<input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="名稱、分類或備註" /></label><label><input type="checkbox" checked={onlyPending} onChange={event => setOnlyPending(event.target.checked)} />只看未完成</label></div>
     {CHECKLIST_GROUPS.map((category, categoryIndex) => {
       const rows = items.filter(item => item.group === category);
       const visible = visibleItems.filter(item => item.group === category);
       if (!visible.length) return category === AI_CHECKLIST_GROUP && !rows.length && !search && !onlyPending
-        ? <section key={category} className="journey-check-group"><h3>{category}<span>0 / 0</span></h3><p className="muted">匯入行程後，額外用品建議會列在這裡；固定清單保持不變。</p></section> : null;
+        ? <section key={category} className="journey-check-group"><h3>{category}<span>0 / 0</span></h3><p className="muted">匯入行程後會顯示 AI 建議，不影響固定清單。</p></section> : null;
       return <section key={category} data-group={categoryIndex} className="journey-check-group"><h3>{category}<span>{rows.filter(row => row.done).length} / {rows.length}</span></h3>
         {visible.map(item => <div className={`journey-check-row${item.done ? ' is-done' : ''}`} key={item.id}>
           <label><input type="checkbox" aria-label={item.label} checked={item.done} onChange={() => save(items.map(row => row.id === item.id ? { ...row, done: !row.done } : row))} /><span><strong>{item.label}</strong>{item.note && <small>{item.note}</small>}</span></label>

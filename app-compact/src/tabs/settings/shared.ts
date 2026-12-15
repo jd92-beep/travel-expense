@@ -15,6 +15,7 @@ export type SettingsContext = {
   copyText: (text: string, ok: string) => Promise<void>;
   persons: Person[];
   currentTrip: TripProfile;
+  isTripCurrent: () => boolean;
   trips: TripProfile[];
   cloudSyncAvailable: boolean;
   userEmail: string | null;

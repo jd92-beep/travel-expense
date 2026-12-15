@@ -81,6 +81,9 @@ try {
         assert.equal(writes[2].p_trip_id, trip.supabaseId);
         assert.equal(writes[2].p_receipt.payment_method, null);
         assert.equal(writes[2].p_receipt.note, 'changed');
+        await assert.rejects(() => upsertSupabaseReceipt(session, state, { ...receipt, total: -1 }), /負數退款/);
+        assert.equal(requests.filter(r => r.resource === 'upsert_shared_trip_receipt').length, 3,
+          'A refund cannot be sent to an RPC that silently clamps it to zero');
         cases++;
       }
       if (role === 'owner') {
@@ -95,12 +98,20 @@ try {
         const files = requests.filter(r => r.resource === 'receipt_photos').map(r => r.body);
         assert.deepEqual(files.map(f => f.file_size), [2, 3, 2]);
         assert.deepEqual(files.map(f => f.storage_path), [first.storagePath, retry.storagePath, other.storagePath]);
+        await assert.rejects(() => uploadReceiptPhoto(session, id, 'x'.repeat(8_000_001)), /too large/);
+        await assert.rejects(() => uploadReceiptPhoto(session, id, 'data:image/jpeg;base64,'), /empty/);
+        const workingFetch = globalThis.fetch;
+        globalThis.fetch = async (input, init) => String(input).includes('/object/sign/')
+          ? Response.json({ message: 'Signing unavailable' }, { status: 403 }) : workingFetch(input, init);
+        const unsigned = await uploadReceiptPhoto(session, id, 'AQI=', 'image/jpeg', first.storagePath);
+        assert.deepEqual(unsigned, { storagePath: first.storagePath, publicUrl: '' });
+        globalThis.fetch = workingFetch;
         cases++;
       }
     }
   }
 
-  for (const legacy of [false, true]) {
+  for (const legacy of [false, true]) for (const background of [false, true]) {
     for (const days of [1, 2, 6, 11]) {
       const userId = uuid(++seq);
       const session = { access_token: 'synthetic-session', user: { id: userId } } as Session;
@@ -119,12 +130,17 @@ try {
         }
         return new Response(null, { status: 204 });
       };
-      const result = await upsertSupabaseTrip(session, { ...DEFAULT_STATE, trips: [local], activeTripId: local.id }, local);
+      const selected = { ...local, id: 'unrelated-trip' };
+      const customItinerary = [{ ...selected.itinerary[0], note: 'Other trip only', spots: [{ name: 'Other trip only' }] }];
+      const result = background
+        ? await upsertSupabaseTrip(session, { ...DEFAULT_STATE, trips: [selected, local], activeTripId: selected.id, customItinerary }, { ...local, itinerary: [] })
+        : await upsertSupabaseTrip(session, { ...DEFAULT_STATE, trips: [local], activeTripId: local.id }, local);
       await new Promise(resolve => setTimeout(resolve, 0));
       assert.equal(result.id, local.id);
       assert.equal(result.itinerary.length, days);
       const tripWrites = writes.filter(r => r.resource === 'trips');
       assert.equal(tripWrites.length, legacy ? 2 : 1);
+      assert.ok(!JSON.stringify(tripWrites).includes('Other trip only'), 'Missing days must not import another trip’s stops or notes');
       assert.ok(tripWrites.every(r => r.method === 'POST' && r.body.id === result.supabaseId && r.body.owner_id === userId));
       assert.ok(writes.some(r => r.resource === 'trip_members' && r.body.role === 'owner' && r.body.user_id === userId && r.body.trip_id === result.supabaseId));
       cases++;
@@ -205,6 +221,23 @@ try {
 
   const firstTrip = createTripProfile({ name: 'Locally selected', now: ++seq });
   const secondTrip = createTripProfile({ name: 'Other', now: ++seq });
+  const draft: Receipt = { id: 'same-id', sourceId: 'same-id', tripId: firstTrip.id, store: 'Draft', total: 25,
+    date: firstTrip.startDate, category: 'food', payment: 'cash', updatedAt: 10, photoThumb: 'new', _photoSyncedToSupabase: false };
+  const cloud = { ...draft, id: 'cloud', store: 'Changed elsewhere', total: 50, updatedAt: 20,
+    supabaseId: uuid(123), photoUrl: 'old-picture', _photoSyncedToSupabase: true, supabasePhotoPath: 'old-path' };
+  const mirror = { ...draft, tripId: secondTrip.id, notionPageId: 'second-page', store: 'Different trip', updatedAt: 30 };
+  for (const status of ['queued', 'error', 'failed'] as const) {
+    const initial = { ...DEFAULT_STATE, trips: [firstTrip, secondTrip], activeTripId: firstTrip.id, receipts: [draft],
+      syncQueue: [{ id: 'edit', type: 'receipt' as const, op: 'update' as const, entityId: draft.id, createdAt: 10,
+        updatedAt: 10, attempts: 1, status, error: status === 'queued' ? 'Network error' : '40001 version conflict' }] };
+    const merged = mergePulledData(mergePulledData(initial, [cloud, mirror]), [cloud, mirror]);
+    assert.equal(merged.receipts.length, 2, 'A mirror SourceID reused in another trip must not collide');
+    const local = merged.receipts.find(r => r.id === draft.id)!;
+    assert.deepEqual([local.store, local.total, local.supabaseId, local.photoUrl, local.supabasePhotoPath],
+      ['Draft', 25, cloud.supabaseId, undefined, undefined]);
+    assert.equal(merged.receipts.find(r => r.tripId === secondTrip.id)?.store, 'Different trip');
+    cases++;
+  }
   for (const elapsed of [0, 1, 60_000, 86_400_000]) {
     for (const total of [-9.99, 0.01, 8000]) {
       const now = Date.now();

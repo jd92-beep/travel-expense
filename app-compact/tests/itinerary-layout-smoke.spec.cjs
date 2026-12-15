@@ -31,7 +31,8 @@ for (const [theme,width,variant='normal'] of cases) {
     let requests=0;
     await page.route('**/itinerary-route-times',async route=>{
       requests++;
-      expect(route.request().postDataJSON()).toEqual({origin:'尖沙咀梳士巴利道 10 號, 香港',destination:'西九龍海庭道 3 號, 香港'});
+      // As with the visible links, use the supplied addresses verbatim (no guessed locality).
+      expect(route.request().postDataJSON()).toEqual({origin:'尖沙咀梳士巴利道 10 號',destination:'西九龍海庭道 3 號'});
       await route.fulfill({json:{ok:true,drive:{seconds:420,sourceUrl:null},transit:variant==='normal'?{seconds:540,sourceUrl:null}:null}});
     });
     await page.goto(origin+'/travel-expense/compact/#timeline');
@@ -69,6 +70,9 @@ for (const [theme,width,variant='normal'] of cases) {
     expect(view.pageOverflow).toBe(false);
     expect(view.buttonSpill).toBe(false);
     expect(view.modeTextWrap).toBe(false);
+    const durationFits = await leg.locator('.itinerary-route-estimate__mode strong').evaluateAll(nodes =>
+      nodes.length > 0 && nodes.every(n => n.getBoundingClientRect().height <= parseFloat(getComputedStyle(n).lineHeight) + 1));
+    expect(durationFits, 'a single-digit minute estimate should fit on one line').toBe(true);
     if (theme !== 'default') expect(view.theme).toBe(theme);
     if(theme==='japan_ukiyoe') {
       const inks=await day.evaluate(d=>['.timeline-day-title','.schedule-zone'].map(selector=>getComputedStyle(d.querySelector(selector)).color));

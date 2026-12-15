@@ -174,24 +174,45 @@ export async function googleReceiptOcr(
   return data;
 }
 
+// One non-retrying, account-bound request per consented lookup. Keep cancellation
+// from navigation/account changes and add a deadline for a stalled connection.
+async function mapsRequest<T>(
+  state: Pick<AppState, 'credentialBrokerUrl'>, accountId: string,
+  path: '/receipt-place-match' | '/itinerary-route-times', payload: Record<string, string>, signal: AbortSignal,
+): Promise<T> {
+  const token = accountId ? await currentSupabaseAccessToken(accountId) : '';
+  const authError = () => Object.assign(new Error('Maps account changed'), { status: 401 });
+  if (!token) throw authError();
+  signal.throwIfAborted();
+  const request = new AbortController();
+  const abort = () => request.abort();
+  const timeout = setTimeout(abort, 15_000);
+  signal.addEventListener('abort', abort, { once: true });
+  try {
+    const response = await fetch(brokerUrl(state) + path, {
+      method: 'POST', cache: 'no-store', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal: request.signal,
+      headers: { 'Content-Type': 'application/json', [SUPABASE_AUTH_HEADER]: 'Bearer ' + token },
+      body: JSON.stringify(payload),
+    });
+    const data = await parseBrokerResponse<T>(response);
+    request.signal.throwIfAborted();
+    if (!await currentSupabaseAccessToken(accountId)) throw authError();
+    request.signal.throwIfAborted();
+    return data;
+  } finally {
+    clearTimeout(timeout);
+    signal.removeEventListener('abort', abort);
+  }
+}
+
 export async function googleReceiptPlaceMatch(
   state: Pick<AppState, 'credentialBrokerUrl'>,
   accountId: string,
   query: { merchant: string; locality: string },
   signal: AbortSignal,
 ): Promise<string | null> {
-  const token = accountId ? await currentSupabaseAccessToken(accountId) : '';
-  const authError = () => Object.assign(new Error('Maps account changed'), { status: 401 });
-  if (!token) throw authError();
-  signal.throwIfAborted();
-  const response = await fetch(brokerUrl(state) + '/receipt-place-match', {
-    method: 'POST', cache: 'no-store', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal,
-    headers: { 'Content-Type': 'application/json', [SUPABASE_AUTH_HEADER]: 'Bearer ' + token },
-    body: JSON.stringify({ merchant: query.merchant, locality: query.locality }),
-  });
-  const result = await parseBrokerResponse<{ placeId: unknown }>(response);
-  signal.throwIfAborted();
-  if (!await currentSupabaseAccessToken(accountId)) throw authError();
+  const result = await mapsRequest<{ placeId: unknown }>(state, accountId, '/receipt-place-match',
+    { merchant: query.merchant, locality: query.locality }, signal);
   if (result.placeId === null) return null;
   if (typeof result.placeId !== 'string' || !/^[A-Za-z0-9_-]{3,512}$/.test(result.placeId)) throw new Error('Invalid Maps result');
   return result.placeId;
@@ -202,18 +223,9 @@ export async function googleItineraryRouteTimes(
   state: Pick<AppState,'credentialBrokerUrl'>, accountId:string,
   query:{origin:string;destination:string;departureTime?:string}, signal:AbortSignal,
 ) {
-  const token = accountId ? await currentSupabaseAccessToken(accountId) : '';
-  const stale = () => Object.assign(new Error('Maps account changed'),{status:401});
-  if (!token) throw stale();
-  signal.throwIfAborted();
-  const response=await fetch(brokerUrl(state)+'/itinerary-route-times',{
-    method:'POST',cache:'no-store',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal,
-    headers:{'Content-Type':'application/json',[SUPABASE_AUTH_HEADER]:'Bearer '+token},body:JSON.stringify(query),
-  });
-  const data=await parseBrokerResponse<{drive:unknown;transit:unknown}>(response);
-  signal.throwIfAborted();
-  if (!await currentSupabaseAccessToken(accountId)) throw stale();
-  signal.throwIfAborted();
+  const { origin, destination, departureTime } = query;
+  const data = await mapsRequest<{ drive: unknown; transit: unknown }>(state, accountId, '/itinerary-route-times',
+    { origin, destination, ...(departureTime ? { departureTime } : {}) }, signal);
   const estimate=(value:unknown):ItineraryRouteEstimate|null=>{
     if (value===null) return null;
     const item=value as Partial<ItineraryRouteEstimate>|undefined;

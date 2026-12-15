@@ -1,3 +1,4 @@
+import { isVersionConflictError } from '../lib/changeJournal';
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { AlertTriangle, CalendarDays, Camera, ChevronRight, Mail, Search, SlidersHorizontal } from 'lucide-react';
 import { Reveal, Toast } from '../components/ui';
@@ -7,8 +8,8 @@ import { takeReceiptRepairIntent } from '../lib/repairIntent';
 import type { AppState, CategoryId, Receipt, SyncQueueItem } from '../lib/types';
 import { ReceiptPhotoModal } from '../components/ReceiptPhotoModal';
 import { VisualIcon } from '../components/VisualIcon';
-import { categoryById, displayStore, fmt, getPersons, isPendingReceipt, safePhotoUrl, getReceiptHkdAmount, getReceiptTripAmount, getResolvedTripCurrency } from '../lib/domain';
-import { currencyPrefix } from '../lib/currency';
+import { categoryById, displayStore, getPersons, isPendingReceipt, safePhotoUrl, getReceiptHkdAmount, getReceiptTripAmount, getResolvedTripCurrency } from '../lib/domain';
+import { currencyPrefix, formatReceiptAmount } from '../lib/currency';
 import { isReceiptPhotoExpected, receiptHasLargePhoto, receiptPhotoNeedsSync } from '../lib/receiptHealth';
 
 type ReceiptHealthMarker = {
@@ -37,6 +38,7 @@ function isFailedQueueItem(item: SyncQueueItem): boolean {
 }
 
 function queueItemMatchesReceipt(item: SyncQueueItem, receipt: Receipt): boolean {
+  if (item.payload?.tripId && receipt.tripId && item.payload.tripId !== receipt.tripId) return false;
   return item.entityId === receipt.id
     || (!!receipt.sourceId && item.payload?.sourceId === receipt.sourceId)
     || (!!receipt.supabaseId && item.payload?.supabaseId === receipt.supabaseId)
@@ -52,7 +54,7 @@ function buildFailedQueueIndex(syncQueue: SyncQueueItem[] | undefined): FailedQu
     if (!isFailedQueueItem(item)) continue;
     if (item.entityId) index.set(item.entityId, item);
     const sourceId = item.payload?.sourceId;
-    if (sourceId) index.set(`src:${sourceId}`, item);
+    if (sourceId) index.set(`src:${item.payload?.tripId || ''}:${sourceId}`, item);
     const supabaseId = item.payload?.supabaseId;
     if (supabaseId) index.set(`sb:${supabaseId}`, item);
     const notionPageId = item.payload?.notionPageId;
@@ -63,7 +65,7 @@ function buildFailedQueueIndex(syncQueue: SyncQueueItem[] | undefined): FailedQu
 
 function lookupFailedQueueItem(index: FailedQueueIndex, receipt: Receipt): SyncQueueItem | undefined {
   return index.get(receipt.id)
-    || (receipt.sourceId ? index.get(`src:${receipt.sourceId}`) : undefined)
+    || (receipt.sourceId ? index.get(`src:${receipt.tripId || ''}:${receipt.sourceId}`) : undefined)
     || (receipt.supabaseId ? index.get(`sb:${receipt.supabaseId}`) : undefined)
     || (receipt.notionPageId ? index.get(`np:${receipt.notionPageId}`) : undefined);
 }
@@ -92,10 +94,6 @@ function buildSafeReceiptPayload(receipt: Receipt, updatedAt: number): SyncQueue
 // version mismatch), which needs the user to choose. A plain push failure (network,
 // schema, auth) is transient and just needs a retry — it must NOT show the "safe choice"
 // resolver, which previously fired on every transient error (the spurious "1 conflict").
-function isVersionConflictError(message?: string): boolean {
-  return !!message && /40001|version conflict|版本衝突/i.test(message);
-}
-
 function receiptHasTrueConflict(receipt: Receipt, failedIndex: FailedQueueIndex): boolean {
   if (receipt.ledgerSyncStatus === 'conflict') return true;
   const queueItem = findReceiptConflictQueueItem(receipt, failedIndex);
@@ -167,8 +165,11 @@ export function History({
       .filter((r) => category === 'all' || r.category === category)
       .filter((r) => !q || [displayStore(r), r.store, categoryById(r.category).name, r.category, r.note, r.itemsText,
         ...(r.lineItems || []).map(item => item.desc), r.region, r.regionSnapshot, r.date, r.bookingRef, r.address,
-        r.currency, r.total, fmt(r.total), r.originalAmount, fmt(getReceiptHkdAmount(r, state)),
-      ].some(value => String(value ?? '').toLowerCase().includes(q)))
+        r.currency, r.total, formatReceiptAmount(r.total), r.originalAmount, formatReceiptAmount(getReceiptHkdAmount(r, state)),
+      ].some(value => {
+        const text = String(value ?? '').toLowerCase();
+        return text.includes(q) || (text.includes(',') && text.replace(/,/g, '').includes(q));
+      }))
       .sort((a, b) => {
         const dateA = a.date || '0000-00-00';
         const dateB = b.date || '0000-00-00';
@@ -219,6 +220,9 @@ export function History({
       const currentReceipt = prev.receipts.find((receipt) => receipt.id === conflict.receipt.id) || conflict.receipt;
       const updatedReceipt: Receipt = {
         ...currentReceipt,
+        // Only this explicit resolution authorizes applying our draft over the
+        // version seen on pull. The RPC still rejects any subsequent cloud edit.
+        version: conflict.queueItem?.payload?.conflictVersion ?? currentReceipt.version,
         syncStatus: 'queued',
         // Clear the ledger-level conflict flag too — receiptHasTrueConflict() keys off it,
         // so leaving it set made the resolver card reappear forever after a resolution.
@@ -285,9 +289,9 @@ export function History({
           ...receipt,
           syncStatus: cloudStatus,
           ledgerSyncStatus: cloudStatus === 'synced' ? 'synced' : undefined,
-          // Do NOT stamp updatedAt: now — that made the stale local copy win every future
-          // merge against the cloud version the user just chose to trust. Keep the existing
-          // timestamp so the next pull can overwrite with the remote row.
+          // An offline edit (or skewed device clock) can be newer than the cloud
+          // row. Let the next pull win regardless of that local timestamp.
+          updatedAt: cloudStatus === 'synced' ? 1 : receipt.updatedAt,
         } : receipt),
         syncQueue: nextQueue,
         globalSyncStatus: stillHasFailedQueue ? prev.globalSyncStatus : (nextQueue.length ? 'queued' : 'idle'),
@@ -308,7 +312,7 @@ export function History({
       <div className="history-filter-deck history-filters">
         <label className="search-field">
           <Search size={16} />
-          <input type="search" aria-label="搜尋紀錄" placeholder="搜尋店家、類別或金額" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input type="search" aria-label="搜尋紀錄" placeholder="搜尋店家、金額" title="搜尋店家、類別或金額" value={query} onChange={(e) => setQuery(e.target.value)} />
         </label>
         <label className="history-filter-button">
           <SlidersHorizontal size={19} aria-hidden="true" />
@@ -392,7 +396,12 @@ export function History({
           {tripReceipts.length ? <><p>沒有符合搜尋或篩選條件的紀錄。</p><button type="button" className="secondary" onClick={() => { setQuery(''); setCategory('all'); }}>清除搜尋及篩選</button></> : '未有紀錄'}
         </div>
       )}
-      {Object.entries(groups).sort((a, b) => b[0].localeCompare(a[0])).map(([date, items], groupIdx) => (
+      {Object.entries(groups).sort((a, b) => b[0].localeCompare(a[0])).map(([date, items], groupIdx) => {
+        const tripTotal = items.reduce((sum, item) => sum + getReceiptTripAmount(item, state, resolvedTripCurrency), 0);
+        const hkdTotal = items.reduce((sum, item) => sum + getReceiptHkdAmount(item, state), 0);
+        const prefix = resolvedTripCurrency === 'JPY' ? '¥' : resolvedTripCurrency + ' ';
+        const subtotal = `${prefix}${formatReceiptAmount(tripTotal)} · HKD $${formatReceiptAmount(hkdTotal)}`;
+        return (
         <Reveal key={date} className="history-date-reveal" delay={Math.min(0.16, groupIdx * 0.018)}>
         <details className="card history-expandable-group" open>
           <summary className="section-head history-expandable-summary">
@@ -401,7 +410,7 @@ export function History({
               <h2>{historyDateLabel(date)}</h2>
               <span className="pill">{items.length} 筆</span>
             </div>
-            <span className="history-date-total">{resolvedTripCurrency === 'JPY' ? '¥' : (resolvedTripCurrency + ' ')}{fmt(items.reduce((sum, item) => sum + getReceiptTripAmount(item, state, resolvedTripCurrency), 0))} · HKD ${fmt(items.reduce((sum, item) => sum + getReceiptHkdAmount(item, state), 0))}</span>
+            <span className="history-date-total">{subtotal}</span>
           </summary>
           <div className="history-record-stack">
             {items.map((r) => {
@@ -425,7 +434,8 @@ export function History({
                       )}
                       <button type="button" className="history-open-receipt" aria-label={`開啟紀錄：${displayStore(r)}`}>{displayStore(r)}</button>
                     </strong>
-                    <small>{[cat.name, r.date ? r.date.slice(5).replace('-', '/') : '', r.region || r.regionSnapshot, person?.name].filter(Boolean).join(' · ')}</small>
+                    <small className="history-entry-meta">{[cat.name, r.region || r.regionSnapshot, person?.name].filter(Boolean).map((label, i) =>
+                      <span key={i}>{label}</span>)}</small>
                     {healthMarkers.length > 0 && (
                       <span className="history-health-markers" aria-label={`Receipt health markers for ${displayStore(r)}`}>
                         {healthMarkers.map((marker) => (
@@ -453,8 +463,8 @@ export function History({
                     )}
                   </span>
                   <span className="amount history-ledger-amount">
-                    <strong>{currencyPrefix(r.currency || r.originalCurrency || 'JPY')}{fmt(r.total)}</strong>
-                    <small>HKD ${fmt(getReceiptHkdAmount(r, state))}</small>
+                    <strong>{currencyPrefix(r.currency || r.originalCurrency || 'JPY')}{formatReceiptAmount(r.total)}</strong>
+                    <small>HKD ${formatReceiptAmount(getReceiptHkdAmount(r, state))}</small>
                   </span>
                   <ChevronRight className="history-row-chevron" size={21} aria-hidden="true" />
                 </div>
@@ -462,12 +472,13 @@ export function History({
             })}
             <div className="history-day-subtotal">
               <span>當日小計</span>
-              <strong>{resolvedTripCurrency === 'JPY' ? '¥' : (resolvedTripCurrency + ' ')}{fmt(items.reduce((sum, item) => sum + getReceiptTripAmount(item, state, resolvedTripCurrency), 0))} · HKD ${fmt(items.reduce((sum, item) => sum + getReceiptHkdAmount(item, state), 0))}</strong>
+              <strong>{subtotal}</strong>
             </div>
           </div>
         </details>
         </Reveal>
-      ))}
+        );
+      })}
       </div>
       {viewPhoto && <ReceiptPhotoModal receipt={viewPhoto} onClose={() => setViewPhoto(null)} />}
     </section>

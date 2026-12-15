@@ -11,7 +11,7 @@ import {
   sharePercents,
   todayForReceipts,
 } from '../src/lib/domain.ts';
-import { amountToHkd, hkdToCurrency, perHkdForCurrency } from '../src/lib/currency.ts';
+import { amountToHkd, formatReceiptAmount, hkdToCurrency, perHkdForCurrency, receiptForeign, receiptHkd } from '../src/lib/currency.ts';
 import { migrateAppState, stampReceiptForTrip } from '../src/domain/trip/normalize.ts';
 import type { AppState, Receipt } from '../src/lib/types.ts';
 
@@ -63,6 +63,26 @@ assert.equal(
 const pinned = receipt({ total: 100, currency: 'GBP', exchangeRate: 0.095, exchangeRatePinned: true, hkdAmount: 1053 });
 assert.equal(getReceiptHkdAmount(pinned, baseState), Math.round(100 / 0.095),
   'pinned rate 0.095 must convert with the real rate, not the 0.1 floor');
+assert.equal(stampReceiptForTrip(baseState, pinned).hkdAmount, 1053, 'legacy whole HKD snapshot survives rehydration');
+assert.equal(stampReceiptForTrip(baseState, { ...pinned, hkdAmount: undefined }).hkdAmount, 1052.63);
+assert.equal(receiptHkd(20.1, 20), 1.01, 'decimal half-cent rounds away from zero');
+assert.equal(receiptHkd(-20.1, 20), -1.01);
+assert.equal(receiptHkd(0.01, 1e-7), 100000);
+assert.equal(receiptForeign(1.5, 0.67), 1.01);
+assert.equal(formatReceiptAmount(1000.33), '1,000.33');
+assert.equal(formatReceiptAmount(1000), '1,000');
+for (const exchangeRatePinned of [false, true]) {
+  const split = receipt({ total: 33.33, currency: 'JPY', exchangeRate: 20, exchangeRatePinned });
+  const first = stampReceiptForTrip(baseState, split);
+  const reloaded = migrateAppState({ ...baseState, rate: 25, receipts: [first] }).receipts[0];
+  assert.equal(first.hkdAmount, 1.67);
+  assert.equal(reloaded.hkdAmount, 1.67);
+  assert.equal(getReceiptHkdAmount(reloaded, baseState), 1.67);
+  assert.equal(getReceiptTripAmount(reloaded, baseState, 'HKD'), 1.67);
+  assert.equal(getReceiptTripAmount(reloaded, baseState, 'JPY'), 33.33);
+  const old = stampReceiptForTrip(baseState, { ...split, hkdAmount: 2 });
+  assert.equal(getReceiptHkdAmount(old, baseState), 2, 'legacy snapshot survives even with >10% rounding difference');
+}
 const stampedPound = stampReceiptForTrip(baseState, receipt({ total: 95, currency: 'GBP', exchangeRate: 0.095, exchangeRatePinned: true }));
 assert.equal(stampedPound.exchangeRate, 0.095, 'stamping must not replace a valid small rate');
 assert.equal(stampedPound.hkdAmount, 1000, '95 GBP at 0.095 GBP/HKD is exactly HKD 1000');
@@ -78,7 +98,7 @@ assert.equal(stampReceiptForTrip(baseState, receipt({ total: 95, currency: 'HKD'
 
 // --- zero / negative totals ---
 assert.equal(getReceiptHkdAmount(receipt({ total: 0, currency: 'JPY' }), baseState), 0);
-assert.equal(getReceiptHkdAmount(receipt({ total: -500, currency: 'JPY' }), baseState), -25,
+assert.equal(getReceiptHkdAmount(receipt({ total: -500, currency: 'JPY' }), baseState), -24.56,
   'negative totals convert (refund) rather than NaN');
 
 // --- multi-currency trip amount via HKD anchor ---

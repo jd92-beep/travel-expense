@@ -43,7 +43,7 @@ export function canUseNotionMirror(state: AppState, cloudSyncAvailable = false, 
 export function notionMirrorGuardMessage(state: AppState, cloudSyncAvailable = false, userEmail: string | null = null): string {
   if (isBoss(userEmail)) return '';
   if (cloudSyncAvailable && !hasUserScopedNotionDatabase(state)) {
-    return 'Supabase public 帳號需要先設定自己嘅 Notion database ID；系統唔會使用預設共享 Notion notebook。';
+    return '請設定個人 Notion 資料庫 ID，不會使用共享資料庫。';
   }
   if (cloudSyncAvailable && state.personalNotionConnected !== true) {
     return '請先喺 Settings 連接你自己嘅 Personal Notion notebook。';

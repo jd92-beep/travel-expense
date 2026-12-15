@@ -298,6 +298,6 @@ test('boot keeps exhausted permission errors visible for manual retry', async ({
     const item = JSON.parse(localStorage.getItem('boss-japan-tracker') || '{}').syncQueue?.[0];
     return item && { status: item.status, attempts: item.attempts, error: item.error };
   })).toEqual({ status: 'error', attempts: 3, error: 'permission denied' });
-  await expect(page.getByText(/權限問題/)).toBeVisible();
+  await expect(page.getByText(/請檢查旅程權限/)).toBeVisible();
   await expect(page.getByRole('button', { name: '手動重試' })).toBeVisible();
 });

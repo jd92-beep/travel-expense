@@ -4,7 +4,7 @@ import { buildReceiptPrompt, buildTextReceiptPrompt, buildTripExtractionPrompt, 
 import { PROVIDER_MODELS, aiModelRecord } from './provider-catalog.js';
 
 const SERVICE = 'travel-expense-credential-broker';
-const VERSION = '2026.12.08.1';
+const VERSION = '2026.12.15.1';
 const SESSION_HEADER = 'X-Travel-Session';
 const SUPABASE_AUTH_HEADER = 'X-Supabase-Auth';
 const SESSION_TTL_MS = 1000 * 60 * 60 * 8;
@@ -1327,7 +1327,7 @@ async function googleJson(env, prompt, kind, image, requestedModel, credential) 
 }
 
 function weatherApiCodeToWmo(code) {
-  const n = Number(code);
+  const n = weatherValue(code);
   if (n === 1000) return 0;
   if (n === 1003) return 1;
   if (n === 1006) return 2;
@@ -1338,7 +1338,14 @@ function weatherApiCodeToWmo(code) {
   if ([1189, 1192, 1195, 1243, 1246].includes(n)) return 63;
   if ([1198, 1201].includes(n)) return 65;
   if ([1063, 1150, 1153, 1168, 1171, 1180, 1183, 1186, 1240].includes(n)) return 80;
-  return 3;
+  return null;
+}
+
+// Missing observations are not measured zeroes. Preserve the array offsets so
+// every client reads the same timestamp even when a provider omits one field.
+function weatherValue(value) {
+  if (typeof value === 'string' && value.trim()) value = Number(value);
+  return Number.isFinite(value) ? value : null;
 }
 
 function weatherApiToForecastShape(data) {
@@ -1359,34 +1366,39 @@ function weatherApiToForecastShape(data) {
   for (const day of data?.forecast?.forecastday || []) {
     for (const hour of day?.hour || []) {
       hourly.time.push(String(hour.time || '').replace(' ', 'T').slice(0, 16));
-      hourly.temperature_2m.push(Number(hour.temp_c));
-      hourly.apparent_temperature.push(Number(hour.feelslike_c));
+      hourly.temperature_2m.push(weatherValue(hour.temp_c));
+      hourly.apparent_temperature.push(weatherValue(hour.feelslike_c));
       hourly.weather_code.push(weatherApiCodeToWmo(hour.condition?.code));
-      hourly.precipitation_probability.push(Number(hour.chance_of_rain ?? 0));
-      hourly.precipitation.push(Number(hour.precip_mm ?? 0));
-      hourly.relative_humidity_2m.push(Number(hour.humidity ?? 0));
-      hourly.wind_speed_10m.push(Number(hour.wind_kph ?? 0));
-      hourly.wind_direction_10m.push(Number(hour.wind_degree ?? 0));
-      hourly.wind_gusts_10m.push(Number(hour.gust_kph ?? 0));
-      hourly.cloud_cover.push(Number(hour.cloud ?? 0));
-      hourly.uv_index.push(Number(hour.uv ?? 0));
+      hourly.precipitation_probability.push(weatherValue(hour.chance_of_rain));
+      hourly.precipitation.push(weatherValue(hour.precip_mm));
+      hourly.relative_humidity_2m.push(weatherValue(hour.humidity));
+      hourly.wind_speed_10m.push(weatherValue(hour.wind_kph));
+      hourly.wind_direction_10m.push(weatherValue(hour.wind_degree));
+      hourly.wind_gusts_10m.push(weatherValue(hour.gust_kph));
+      hourly.cloud_cover.push(weatherValue(hour.cloud));
+      hourly.uv_index.push(weatherValue(hour.uv));
     }
   }
   return {
     source: 'WeatherAPI.com',
+    timezone: data?.location?.tz_id,
     location: data?.location || null,
     current: data?.current || null,
     hourly,
   };
 }
 
-async function weatherApiForecast(env, body) {
+function weatherQuery(body) {
+  const lat = weatherValue(body?.lat);
+  const lon = weatherValue(body?.lon);
+  if (lat == null || lon == null || Math.abs(lat) > 90 || Math.abs(lon) > 180) throw new HttpError('Invalid weather location', 400);
+  const days = Math.max(1, Math.min(3, Math.trunc(weatherValue(body.days) || 3)));
+  return { lat, lon, days };
+}
+
+async function weatherApiForecast(env, { lat, lon, days }) {
   const credential = await readWeatherApiCredential(env);
   if (!credential?.secret) throw new Error('WeatherAPI credential missing');
-  const lat = Number(body.lat);
-  const lon = Number(body.lon);
-  if (!Number.isFinite(lat) || !Number.isFinite(lon)) throw new HttpError('Weather location missing', 400);
-  const days = Math.max(1, Math.min(3, Number(body.days) || 3));
   const url = new URL('https://api.weatherapi.com/v1/forecast.json');
   url.searchParams.set('key', credential.secret);
   url.searchParams.set('q', `${lat},${lon}`);
@@ -1394,7 +1406,7 @@ async function weatherApiForecast(env, body) {
   url.searchParams.set('aqi', 'no');
   url.searchParams.set('alerts', 'no');
   const data = await parseProviderJson(await fetch(url.toString(), {
-    headers: { Accept: 'application/json' },
+    headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(10_000), redirect: 'error',
   }));
   return weatherApiToForecastShape(data);
 }
@@ -1934,9 +1946,9 @@ async function handleRequest(request, env) {
     if (url.pathname === '/weather/forecast') {
       const user = await optionalSupabaseUser(request, env);
       if (!user) await verifySession(request.headers.get(SESSION_HEADER), env);
-      const body = await readJson(request);
+      const body = weatherQuery(await readJson(request));
       await consumeSupabaseAiQuota(env, user, 'weather', request);
-      return json({ ok: true, data: await weatherApiForecast(env, body) }, 200, cors);
+      return json({ ok: true, data: await weatherApiForecast(env, body) }, 200, { ...cors, 'Cache-Control': 'no-store' });
     }
 
     const edgeBrokerRoute = url.pathname === '/credentials/status' || url.pathname === '/credentials/test';

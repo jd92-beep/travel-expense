@@ -1,14 +1,15 @@
-import { Calculator, Camera, Check, ChevronRight, ImageIcon, LoaderCircle, Mail, Mic, PenLine, RefreshCw, Repeat2, X } from 'lucide-react';
+import { Calculator, Camera, Check, ImageIcon, LoaderCircle, Mail, Mic, PenLine, RefreshCw, Repeat2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, useId, type ChangeEvent, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { StatefulActionButton, Toast } from '../components/ui';
 import { JourneyCover } from '../components/journey/JourneyCover';
 import { GoogleReceiptOcr } from '../components/GoogleReceiptOcr';
 import { RateReference } from '../components/RateReference';
+import { CalculatorButton } from '../components/AmountCalculator';
 import { CurrencyCalculator, RateModeSwitch } from '../components/CurrencyTools';
-import { heuristicReceiptFromText, parseTextWithAi, scanReceiptImage } from '../lib/ai';
-import { convertAmount, currencyPrefix, fetchLiveCurrencySnapshot, loadCurrencySnapshot, perHkdForCurrency, usableSnapshot, SUPPORTED_CURRENCIES, type CurrencySnapshot } from '../lib/currency';
-import { categoryById, compressPhoto, displayStore, getReceiptTripAmount, getResolvedTripCurrency, isPendingReceipt, todayForReceipts } from '../lib/domain';
+import { heuristicReceiptFromText, isQuotaOrRateLimitError, parseTextWithAi, scanReceiptImage } from '../lib/ai';
+import { convertAmount, currencyPrefix, fetchLiveCurrencySnapshot, formatReceiptAmount, loadCurrencySnapshot, perHkdForCurrency, usableSnapshot, SUPPORTED_CURRENCIES, type CurrencySnapshot } from '../lib/currency';
+import { categoryById, displayStore, getReceiptTripAmount, getResolvedTripCurrency, isPendingReceipt, todayForReceipts } from '../lib/domain';
 import { formatRate } from '../lib/rateMode';
 import { redactedError } from '../lib/credentialBroker';
 import type { AppState, Receipt } from '../lib/types';
@@ -94,18 +95,22 @@ export function Scan({
   cloudSyncAvailable = false,
   cloudAccountId = '',
   state,
+  processing,
+  isCurrentTrip,
   onBusyChange,
   batch,
   setBatch,
 }: {
   updateState: (patch: Partial<AppState>) => void;
-  onManual: () => void;
+  onManual: (calculate?: boolean) => void;
   onDraft: (receipt: Receipt) => void;
   onImport: (receipts: Receipt[]) => void;
   onPull?: () => Promise<void>;
   cloudSyncAvailable?: boolean;
   cloudAccountId?: string;
   state: AppState;
+  processing: boolean;
+  isCurrentTrip: () => boolean;
   onBusyChange?: (busy: string) => void;
   batch: BatchReceipt[];
   setBatch: React.Dispatch<React.SetStateAction<BatchReceipt[]>>;
@@ -139,7 +144,7 @@ export function Scan({
   }, [mode]);
   const [fxOpen, setFxOpen] = useState(false);
   const [calcOpen, setCalcOpen] = useState(false);
-  const [inputKey, setInputKey] = useState(0);
+  const occupied = processing || !!busy;
   const [lastScanFile, setLastScanFile] = useState<File | null>(null);
   const [lastDraft, setLastDraft] = useState<Receipt | null>(null);
   const trip = activeTrip(state);
@@ -155,27 +160,7 @@ export function Scan({
   const stateRef = useRef(state);
   stateRef.current = state;
   const [reading, setReading] = useState<{ preview: string; phase: ReadingPhase } | null>(null);
-  const readingUrlRef = useRef('');
-  useEffect(() => () => { if (readingUrlRef.current) URL.revokeObjectURL(readingUrlRef.current); }, []);
   const mountedAtRef = useRef(Date.now());
-
-  const showReading = useCallback((file: File, phase: ReadingPhase) => {
-    if (!mountedRef.current) return;
-    setReading((current) => {
-      if (current) URL.revokeObjectURL(current.preview);
-      readingUrlRef.current = URL.createObjectURL(file);
-      return { preview: readingUrlRef.current, phase };
-    });
-  }, []);
-  const clearReading = useCallback(() => {
-    if (!mountedRef.current) return;
-    setReading((current) => {
-      if (current) URL.revokeObjectURL(current.preview);
-      readingUrlRef.current = '';
-      return null;
-    });
-  }, []);
-
   useEffect(() => {
     setFrom(tripCurrency);
   }, [tripCurrency]);
@@ -246,32 +231,20 @@ export function Scan({
 
   const handleImage = useCallback(async (file?: File, retry = false) => {
     if (!file) {
-      setStatus('未收到圖片。相機無彈出時，請試相簿或手動記一筆。');
+      setStatus('未收到相片，請揀相簿或手動記帳。');
       return;
     }
     const scanState = stateRef.current;
     if (!retry) setLastScanFile(file);
     setBusyWithGlobal('ocr');
     setStatus('讀取收據圖片…');
-    showReading(file, 'prepare');
-    let localThumb: string | undefined = undefined;
+    setReading({ preview: '', phase: 'prepare' });
+    let localThumb: string | undefined;
     try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.onerror = () => reject(reader.error || new Error('讀取相片失敗'));
-        reader.readAsDataURL(file);
-      });
-      const [, mime = '', base64 = ''] = dataUrl.match(/^data:([^;]+);base64,(.*)$/) || [];
-      const compressed = await compressPhoto(base64, mime, 480);
-      if (compressed) localThumb = compressed;
-    } catch (e) {
-      console.warn('Pre-compressing thumbnail failed:', e);
-    }
-
-    if (mountedRef.current) setReading((current) => (current ? { ...current, phase: 'read' } : current));
-    try {
-      const receipt = await scanReceiptImage(file, scanState);
+      const receipt = await scanReceiptImage(file, scanState, thumb => {
+        localThumb = thumb;
+        if (mountedRef.current) setReading({ preview: 'data:image/jpeg;base64,' + thumb, phase: 'read' });
+      }, isCurrentTrip);
       openDraft({ ...receipt, tripId: activeTrip(scanState).id, tripLinkSource: 'explicit' });
       if (mountedRef.current) setStatus('OCR 完成，請確認欄位。');
     } catch (error) {
@@ -287,13 +260,13 @@ export function Scan({
         photoThumb: localThumb,
       };
       openDraft(draft);
-      if (mountedRef.current) setStatus('未能自動 OCR，已開啟 React 確認表俾你手動補資料。');
+      if (mountedRef.current) setStatus('未能讀取，請手動補資料。');
     } finally {
-      clearReading();
+      if (mountedRef.current) setReading(null);
       if (mountedRef.current) setBusy('');
       onBusyChange?.('');
     }
-  }, [openDraft, setBusyWithGlobal, onBusyChange, showReading, clearReading]);
+  }, [openDraft, setBusyWithGlobal, onBusyChange, isCurrentTrip]);
 
   const handleCameraChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
     const file = event.currentTarget.files?.[0];
@@ -307,21 +280,17 @@ export function Scan({
     if (file) void handleImage(file);
   }, [handleImage]);
 
-  const triggerCamera = useCallback(() => {
+  // Preserve native picker activation. Each change handler already resets the
+  // input value, so selecting the same photo never needs a delayed remount.
+  function triggerCamera() {
     setMode('scan');
-    setInputKey((k) => k + 1);
-    if (busy !== 'ocr') {
-      Promise.resolve().then(() => cameraRef.current?.click());
-    }
-  }, [busy]);
+    cameraRef.current?.click();
+  }
 
-  const triggerGallery = useCallback(() => {
+  function triggerGallery() {
     setMode('scan');
-    setInputKey((k) => k + 1);
-    if (busy !== 'ocr') {
-      Promise.resolve().then(() => galleryRef.current?.click());
-    }
-  }, [busy]);
+    galleryRef.current?.click();
+  }
 
   async function handleVoiceParse() {
     if (!voiceText.trim()) return;
@@ -345,7 +314,7 @@ export function Scan({
   async function startSpeech() {
     const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SpeechRecognition) {
-      setStatus('呢個瀏覽器唔支援 Web Speech API，可以直接貼語音文字。');
+      setStatus('暫不支援語音輸入，請貼上文字。');
       return;
     }
     if (speechRef.current) {
@@ -385,7 +354,7 @@ export function Scan({
         return;
       }
       setBatch(receipts.map((r) => ({ ...r, tripId: activeTrip(state).id, tripLinkSource: 'explicit', store: r.store.startsWith('⏳ ') ? r.store : `⏳ ${r.store}`, selected: true })));
-      if (mountedRef.current) { setEmailText(''); setStatus(`已解析 ${receipts.length} 筆，請喺 batch confirm 核對。`); }
+      if (mountedRef.current) { setEmailText(''); setStatus(`已解析 ${receipts.length} 筆，請逐筆核對。`); }
     } catch (error) {
       if (mountedRef.current) setStatus(`Email 解析失敗：${redactedError(error)}`);
     } finally {
@@ -401,25 +370,15 @@ export function Scan({
     if (mountedRef.current) setStatus(`解析 ${list.length} 張 email 截圖…`);
     try {
       const receipts: Receipt[] = [];
+      let quotaStopped = false;
       for (const file of list) {
-        let localThumb: string | undefined = undefined;
+        if (!isCurrentTrip()) return;
+        let localThumb: string | undefined;
         try {
-          const dataUrl = await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(String(reader.result || ''));
-            reader.onerror = () => reject(reader.error || new Error('讀取相片失敗'));
-            reader.readAsDataURL(file);
-          });
-          const [, mime = '', base64 = ''] = dataUrl.match(/^data:([^;]+);base64,(.*)$/) || [];
-          const compressed = await compressPhoto(base64, mime, 480);
-          if (compressed) localThumb = compressed;
-        } catch (e) {
-          console.warn('Pre-compressing email batch thumbnail failed:', e);
-        }
-
-        try {
-          receipts.push(await scanReceiptImage(file, state));
+          if (mountedRef.current) setStatus(`正在讀取第 ${receipts.length + 1} / ${list.length} 張截圖…`);
+          receipts.push(await scanReceiptImage(file, state, thumb => { localThumb = thumb; }, isCurrentTrip));
         } catch (error) {
+          quotaStopped = isQuotaOrRateLimitError(error);
           receipts.push({
             id: `email_img_${Date.now()}_${Math.random().toString(16).slice(2)}`,
             store: `⏳ 截圖解析失敗: ${safeFileStem(file)}`,
@@ -434,35 +393,26 @@ export function Scan({
             photoThumb: localThumb,
             createdAt: Date.now(),
           } as Receipt);
+          if (quotaStopped) break;
         }
       }
       setBatch(receipts.map((r) => ({ ...r, tripId: activeTrip(state).id, tripLinkSource: 'explicit', source: 'react-email-image', store: r.store.startsWith('⏳ ') ? r.store : `⏳ ${r.store}`, selected: true })));
-      if (mountedRef.current) setStatus(`已解析 ${receipts.length} 筆截圖，請核對後保存。`);
+      if (mountedRef.current) setStatus(quotaStopped
+        ? `已達用量或速率上限，尚有 ${list.length - receipts.length} 張未處理，請稍後再試。`
+        : `已處理 ${receipts.length} 張截圖，請核對後保存。`);
     } catch (error) {
       if (mountedRef.current) setStatus(`截圖解析失敗：${redactedError(error)}`);
     } finally {
-      if (mountedRef.current) {
-        setBusy('');
-        window.setTimeout(() => {
-          if (mountedRef.current) setInputKey((key) => key + 1);
-        }, 100);
-      }
+      if (mountedRef.current) setBusy('');
       onBusyChange?.('');
     }
-  }, [state, setBatch, onBusyChange]);
+  }, [state, setBatch, onBusyChange, setBusyWithGlobal, isCurrentTrip]);
 
   const handleEmailImagesChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
     const files = event.currentTarget.files ? Array.from(event.currentTarget.files) : [];
     event.currentTarget.value = '';
     if (files.length) void handleEmailImages(files);
   }, [handleEmailImages]);
-
-  const triggerEmailImages = useCallback(() => {
-    setInputKey((k) => k + 1);
-    if (busy !== 'email-image') {
-      Promise.resolve().then(() => emailImageRef.current?.click());
-    }
-  }, [busy]);
 
   function updateBatch(id: string, patch: Partial<BatchReceipt>) {
     setBatch((rows) => rows.map((row) => (row.id === id ? { ...row, ...patch } : row)));
@@ -526,7 +476,7 @@ export function Scan({
     try {
       await onPull?.();
       if (!mountedRef.current) return;
-      setStatus('已透過 Sync Engine 拉取雲端資料。');
+      setStatus('已從雲端更新。');
     } catch (error) {
       if (!mountedRef.current) return;
       setStatus(`雲端同步失敗：${redactedError(error)}`);
@@ -563,7 +513,7 @@ export function Scan({
       const snapshot = await fetchLiveCurrencySnapshot();
       if (!isCurrent()) return;
       setFx(snapshot);
-      setStatus('參考匯率已更新；記帳設定及已存收據不變。');
+      setStatus('已更新參考匯率，記帳匯率不變。');
     } catch (error) {
       if (isCurrent()) setFxError(`未能更新參考匯率：${redactedError(error)} 保留原有記帳設定。`);
     } finally {
@@ -613,11 +563,10 @@ export function Scan({
 
   return (
     <section className="scan-page w-full min-h-screen px-4 pb-28 pt-5">
-      <input key={`camera-${inputKey}`} id={CAMERA_INPUT_ID} ref={cameraRef} className="visually-hidden-file" type="file" accept="image/*" capture="environment" onChange={handleCameraChange} />
-      <input key={`gallery-${inputKey}`} id={GALLERY_INPUT_ID} ref={galleryRef} className="visually-hidden-file" type="file" accept="image/*" onChange={handleGalleryChange} />
-      <input key={`email-${inputKey}`} id={EMAIL_IMAGE_INPUT_ID} ref={emailImageRef} className="visually-hidden-file" type="file" accept="image/*" multiple onChange={handleEmailImagesChange} />
+      <input disabled={occupied} id={CAMERA_INPUT_ID} ref={cameraRef} className="visually-hidden-file" type="file" accept="image/*" capture="environment" onChange={handleCameraChange} />
+      <input disabled={occupied} id={GALLERY_INPUT_ID} ref={galleryRef} className="visually-hidden-file" type="file" accept="image/*" onChange={handleGalleryChange} />
+      <input disabled={occupied} id={EMAIL_IMAGE_INPUT_ID} ref={emailImageRef} className="visually-hidden-file" type="file" accept="image/*" multiple onChange={handleEmailImagesChange} />
 
-      <header className="planner-scan-heading"><div><h2>沿途記帳</h2><p>拍下、確認，收好每一筆旅程開支。</p></div><Camera size={26} strokeWidth={1.5} /></header>
       <div className="scan-layout">
         <div className="scan-desk">
           <header className="scan-visa">
@@ -641,7 +590,7 @@ export function Scan({
             {reading ? (
               <div className="scan-reading" role="status">
                 <span className="scan-reading-photo">
-                  <img src={reading.preview} alt="" />
+                  {reading.preview ? <img src={reading.preview} alt="" /> : <Camera size={24} aria-hidden="true" />}
                 </span>
                 <ol className="scan-reading-steps">
                   <li className={reading.phase === 'prepare' ? 'is-active' : 'is-done'}>
@@ -659,11 +608,10 @@ export function Scan({
                 </ol>
               </div>
             ) : (
-              <button type="button" className="scan-stamp-shutter" aria-label="相機：掃描收據" disabled={busy === 'ocr'} onClick={triggerCamera}>
+              <button type="button" className="scan-stamp-shutter" aria-label="相機：掃描收據" disabled={occupied} onClick={triggerCamera}>
                 <span className="scan-stamp-face">
                   <Camera size={30} aria-hidden="true" />
                   <strong>掃描收據</strong>
-                  <small>拍下收據，確認後記入旅程</small>
                 </span>
               </button>
             )}
@@ -671,7 +619,7 @@ export function Scan({
 
           </div>
           <nav className="scan-routes" aria-label="其他記帳方式">
-            <button type="button" className="scan-route" aria-label="相簿" disabled={busy === 'ocr'} onClick={triggerGallery}>
+            <button type="button" className="scan-route" aria-label="相簿" disabled={occupied} onClick={triggerGallery}>
               <i className="scan-route-ring" aria-hidden="true"><ImageIcon size={22} /></i>
               <span>相簿</span><small>選取收據相片</small>
             </button>
@@ -683,24 +631,27 @@ export function Scan({
               <i className="scan-route-ring" aria-hidden="true"><Mail size={22} /></i>
               <span>Email</span><small>預訂及截圖</small>
             </button>
-            <button type="button" className="scan-route" aria-label="手動" onClick={onManual}>
+            <button type="button" className="scan-route" aria-label="手動" onClick={() => onManual()}>
               <i className="scan-route-ring" aria-hidden="true"><PenLine size={22} /></i>
               <span>手動</span><small>自行填寫紀錄</small>
             </button>
           </nav>
 
-          {import.meta.env.VITE_GOOGLE_RECEIPT_OCR === '1' && (
-            <GoogleReceiptOcr key={trip.id} state={state} tripId={trip.id} accountId={cloudAccountId} onDraft={openDraft} />
-          )}
-
-          <button type="button" className="scan-calc-launch" onClick={() => setCalcOpen(true)}>
-            <i aria-hidden="true"><Calculator size={22} /></i>
-            <span>
-              <strong>貨幣計數機</strong>
-              <small>{tripCurrency === 'HKD' ? '港幣計算' : `${tripCurrency} ⇄ HKD · ${fxFixed ? '固定' : '即時'} ${formatRate(rate)}`}</small>
-            </span>
-            <ChevronRight size={18} aria-hidden="true" />
-          </button>
+          <div className="scan-calculators">
+            {import.meta.env.VITE_GOOGLE_RECEIPT_OCR === '1' && (
+              <GoogleReceiptOcr key={trip.id} state={state} tripId={trip.id} accountId={cloudAccountId} onDraft={openDraft} />
+            )}
+            <button type="button" className="scan-calc-launch" aria-haspopup="dialog" onClick={() => setCalcOpen(true)}>
+              <strong><Repeat2 size={19} aria-hidden="true" />貨幣計數機</strong>
+              <small>{tripCurrency === 'HKD' ? '港幣計算' : `${tripCurrency} · ${fxFixed ? '固定' : '參考'} ${formatRate(rate)}`}</small>
+            </button>
+            {trip.sharing?.role !== 'viewer' && (
+              <button type="button" className="scan-amount-launch" aria-label="金額計數機" aria-haspopup="dialog" onClick={() => onManual(true)}>
+                <strong><Calculator size={19} aria-hidden="true" />金額計數機</strong>
+                <small>{tripCurrency} · 記帳</small>
+              </button>
+            )}
+          </div>
 
           {mode === 'voice' && (
             <div ref={modePanelRef} className="scan-sheet" role="region" aria-label="語音記帳">
@@ -708,9 +659,9 @@ export function Scan({
                 <button className="secondary" type="button" onClick={startSpeech} disabled={isListening}>
                   <Mic size={18} className={isListening ? 'scan-listening' : ''} aria-hidden="true" /> {isListening ? '聆聽中…' : '開始聽'}
                 </button>
-                <StatefulActionButton className="primary" type="button" disabled={!voiceText.trim() || busy === 'voice'} onClick={handleVoiceParse}>解析</StatefulActionButton>
+                <StatefulActionButton className="primary" type="button" disabled={!voiceText.trim() || occupied} onClick={handleVoiceParse}>解析</StatefulActionButton>
               </div>
-              <textarea value={voiceText} onChange={(e) => setVoiceText(e.target.value)} rows={3} aria-label="語音文字" placeholder="例：喺全家買飯糰同飲品 580 yen，用 Suica" />
+              <textarea value={voiceText} onChange={(e) => setVoiceText(e.target.value)} rows={3} aria-label="語音文字" placeholder="例：全家飯糰 580 日圓，Suica 付款" />
               <div className="scan-examples">
                 {VOICE_EXAMPLES.map((phrase) => (
                   <button key={phrase} type="button" onClick={() => setVoiceText(phrase)}>{phrase}</button>
@@ -722,7 +673,7 @@ export function Scan({
           {mode === 'email' && (
             <div ref={modePanelRef} className="scan-sheet" role="region" aria-label="Email 記帳">
               <div className="scan-sheet-actions">
-                <button className="secondary" type="button" disabled={busy === 'notion' || busy === 'cloud'} onClick={handlePullPending}>
+                <button className="secondary" type="button" disabled={occupied} onClick={handlePullPending}>
                   <RefreshCw size={18} className={busy === 'notion' || busy === 'cloud' ? 'spin' : ''} aria-hidden="true" /> 即時同步
                 </button>
                 {!cloudSyncAvailable && (
@@ -732,14 +683,14 @@ export function Scan({
                 )}
               </div>
               {cloudSyncAvailable && (
-                <p className="muted">雲端帳號唔使用共享 Gmail inbox；請貼上 email 文字或上載截圖，資料只會入你自己帳號。</p>
+                <p className="muted">不讀取共享信箱。請貼上電郵或上載截圖。</p>
               )}
-              <textarea value={emailText} onChange={(e) => setEmailText(e.target.value)} rows={4} aria-label="Email 文字" placeholder="貼 booking confirmation / email 文字" />
+              <textarea value={emailText} onChange={(e) => setEmailText(e.target.value)} rows={4} aria-label="Email 文字" placeholder="貼上預訂確認信" />
               <div className="scan-sheet-actions">
-                <StatefulActionButton className="primary" type="button" disabled={!emailText.trim() || busy === 'email'} onClick={handleEmailParse}>
+                <StatefulActionButton className="primary" type="button" disabled={!emailText.trim() || occupied} onClick={handleEmailParse}>
                   解析文字
                 </StatefulActionButton>
-                <button className="secondary" type="button" disabled={busy === 'email-image'} onClick={triggerEmailImages}>
+                <button className="secondary" type="button" disabled={occupied} onClick={() => emailImageRef.current?.click()}>
                   揀 email 截圖
                 </button>
               </div>
@@ -749,10 +700,10 @@ export function Scan({
           {(lastScanFile || lastDraft) && (
             <div className="scan-last">
               <span>上次掃描：{lastScanFile ? lastScanFile.name : '未有'} · 上次草稿：{lastDraft ? displayStore(lastDraft) || '未命名' : '未有'}</span>
-              <button type="button" disabled={!lastScanFile || busy === 'ocr'} onClick={() => handleImage(lastScanFile || undefined, true)}>
+              <button type="button" disabled={!lastScanFile || occupied} onClick={() => handleImage(lastScanFile || undefined, true)}>
                 <RefreshCw size={14} aria-hidden="true" /> 重試上一張
               </button>
-              <button type="button" disabled={!lastDraft} onClick={() => lastDraft && openDraft(lastDraft)}>
+              <button type="button" disabled={occupied || !lastDraft} onClick={() => lastDraft && openDraft(lastDraft)}>
                 <Repeat2 size={14} aria-hidden="true" /> 重開上次草稿
               </button>
             </div>
@@ -762,7 +713,7 @@ export function Scan({
         <section className="scan-ledger" aria-labelledby="scan-ledger-title">
           <header className="scan-ledger-head">
             <h3 id="scan-ledger-title">今日入帳</h3>
-            <span>{todayStamps.length} 筆 · <b>{ledgerPrefix}{Math.round(todayTotal).toLocaleString()}</b></span>
+            <span>{todayStamps.length} 筆 · <b>{ledgerPrefix}{formatReceiptAmount(todayTotal)}</b></span>
           </header>
           {todayStamps.length ? (
             <ul className="scan-stamps">
@@ -778,7 +729,7 @@ export function Scan({
                       onClick={() => onDraft(receipt)}
                     >
                       <small>{categoryById(receipt.category).name}{receipt.time ? ` · ${receipt.time}` : ''}</small>
-                      <strong>{ledgerPrefix}{Math.round(getReceiptTripAmount(receipt, state, ledgerCurrency)).toLocaleString()}</strong>
+                      <strong>{ledgerPrefix}{formatReceiptAmount(getReceiptTripAmount(receipt, state, ledgerCurrency))}</strong>
                       <span>{displayStore(receipt) || '未命名'}</span>
                       {pending && <em>待確認</em>}
                     </button>
@@ -789,7 +740,7 @@ export function Scan({
           ) : (
             <div className="scan-stamps-empty">
               <span aria-hidden="true" />
-              <p><strong>今日未有入帳</strong>影下收據，或用手動方式記低第一筆花費。</p>
+              <p><strong>今日未有入帳</strong>拍照或手動記低第一筆開支。</p>
             </div>
           )}
           {todayStamps.length > STAMP_LIMIT && <p className="scan-stamps-more">仲有 {todayStamps.length - STAMP_LIMIT} 筆，喺「紀錄」睇晒。</p>}
@@ -804,7 +755,7 @@ export function Scan({
             <div className="modal-head">
               <div>
                 <h2>{fxFixed ? '固定匯率' : '即時匯率'}</h2>
-                <p className="muted">{fxFixed ? '用緊你鎖定嘅匯率，唔會自動更新。' : '每日參考行情，唔等於銀行實際扣款匯率。'}</p>
+                <p className="muted">{fxFixed ? '匯率已鎖定。' : '匯率只供參考，以帳單為準。'}</p>
               </div>
               <button className="icon-btn" type="button" aria-label="關閉" onClick={() => setFxOpen(false)}><X size={18} /></button>
             </div>
@@ -814,10 +765,14 @@ export function Scan({
               <strong>{!rawFxAmount ? '輸入金額以計算' : fxAmountInvalid ? '請修正金額' : `${converted.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${to}`}</strong>
             </div>
             <div className="scan-fx-panel">
-              <label>
-                <span>金額</span>
-                <input type="text" inputMode="decimal" value={amount} aria-invalid={fxAmountInvalid || undefined} aria-describedby={fxAmountInvalid ? fxAmountErrorId : undefined} onChange={(e) => setAmount(e.target.value)} />
-              </label>
+              <div className="calc-field-row">
+                <label>
+                  <span>金額</span>
+                  <input type="text" inputMode="decimal" value={amount} aria-invalid={fxAmountInvalid || undefined} aria-describedby={fxAmountInvalid ? fxAmountErrorId : undefined} onChange={(e) => setAmount(e.target.value)} />
+                </label>
+                <CalculatorButton label="換算金額" currency={from} initial={amount} kind="conversion"
+                  exchange={{ state, otherCurrency: to, perHkd: convertAmount(1, 'HKD', from === 'HKD' ? to : from, state, fx) }} onApply={setAmount} />
+              </div>
               <label>
                 <span>由</span>
                 <select value={from} onChange={(e) => setFrom(e.target.value)}>
@@ -856,7 +811,7 @@ export function Scan({
             <div className="modal-head">
               <div>
                 <h2>批次確認</h2>
-                <p className="muted">核對 email / 截圖解析結果，未勾選嘅唔會保存。</p>
+                <p className="muted">只會儲存已勾選項目。</p>
               </div>
               <button className="icon-btn" type="button" aria-label="關閉" onClick={() => setBatch([])}><X size={18} /></button>
             </div>
@@ -876,7 +831,13 @@ export function Scan({
                   </label>
                   <div className="form-grid">
                     <label>店名<input value={row.store} onChange={(e) => updateBatch(row.id, { store: e.target.value })} /></label>
-                    <label>金額<input type="text" inputMode="decimal" value={batchTotalDrafts[row.id] ?? (row.total != null ? String(row.total) : '')} onChange={(e) => setBatchTotalDrafts((drafts) => ({ ...drafts, [row.id]: e.target.value }))} onBlur={() => { const raw = batchTotalDrafts[row.id]; if (raw != null) commitBatchTotal(row.id, raw); }} /></label>
+                    <div className="calc-field-row">
+                      <label>金額<input type="text" inputMode="decimal" value={batchTotalDrafts[row.id] ?? (row.total != null ? String(row.total) : '')}
+                        onChange={e => setBatchTotalDrafts(drafts => ({ ...drafts, [row.id]: e.target.value }))}
+                        onBlur={() => { const raw = batchTotalDrafts[row.id]; if (raw != null) commitBatchTotal(row.id, raw); }} /></label>
+                      <CalculatorButton label="批次金額" currency={row.currency || tripCurrency} exchange={{ state }} initial={batchTotalDrafts[row.id] ?? String(row.total ?? '')}
+                        onApply={value => commitBatchTotal(row.id, value)} />
+                    </div>
                     <label>日期<input type="date" value={row.date} onChange={(e) => updateBatch(row.id, { date: e.target.value })} /></label>
                     <label>訂單編號<input value={row.bookingRef || ''} onChange={(e) => updateBatch(row.id, { bookingRef: e.target.value })} /></label>
                   </div>

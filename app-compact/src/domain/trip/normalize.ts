@@ -1,6 +1,6 @@
 import { packingSuggestions, dayQuestions } from '../../lib/journeyActivities';
 import { APP_SCHEMA_VERSION, DEFAULT_STATE, ITINERARY, normalizeThemePreference } from '../../lib/constants';
-import { perHkdForCurrency } from '../../lib/currency';
+import { perHkdForCurrency, receiptHkd } from '../../lib/currency';
 import type { AppState, CategoryId, ItineraryDay, ItinerarySpot, Receipt, TripIntelligence, TripProfile } from '../../lib/types';
 import { normalizeTripIntelligence, normalizeZone, timezoneForDestination } from './context';
 import { coordinateNumber, countryHintFor, geoDistanceKm, resolveGeoCoordinate, resolveCategory } from '../../lib/geo';
@@ -91,7 +91,7 @@ function normalizeItineraryDate(rawDate: unknown, fallbackYear: number): string 
 
 // Weak trip-update models emit "9時30分", "９：３０", "9:30:00", "9.30am" — Timeline sorting and
 // the rail clock need clean 24-hour half-width HH:MM (minutesForTime treats junk as Infinity).
-function normalizeSpotTime(value: unknown): string {
+export function normalizeSpotTime(value: unknown): string {
   const raw = String(value ?? '')
     .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
     .replace(/：/g, ':')
@@ -110,6 +110,9 @@ export function normalizeItinerary(itinerary: ItineraryDay[], tripId: string, fa
   return itinerary.map((day, dayIdx) => {
     const safeDate = normalizeItineraryDate(day.date, fallbackYear);
     const dayId = day.dayId || day.id || stableDayId(tripId, safeDate);
+    const timezone = normalizeZone(day.timezone || day.spots?.find((spot) => spot.timezone)?.timezone)
+      || timezoneForDestination([day.country, day.city, day.region].filter(Boolean).join(' '));
+    const dayCountry = countryHintFor({ country: day.country, timezone });
     const normalized = {
       ...day,
       date: safeDate,
@@ -117,19 +120,21 @@ export function normalizeItinerary(itinerary: ItineraryDay[], tripId: string, fa
       dayId,
       day: Number(day.day) || dayIdx + 1,
       region: day.region || day.city || `Day ${dayIdx + 1}`,
-      timezone: normalizeZone(day.timezone || day.spots?.find((spot) => spot.timezone)?.timezone)
-        || timezoneForDestination([day.country, day.city, day.region].filter(Boolean).join(' ')),
+      timezone,
       currency: day.currency || fallbackCurrency,
       spots: (day.spots || []).map((spot, spotIdx) => {
         const name = String(spot.name || '').trim() || `Spot ${spotIdx + 1}`;
-        const geo = resolveGeoCoordinate(name, countryHintFor(day));
+        // An unknown country is not an invitation to search every local dictionary:
+        // e.g. New York's Central Park must never be "repaired" to Hong Kong Central.
+        const spotZone = normalizeZone(spot.timezone);
+        const country = spotZone && spotZone !== timezone ? countryHintFor({ timezone: spotZone }) : dayCountry;
+        const geo = country ? resolveGeoCoordinate(name, country) : null;
         let rawLat = coordinateNumber(spot.lat, 90);
         let rawLon = coordinateNumber(spot.lon, 180);
         // Self-heal: old unscoped geo lookups baked wrong-country coords into synced itineraries
         // (中部國際機場 got Jeju airport). If the name resolves to a known place >150km from the
         // stored coords, the stored coords are stale garbage — the dictionary wins.
-        if (geo && rawLat != null && rawLon != null
-          && geoDistanceKm({ lat: rawLat, lon: rawLon }, geo) > 150) {
+        if (geo && (rawLat == null || rawLon == null || geoDistanceKm({ lat: rawLat, lon: rawLon }, geo) > 150)) {
           rawLat = geo.lat;
           rawLon = geo.lon;
         }
@@ -142,8 +147,8 @@ export function normalizeItinerary(itinerary: ItineraryDay[], tripId: string, fa
           id: spot.spotId || spot.id || stableSpotId(tripId, safeDate, spotIdx, spot),
           spotId: spot.spotId || spot.id || stableSpotId(tripId, safeDate, spotIdx, spot),
           mapUrl: spot.mapUrl || '',
-          lat: rawLat ?? geo?.lat,
-          lon: rawLon ?? geo?.lon,
+          lat: rawLat,
+          lon: rawLon,
         };
       }),
     };
@@ -378,9 +383,9 @@ export function stampReceiptForTrip(state: AppState, receipt: Receipt, options: 
   const rate = isHkd ? 1
     : Number.isFinite(storedRate) && storedRate > 0 ? storedRate
       : hasSnapshot ? impliedRate : perHkdForCurrency(state, currency);
-  const hkdAmount = hasSnapshot && (!isHkd || storedHkd === total) && !receipt.exchangeRatePinned
+  const hkdAmount = isHkd ? total : hasSnapshot && !receipt.exchangeRatePinned
     ? storedHkd
-    : Math.round(total / rate);
+    : receiptHkd(total, rate, storedHkd);
 
   return {
     ...receipt,
@@ -411,7 +416,7 @@ export function migrateAppState(input: unknown): AppState {
     ? { ...parsed.trips[0], itinerary: normalizeItinerary(parsed.trips[0].itinerary || [], parsed.trips[0].id, parsed.tripCurrency || 'JPY') }
     : tripFromLegacyState(parsed);
   const rawTrips = Array.isArray(parsed.trips) && parsed.trips.length ? parsed.trips : trip.id ? [trip] : [];
-  const preferredActiveId = parsed.activeTripId || trip.id;
+  const preferredActiveId = parsed.activeTripId || rawTrips.find((item) => item.active && !item.archived)?.id || trip.id;
   const nextActiveId = rawTrips.find((item) => item.id === preferredActiveId && !item.archived)?.id
     || rawTrips.find((item) => item.active && !item.archived)?.id
     || rawTrips.find((item) => !item.archived)?.id
@@ -426,11 +431,14 @@ export function migrateAppState(input: unknown): AppState {
         // active/legacy trip may inherit the top-level budget, and 0 must survive (no `||`).
         budget: Math.max(0, typeof item.budget === 'number' && !Number.isNaN(item.budget)
           ? item.budget
-          : ((item.id === nextActiveId || item.id === trip.id) && Number.isFinite(Number(parsed.budget))
+          : (item.id === preferredActiveId && Number.isFinite(Number(parsed.budget))
             ? Number(parsed.budget)
             : 0)),
+        // Top-level fields are a snapshot of ONE selected trip. Copying them to
+        // empty neighbours would retain a shared itinerary even after revocation.
         itinerary: normalizeItinerary(
-          item.itinerary?.length ? item.itinerary : Array.isArray(parsed.customItinerary) ? parsed.customItinerary : [],
+          item.itinerary?.length ? item.itinerary
+            : item.id === preferredActiveId && Array.isArray(parsed.customItinerary) ? parsed.customItinerary : [],
           item.id,
           item.currencies?.find((c) => c !== 'HKD') || parsed.tripCurrency || 'JPY',
         ),
@@ -447,7 +455,8 @@ export function migrateAppState(input: unknown): AppState {
     : rawTrips;
 
   const currentActiveTrip = trips.find((t) => t.id === nextActiveId) || trips.find((t) => t.active) || trips[0];
-  const resolvedBudget = (parsed.budget !== undefined && parsed.budget !== null && !Number.isNaN(Number(parsed.budget)))
+  const sameTrip = nextActiveId === preferredActiveId;
+  const resolvedBudget = (sameTrip && parsed.budget !== undefined && parsed.budget !== null && Number.isFinite(Number(parsed.budget)))
     ? Math.max(0, Number(parsed.budget))
     // Explicit 0 is "no budget" — `Number(x) || DEFAULT` would resurrect the demo 101800.
     : (currentActiveTrip && Number.isFinite(Number(currentActiveTrip.budget))
@@ -473,13 +482,13 @@ export function migrateAppState(input: unknown): AppState {
     activeTripId: nextActiveId,
     trips: finalTrips,
     budget: resolvedBudget,
-    tripName: parsed.tripName || currentActiveTrip?.name || '',
+    tripName: (sameTrip && parsed.tripName) || currentActiveTrip?.name || '',
     tripDateRange: {
       start: currentActiveTrip?.startDate || parsed.tripDateRange?.start || trip.startDate,
       end: currentActiveTrip?.endDate || parsed.tripDateRange?.end || trip.endDate,
     },
     tripCurrency: currentActiveTrip?.currencies?.find((c) => c !== 'HKD') || parsed.tripCurrency || DEFAULT_STATE.tripCurrency,
-    customItinerary: parsed.customItinerary || null,
+    customItinerary: (sameTrip ? parsed.customItinerary : currentActiveTrip?.itinerary) || null,
     statsIncludeTransportLodging,
     syncQueue: Array.isArray(parsed.syncQueue) ? parsed.syncQueue : [],
     lastSyncedAt: Number(parsed.lastSyncedAt) || 0,

@@ -75,6 +75,27 @@ test('unreachable Supabase releases the reconnect screen after session refresh f
   await expect(page.locator('.lock-error')).toContainText(/fetch|network/i);
 });
 
+test('mail tabs stay put and do not copy a sign-in password to registration', async ({page}) => {
+  await page.goto(APP_ORIGIN + '/travel-expense/compact/');
+  const gate = page.getByLabel('Travel Expense Supabase login');
+  const tabs = gate.getByRole('group', { name: 'Login options' });
+  for (const width of [320,390,1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(tabs).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const y = (await tabs.boundingBox()).y;
+    await gate.getByLabel('Email',{exact:true}).fill('example@example.invalid');
+    await gate.getByLabel('密碼',{exact:true}).fill('synthetic-draft');
+    for (const mode of ['註冊','Email','密碼']) {
+      await tabs.getByRole('button',{name:mode,exact:true}).click();
+      await expect(tabs.getByRole('button',{name:mode,exact:true})).toHaveAttribute('aria-pressed','true');
+      expect(Math.abs((await tabs.boundingBox()).y - y)).toBeLessThan(2);
+      await expect(gate.getByLabel('Email',{exact:true})).toHaveValue('example@example.invalid');
+      if (mode !== 'Email') await expect(gate.getByLabel('密碼',{exact:true})).toHaveValue('');
+    }
+  }
+});
+
 test('Taiwan theme keeps the configured Supabase login on semantic dark tokens', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.clear();

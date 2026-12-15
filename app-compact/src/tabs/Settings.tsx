@@ -1,6 +1,6 @@
 import { Cloud, LogOut, NotebookText, Plane, RotateCcw, Server, ShieldCheck, Sparkles } from 'lucide-react';
 import type { Dispatch, SetStateAction } from 'react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { activeTrip, migrateAppState } from '../domain/trip/normalize';
 import { APP_VERSION } from '../lib/constants';
 import {
@@ -10,7 +10,7 @@ import {
   type PersonalNotionStatus,
 } from '../lib/credentialBroker';
 import { getPersons } from '../lib/domain';
-import { enqueueChange, settleChange } from '../lib/changeJournal';
+import { enqueueChange } from '../lib/changeJournal';
 import { canUseNotionMirror, notionMirrorGuardMessage } from '../lib/notionAccess';
 import type { AppState, SyncEngineState, TripDraft, TripProfile } from '../lib/types';
 import { useSupabaseAuth } from '../lib/supabase';
@@ -26,6 +26,7 @@ import { ExchangeRateSection } from './settings/ExchangeRateSection';
 import { TripSharingSection } from './settings/TripSharingSection';
 import { TripUpdateSection } from './settings/TripUpdateSection';
 import { TripReviewModal } from './settings/TripReviewModal';
+import { tripReviewScope } from './settings/tripReview';
 import { CredentialsSection } from './settings/CredentialsSection';
 import { DataSection } from './settings/DataSection';
 import { AccountSection } from './settings/AccountSection';
@@ -44,6 +45,7 @@ export function Settings({
   syncState,
   onPull,
   onPush,
+  onRetryFailed,
   cloudSyncAvailable = false,
   storageScope = 'local',
   supabaseAccountId = '',
@@ -63,6 +65,7 @@ export function Settings({
   initialSection?: string; onSectionOpened?: () => void;
   onPull?: () => Promise<void>;
   onPush?: () => Promise<void>;
+  onRetryFailed: () => void;
   cloudSyncAvailable?: boolean;
   storageScope?: string;
   supabaseAccountId?: string;
@@ -86,7 +89,18 @@ export function Settings({
   const nonHomeCurrencyForTrip = (trip: Partial<TripProfile> | undefined, fallback = 'JPY') => nonHomeCurrency(state, trip, fallback);
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState('');
-  const [tripDraft, setTripDraft] = useState<TripDraft | null>(null);
+  // AI, file reads and Notion can complete after a trip switch, cloud update or role change.
+  const scope = tripReviewScope(currentTrip);
+  const latestScope = useRef(scope);
+  useLayoutEffect(() => {
+    latestScope.current = scope;
+    return () => { latestScope.current = ''; };
+  }, [scope]);
+  const isTripCurrent = () => latestScope.current === scope;
+  const [review, setReview] = useState<{ draft: TripDraft; scope: string } | null>(null);
+  const setTripDraft = (draft: TripDraft | null) => setReview(draft ? { draft, scope } : null);
+  const tripDraft = review?.draft || null;
+  const staleReview = !!review && review.scope !== scope;
   const [tripDraftModalOpen, setTripDraftModalOpen] = useState(false);
   const [personalNotionDb, setPersonalNotionDb] = useState(state.notionDb || '');
   const [personalNotionStatus, setPersonalNotionStatus] = useState<PersonalNotionStatus | null>(null);
@@ -204,25 +218,6 @@ export function Settings({
     });
   }
 
-  // Always-available recovery for normal users (the stress-gated inspector has its own buttons):
-  // requeue failed/error items via the change journal — same manual-retry semantics as the sync
-  // engine's retryFailedItems — then push (or pull when only a pull handler is available).
-  async function retrySyncNow() {
-    setState((current) => ({
-      ...current,
-      syncQueue: (current.syncQueue || []).reduce(
-        (queue, item) => (item.status === 'error' || item.status === 'failed'
-          ? settleChange(queue, item.id, { kind: 'manual-retry' }).queue
-          : queue),
-        current.syncQueue || [],
-      ),
-      globalSyncStatus: 'queued',
-      syncError: '',
-    }));
-    if (onPush) await onPush();
-    else if (onPull) await onPull();
-  }
-
   function requireNotionMirror(label: string) {
     if (notionMirrorReady) return true;
     const message = notionMirrorGuardMessage(state, cloudSyncAvailable, userEmail);
@@ -231,7 +226,13 @@ export function Settings({
   }
 
   function applyTripDraft(draft: TripDraft) {
+    if (!isTripCurrent() || staleReview || currentTrip.sharing?.role === 'viewer') {
+      setStatus('旅程或權限已改變，請重新開啟行程。');
+      return;
+    }
     setState((prev) => {
+      const active = activeTrip(prev);
+      if (tripReviewScope(active) !== scope || active.sharing?.role === 'viewer') return prev;
       const now = Date.now();
       const prevTrips = prev.trips?.length ? prev.trips : [activeTrip(prev)];
       // Snapshot outgoing active-trip people even when the draft trip id is brand new
@@ -244,8 +245,16 @@ export function Settings({
         if (prev.shareRatios) shareRatiosByTripId[prevTripId] = prev.shareRatios;
       }
       const exists = prevTrips.some((trip) => trip.id === draft.trip.id);
+      if (exists && draft.trip.id !== active.id) return prev;
+      // Manual reviews and AI edits both need a fresh mutation and itinerary version.
       const tripsNext = exists
-        ? prevTrips.map((trip) => trip.id === draft.trip.id ? { ...draft.trip, active: true, archived: false } : { ...trip, active: false })
+        ? prevTrips.map((trip) => trip.id === draft.trip.id ? {
+          ...draft.trip, active: true, archived: false, updatedAt: now,
+          version: active.version + 1,
+          itineraryVersion: (active.itineraryVersion ?? active.version) + 1,
+          supabaseId: active.supabaseId || draft.trip.supabaseId,
+          notionPageId: draft.trip.notionPageId || active.notionPageId,
+        } : { ...trip, active: false })
         : [...prevTrips.map((trip) => ({ ...trip, active: false })), { ...draft.trip, active: true, archived: false }];
       return migrateAppState({
         ...prev,
@@ -270,7 +279,7 @@ export function Settings({
           op: exists ? 'update' : 'create',
           payload: {
             sourceId: draft.trip.sourceId || `trip_${draft.trip.id}`,
-            updatedAt: draft.trip.updatedAt,
+            updatedAt: exists ? now : draft.trip.updatedAt,
           },
         }), {
           type: 'settings',
@@ -298,6 +307,7 @@ export function Settings({
 
   const ctx: SettingsContext = {
     state,
+    isTripCurrent,
     setState,
     updateState,
     busy,
@@ -330,39 +340,39 @@ export function Settings({
                 <TooltipTrigger asChild>
                   <span><StatusPill tone="info"><Plane size={14} /> {trips.length} 個旅程</StatusPill></span>
                 </TooltipTrigger>
-                <TooltipContent>目前保存在此帳號/裝置嘅旅程數量</TooltipContent>
+                <TooltipContent>此帳戶嘅本機旅程數量</TooltipContent>
               </Tooltip>
               <Tooltip>
                 <TooltipTrigger asChild>
                   <span><StatusPill tone={brokerReady ? 'ok' : 'warning'}><Server size={14} /> Broker {brokerReady ? 'session active' : 'session missing'}</StatusPill></span>
                 </TooltipTrigger>
-                <TooltipContent>Credential Broker unlock/session 狀態</TooltipContent>
+                <TooltipContent>連線狀態</TooltipContent>
               </Tooltip>
               {syncState && (
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <span><StatusPill tone={syncPillTone}><Cloud size={14} /> Sync {syncState.status}{syncPillDetail}</StatusPill></span>
                   </TooltipTrigger>
-                  <TooltipContent>雲端同步狀態、等待上傳隊列與失敗重試數</TooltipContent>
+                  <TooltipContent>待上傳同失敗項目</TooltipContent>
                 </Tooltip>
               )}
               <Tooltip>
                 <TooltipTrigger asChild>
                   <span><StatusPill tone={personalNotionStatus?.status === 'connected' ? 'ok' : 'neutral'}><NotebookText size={14} /> Notion {personalNotionStatus?.status === 'connected' ? '鏡像已連接' : cloudSyncAvailable ? '鏡像未連接' : '鏡像（登入後可用）'}</StatusPill></span>
                 </TooltipTrigger>
-                <TooltipContent>Notion 係可選鏡像備份，唔影響 Supabase 同步。喺下方「連線（進階）」連接你自己嘅 Notion database，新記帳就會自動鏡像過去。</TooltipContent>
+                <TooltipContent>可在「連線（進階）」啟用 Notion 備份，不影響雲端同步。</TooltipContent>
               </Tooltip>
               <Tooltip>
                 <TooltipTrigger asChild>
                   <span><StatusPill tone="neutral"><ShieldCheck size={14} /> {buildLabel}</StatusPill></span>
                 </TooltipTrigger>
-                <TooltipContent>目前前端 build / security marker</TooltipContent>
+                <TooltipContent>應用程式版本</TooltipContent>
               </Tooltip>
             </div>
           </TooltipProvider>
           {(queueFailedCount > 0 || syncState?.status === 'error' || !!state.syncError) && (onPush || onPull) && (
             <div className="settings-sync-retry" role="group" aria-label="同步修復">
-              <button type="button" className="secondary compact" disabled={!!busy} onClick={() => void retrySyncNow()} aria-label="重試同步">
+              <button type="button" className="secondary compact" disabled={!!busy} onClick={onRetryFailed} aria-label="重試同步">
                 <RotateCcw size={14} /> 重試同步{queueFailedCount ? `（${queueFailedCount} 項失敗）` : ''}
               </button>
               {onPull && (
@@ -414,7 +424,7 @@ export function Settings({
       <TripSharingSection ctx={ctx} sharingSession={sharingSession} />
       <TripUpdateSection
         ctx={ctx}
-        tripDraft={tripDraft}
+        tripDraft={staleReview ? null : tripDraft}
         setTripDraft={setTripDraft}
         setTripDraftModalOpen={setTripDraftModalOpen}
         applyTripDraft={applyTripDraft}
@@ -444,21 +454,19 @@ export function Settings({
       {stress.stressToolsUnlocked && showStressPanel && <StressTestSection ctx={ctx} stress={stress} changeTab={changeTab} />}
 
       {tripDraftModalOpen && tripDraft && (
-        <TripReviewModal state={state} tripDraft={tripDraft} setTripDraftModalOpen={setTripDraftModalOpen} applyTripDraft={applyTripDraft} />
+        <TripReviewModal state={state} tripDraft={tripDraft} setTripDraftModalOpen={setTripDraftModalOpen} applyTripDraft={applyTripDraft}
+          blockedReason={staleReview ? '旅程已更新，請關閉並重新分析。' : currentTrip.sharing?.role === 'viewer' ? '你只可以查看呢個旅程。' : ''} />
       )}
 
       {status && <Toast tone={/失敗|未連線|暫停|請輸入/.test(status) ? 'warning' : 'success'}>{status}</Toast>}
 
-      {onReopenGuide && (
-        <div style={{ display: 'flex', justifyContent: 'center', marginTop: '2rem' }}>
+      <footer className="preferences-footer">
+        {onReopenGuide && (
           <button type="button" className="secondary" onClick={onReopenGuide}>
             <Sparkles size={14} /> 重新開啟歡迎指南
           </button>
-        </div>
-      )}
-
-      {onSignOut && (
-        <div style={{ display: 'flex', justifyContent: 'center', marginTop: '1.25rem' }}>
+        )}
+        {onSignOut && (
           <button
             type="button"
             className="danger"
@@ -469,15 +477,11 @@ export function Settings({
           >
             <LogOut size={16} /> 登出帳號
           </button>
-        </div>
-      )}
-
-      <div style={{ display: 'flex', justifyContent: 'center', marginTop: '2rem', paddingBottom: '2rem' }}>
+        )}
         <span onClick={stress.handleVersionClick} style={{ cursor: 'pointer', userSelect: 'none', color: 'var(--theme-muted, #5d5041)', fontSize: '12px', letterSpacing: '0.05em' }}>
           Build: {buildLabel} {stress.clickCount > 0 ? `(${stress.clickCount}/5)` : ''} {showStressPanel ? '🔓' : '🔒'}
         </span>
-      </div>
-
+      </footer>
       </div>
     </section>
   );

@@ -97,6 +97,11 @@ try {
   }
   geolocate = (success) => success({ ...position, coords: { ...position.coords, latitude: NaN } });
   await assert.rejects(requestCurrentWeatherLocation(), /位置無效/);
+  geolocate = success => success(position);
+  const beforeLimit = fetchCalls;
+  setGlobal('fetch', async () => { fetchCalls++; return { ok: false, status: 429 }; });
+  await assert.rejects(requestCurrentWeatherLocation(), /已達查詢上限/);
+  assert.equal(fetchCalls - beforeLimit, 1, 'Do not forward device coordinates to another service on a rate limit');
   geolocate = () => { throw new Error('Native location failure'); };
   await assert.rejects(requestCurrentWeatherLocation(), /未能取得位置/);
 
