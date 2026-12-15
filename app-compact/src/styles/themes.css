@@ -1265,3 +1265,9 @@ html[data-app-theme][data-color-scheme] .modal-head h2 {
   color: var(--theme-text);
   font-family: var(--trip-font-display);
 }
+
+html:root[data-app-theme] .journey-shell .theme-art-preview img { height: auto !important; aspect-ratio: 3; }
+.theme-art-preview { max-width: 540px; }
+.theme-art-controls { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.theme-art-controls p { margin: 0; }
+.theme-art-controls button { min-height: 44px; }

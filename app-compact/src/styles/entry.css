@@ -28,6 +28,7 @@ html:root[data-app-theme][data-color-scheme] .entry-sheet {
   content: ''; position: absolute; z-index: -1; inset: 4px -5px -4px 3px; transform: rotate(8deg);
   background: var(--theme-card); box-shadow: inset 0 0 0 1px var(--theme-border);
 }
+.entry-landscape { position: relative; display: block; height: 100%; overflow: hidden; }
 .entry-print img { display: block; height: 100%; width: 100%; object-fit: cover; object-position: 42% center; }
 .entry-seal {
   position: absolute; bottom: -9px; right: -8px; width: 53px; height: 53px; display: grid; place-items: center;

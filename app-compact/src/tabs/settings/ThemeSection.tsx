@@ -1,8 +1,10 @@
 import { useEffect, type CSSProperties } from 'react';
 import { Sparkles } from 'lucide-react';
 import { AccordionCard } from '../../components/AccordionCard';
+import { activeTrip } from '../../domain/trip/normalize';
 import type { ThemePreference } from '../../lib/types';
-import { THEME_OPTIONS, TRIP_THEMES, type ThemeDefinition } from '../../theme/tripTheme';
+import { JourneyCover } from '../../components/journey/JourneyCover';
+import { useTripTheme, THEME_OPTIONS, TRIP_THEMES, type ThemeDefinition } from '../../theme/tripTheme';
 import { type SettingsContext } from './shared';
 
 // Latin-only subset (`text=`) so the style previews show each face without pulling CJK files.
@@ -29,6 +31,7 @@ function ThemePreviewFonts() {
 
 export function ThemeSection({ ctx }: { ctx: SettingsContext }) {
   const { state, updateState } = ctx;
+  const { animateArt, artLimited, toggleArt } = useTripTheme();
   const themePreference: ThemePreference = state.themePreference;
   const regionOptions = THEME_OPTIONS.filter((option) => !definitionFor(option)?.kit);
   const styleOptions = THEME_OPTIONS.filter((option) => definitionFor(option)?.kit);
@@ -84,7 +87,12 @@ export function ThemeSection({ ctx }: { ctx: SettingsContext }) {
     <>
     <AccordionCard id="settings-theme" eyebrow="外觀" title="外觀主題" icon={<Sparkles />} defaultOpen={false} meta={<span className="pill">{THEME_OPTIONS.find((o) => o.value === themePreference)?.label || '自動'}</span>}>
       <ThemePreviewFonts />
-      <p className="muted">揀自動就跟返旅程目的地。風格主題會連按鈕、卡片、字體同導航列一齊換。</p>
+      <JourneyCover trip={activeTrip(state)} className="theme-art-preview" />
+      <div className="theme-art-controls">
+        <p className="muted">選「自動」會按目的地套用主題。</p>
+        {artLimited ? <small>裝置設定已停用動畫</small> :
+          <button type="button" className="secondary" onClick={toggleArt}>{animateArt ? '暫停主題動畫' : '播放主題動畫'}</button>}
+      </div>
       <div className="theme-selector-group">
         <h4 id="theme-group-region">旅程地區</h4>
         <div className="theme-selector" role="radiogroup" aria-labelledby="theme-group-region">

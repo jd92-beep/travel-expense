@@ -96,6 +96,7 @@ for (const width of [320, 390, 1280]) {
       await go(page, '主頁');
       await expect(page.locator('.journey-hero-heading')).toBeInViewport();
       await withinViewport(page);
+      await page.locator('.journey-overview .journey-cover img').evaluate(img => img.decode());
       if (width !== 320) await page.screenshot({ path: info.outputPath(`${key}-home-${width}.png`) });
       await go(page, '記帳');
       await page.getByRole('button', { name: '手動', exact: true }).click();
@@ -366,7 +367,7 @@ test('video themes expose the reference interactions and retain current routes',
   await openThemes(page);
   await choose(page, 'alpine_postcard');
   await go(page,'主頁');
-  await expect(page.locator('.journey-cover img').first()).toHaveAttribute('src',/southern-alps/);
+  await expect(page.locator('.journey-overview .journey-cover img')).toHaveAttribute('src',/southern-alps/);
   await page.screenshot({path:info.outputPath('alpine-home.png')});
   await go(page,'行程');
   await page.getByRole('button',{name:'日程',exact:true}).click();
@@ -454,3 +455,61 @@ for (const width of [320, 1280]) {
     }
   });
 }
+
+test('animated postcards follow the selected theme and respect device and manual pauses', async ({ page }, info) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await seed(page);
+  await openThemes(page);
+  const preview = page.locator('.theme-art-preview img');
+  const loaded = async (image, ext) => {
+    await expect.poll(() => image.evaluate((img, suffix) => img.complete && img.naturalWidth > 0 && new URL(img.currentSrc).pathname.endsWith(suffix), ext)).toBe(true);
+  };
+  const scenes = new Set();
+  for (const key of KEYS) {
+    await choose(page, key);
+    await loaded(preview, '.webp');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await loaded(preview, '.gif');
+    scenes.add(await preview.getAttribute('src'));
+    await withinViewport(page);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await loaded(preview, '.webp');
+  }
+  expect(scenes.size).toBe(KEYS.length);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await choose(page, 'uk_london');
+  await page.getByRole('button', { name: '暫停主題動畫' }).click();
+  await loaded(preview, '.webp');
+  await page.reload();
+  await openThemes(page);
+  await loaded(preview, '.webp');
+  await page.getByRole('button', { name: '播放主題動畫' }).press('Enter');
+  await loaded(preview, '.gif');
+  await go(page, '主頁');
+  const home = page.locator('.journey-overview .journey-cover img');
+  await loaded(home, '.gif');
+  await expect(home).toHaveAttribute('src', /london/);
+  await expect(home).toBeInViewport();
+  await expect(home).toHaveCSS('opacity', '1');
+  const firstFrame = await home.screenshot();
+  await expect.poll(async () => (await home.screenshot()).equals(firstFrame)).toBe(false);
+  await page.screenshot({ path: info.outputPath('moving-london.png') });
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await withinViewport(page);
+  await page.screenshot({ path: info.outputPath('moving-desktop.png') });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await loaded(home, '.webp');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await go(page, '設定');
+  await openThemes(page);
+  await choose(page, 'pocket_planner');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await go(page, '行程');
+  const marker = page.locator('.journey-day[aria-pressed="true"] .planner-day-marker img');
+  await expect(marker).toHaveAttribute('src', /pocket-flight.*\.gif/);
+  await page.getByLabel('選擇行程日子').getByRole('button', { name: /Day 3 / }).click();
+  await expect(marker).toHaveAttribute('src', /pocket-car.*\.gif/);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(marker).toHaveAttribute('src', /pocket-car.*\.webp/);
+});

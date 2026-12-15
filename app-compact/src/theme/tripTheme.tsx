@@ -1,4 +1,5 @@
-import { createContext, useContext, useLayoutEffect, useMemo, type ReactNode } from 'react';
+import { createContext, useContext, useLayoutEffect, useMemo, useState, useCallback, type ReactNode } from 'react';
+import { useEffectsTier } from '../lib/performance';
 import { activeTrip, normalizeTripIntelligence } from '../domain/trip/normalize';
 import type { AppState, AppThemeKey, StyleThemeKey, ThemePreference, TripThemeKey } from '../lib/types';
 
@@ -270,7 +271,7 @@ export const TRIP_THEMES: Record<AppThemeKey, ThemeDefinition> = {
     colors: { canvas: '#0E1823', canvasMid: '#132130', canvasEnd: '#0E1823', surface: '#122131', card: '#172637', text: '#EDF4F8', muted: '#A5B8C9', border: 'rgba(165, 184, 201, .28)', focus: '#8ECFFF', accent: '#8ECFFF', onAccent: '#0E1823', red: '#FFAD9C', blue: '#8ECFFF', gold: '#EBC785', green: '#A1D8B1', brown: '#D4B9A4' },
     status: { info: '#8ECFFF', success: '#A1D8B1', warning: '#EBC785', danger: '#FFAD9C' },
     chart: ['#8ECFFF', '#EBC785', '#A1D8B1', '#FFAD9C'], art: 'ledger',
-    region: { label: '風格', motif: '深色 · 清晰分隔 · 靜態' },
+    region: { label: '風格', motif: '月夜 · 金光 · 維港' },
     functional: { scan: '#8ECFFF', weather: '#8ECFFF', timeline: '#EBC785', stats: '#A1D8B1' },
     motion: { ambient: false, duration: '0s' }, chrome: { themeColor: '#0e1823', statusBarStyle: 'light' },
     kit: { style: 'night_ledger' },
@@ -326,7 +327,16 @@ export const THEME_OPTIONS = [
   ...Object.values(TRIP_THEMES).map(({ id, selectorLabel }) => ({ value: id, label: selectorLabel })),
 ] as const;
 
-type ThemeContextValue = { theme: ThemeDefinition; tripTheme: TripThemeKey; source: 'auto' | 'manual' };
+const PAUSE_ART_KEY = 'boss-japan-tracker:pause-theme-art:v1';
+
+type ThemeContextValue = {
+  theme: ThemeDefinition;
+  tripTheme: TripThemeKey;
+  source: 'auto' | 'manual';
+  animateArt: boolean;
+  artLimited: boolean;
+  toggleArt: () => void;
+};
 
 function syncStyleFonts(href: string | undefined) {
   let link = document.querySelector<HTMLLinkElement>('link[data-style-fonts]');
@@ -339,7 +349,7 @@ function syncStyleFonts(href: string | undefined) {
   }
   if (link.getAttribute('href') !== href) link.href = href;
 }
-const ThemeContext = createContext<ThemeContextValue>({ theme: TRIP_THEMES.japan_washi, tripTheme: 'japan_washi', source: 'auto' });
+const ThemeContext = createContext<ThemeContextValue>({ theme: TRIP_THEMES.japan_washi, tripTheme: 'japan_washi', source: 'auto', animateArt: false, artLimited: true, toggleArt: () => {} });
 
 export function useTripTheme() {
   return useContext(ThemeContext);
@@ -414,9 +424,25 @@ export function TripThemeProvider({ state, ready = true, signedOut = false, chil
     };
   }, [intelligence.countryCode, intelligence.themeKey, source, theme, ready]);
 
+  // A device preference, not trip data. Never override reduced motion or data saver.
+  const artLimited = useEffectsTier() === 'lite';
+  const [paused, setPaused] = useState(() => {
+    try { return localStorage.getItem(PAUSE_ART_KEY) === '1'; } catch { return false; }
+  });
+  const animateArt = !artLimited && !paused;
+  const toggleArt = useCallback(() => {
+    setPaused(!paused);
+    try { localStorage.setItem(PAUSE_ART_KEY, paused ? '0' : '1'); } catch { /* session only */ }
+  }, [paused]);
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.toggleAttribute('data-animated-art', animateArt);
+    return () => { root.removeAttribute('data-animated-art'); };
+  }, [animateArt]);
+
   const contextValue = useMemo<ThemeContextValue>(
-    () => ({ theme, tripTheme: intelligence.themeKey, source }),
-    [theme, intelligence.themeKey, source],
+    () => ({ theme, tripTheme: intelligence.themeKey, source, animateArt, artLimited, toggleArt }),
+    [theme, intelligence.themeKey, source, animateArt, artLimited, toggleArt],
   );
 
   return <ThemeContext.Provider value={contextValue}>{children}</ThemeContext.Provider>;

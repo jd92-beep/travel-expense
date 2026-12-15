@@ -36,7 +36,10 @@ export function JourneyPlanner({ pocket, days, schedule, calendarJump, state, se
 }) {
   const indicator = useId();
   const reduced = useReducedMotion();
-  const postcard = useTripTheme().theme.id === 'alpine_postcard';
+  const { theme, animateArt } = useTripTheme();
+  const departureArt = animateArt ? takeoff : takeoffStill;
+  const arrivalArt = animateArt ? landing : landingStill;
+  const postcard = theme.id === 'alpine_postcard';
   const trip = activeTrip(state);
   const canEdit = trip.sharing?.role !== 'viewer';
   const packing = view === 'checklist' ? tripPacking(days) : [];
@@ -108,8 +111,7 @@ export function JourneyPlanner({ pocket, days, schedule, calendarJump, state, se
       </form>}
       <div className="journey-booking-grid">{view === 'flights' ? flights.map(({ day, spot }, i) => <article className="journey-flight-ticket" key={`${day.date}-${i}`}>
         {postcard && <picture className="postcard-flight-art">
-          <source media="(prefers-reduced-motion: reduce)" srcSet={i === 0 ? takeoffStill : landingStill} />
-          <img src={i === 0 ? takeoff : landing} width="520" height="120" alt="" loading="lazy" />
+          <img src={i === 0 ? departureArt : arrivalArt} width="520" height="120" alt="" loading="lazy" />
         </picture>}
         <header><Plane size={20} /><span>{day.date}</span><span>Day {day.day}</span></header>{(route => route && <p className="journey-flight-route" aria-hidden="true"><b>{route.from}</b><i /><b>{route.to}</b></p>)(flightRoute(spot.name))}<h3>{spot.name}</h3>
         <div className="journey-flight-times"><div><small>出發</small><strong>{clockLabel(spot.time) || '待確認'}</strong>{spot.timezone && <small>{spot.timezone}</small>}</div><span className="journey-flight-path"><Plane size={20} /></span><div><small>抵達</small><strong>{endLabel(spot, day.date, day.timezone) || '待確認'}</strong>{spot.endTimezone && <small>{spot.endTimezone}</small>}</div></div>

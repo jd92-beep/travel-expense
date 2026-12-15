@@ -13,7 +13,8 @@ html:root[data-app-style='pocket_planner'][data-app-theme][data-color-scheme] {
   & .journey-shell .journey-mobile-nav button.active, & .pocket-sections [aria-pressed='true'] {
     background: var(--planner-green) !important; color: #29342a !important; border: 1px solid #504d44 !important;
   }
-  & .journey-overview > .journey-cover, & .journey-shell .journey-planner-cover { display: none; }
+  & .journey-overview > .journey-cover { border: var(--pocket-frame); }
+  & .journey-shell .journey-planner-cover { display: none; }
   & .journey-quick-links { gap: 4px; border: 0; }
   & .journey-quick-links button { border: 1px solid #c6beb3; border-radius: 9px; min-height: 54px; padding-block: 8px; }
   & .pocket-sections { display: flex; gap: 8px; margin: 0 0 14px; }
@@ -158,6 +159,12 @@ html:root[data-app-style='pocket_planner'][data-app-theme] .journey-shell .journ
   & .journey-day .planner-day-dot, & .journey-day::before { display: none; }
   & .journey-day strong { line-height: 21px; font-size: 17px; }
   & .journey-day > span:not(.planner-day-marker,.planner-day-dot,.journey-day-region) { font-size: 11px; }
+}
+
+html:root[data-app-style='alpine_postcard'][data-animated-art] {
+  & .journey-checklist > header::after { background-image: url('../assets/journey/motion/postcard-packing.gif'); }
+  & .journey-game > header::after { background-image: url('../assets/journey/motion/postcard-sheep.gif'); }
+  & .journey-stay-date::before { background-image: url('../assets/journey/motion/postcard-lodge.gif'); }
 }
 
 .postcard-flight-art { display: block; margin-bottom: 14px; }
