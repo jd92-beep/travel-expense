@@ -765,10 +765,19 @@ async function ensureSupabaseProfileOnce(session: Session): Promise<void> {
 // (who cannot read the owner's private profiles.app_settings blob) can see the
 // participants and ratios. RLS restricts writes to owners/admins; we mirror
 // that guard client-side and tolerate DBs that predate the table.
+// A new-trip retry may follow a lost response. Seed missing people only;
+// never archive or overwrite edits from another device on this path.
+export async function seedTripParty(session: Session, party: Pick<AppState, 'persons' | 'shareRatios'>, trip: TripProfile) {
+  const client = getSupabaseClient(session);
+  if (!client || !cleanUuid(trip.supabaseId)) throw new Error('Session unavailable');
+  await upsertSupabaseAccountingPeople(client, party, trip, true);
+}
+
 async function upsertSupabaseAccountingPeople(
   supabase: SupabaseClient,
-  state: AppState,
+  state: Pick<AppState, 'persons' | 'shareRatios'>,
   trip: TripProfile,
+  seedOnly = false,
 ): Promise<void> {
   const tripUuid = cleanUuid(trip.supabaseId);
   if (!tripUuid) return;
@@ -788,13 +797,14 @@ async function upsertSupabaseAccountingPeople(
     archived: false,
     updated_at: nowIso,
   }));
-  const { error } = await supabase
+  const { error } = await withTimeout(supabase
     .from('trip_accounting_people')
-    .upsert(rows, { onConflict: 'trip_id,person_id' });
+    .upsert(rows, { onConflict: 'trip_id,person_id', ignoreDuplicates: seedOnly }));
   if (error) {
     if (isMissingSharingTableError(error)) return;
     throw error;
   }
+  if (seedOnly) return;
   const activeIds = persons.map((person) => JSON.stringify(person.id)).join(',');
   const { error: archiveError } = await supabase
     .from('trip_accounting_people')
@@ -822,12 +832,12 @@ async function findTripUuid(supabase: SupabaseClient, userId: string, trip: Trip
   const explicit = cleanUuid(trip.supabaseId);
   if (explicit) return explicit;
   const source = sourceIdForTrip(trip);
-  const { data, error } = await supabase
+  const { data, error } = await withTimeout(supabase
     .from('trips')
     .select('id')
     .eq('owner_id', userId)
     .eq('legacy_source_id', source)
-    .maybeSingle();
+    .maybeSingle());
   if (error) throw error;
   return cleanUuid(data?.id) || crypto.randomUUID();
 }
@@ -923,7 +933,13 @@ export async function upsertSupabaseTrip(session: Session, state: AppState, trip
   let data: Record<string, any> | null = null;
   let error: { message?: string } | null = null;
   const contractRow = !contractLookup.error ? contractLookup.data as Record<string, any> | null : null;
-  if (contractRow && Number.isFinite(Number(contractRow.itinerary_version))) {
+  // Do not depend on RETURNING/SELECT while a new trip's membership is still being created.
+  const isNewOwnedTrip = !contractLookup.error && !contractRow && !explicitSharedTrip;
+  if (isNewOwnedTrip) {
+    const insertResult = await withTimeout(supabase.from('trips').insert(row));
+    data = insertResult.error ? null : row;
+    error = insertResult.error;
+  } else if (contractRow && Number.isFinite(Number(contractRow.itinerary_version))) {
     const serverItineraryVersion = Math.max(1, Number(contractRow.itinerary_version));
     const localItineraryVersion = Math.max(1, Number(trip.itineraryVersion ?? trip.version) || 1);
     if (localItineraryVersion < serverItineraryVersion || localItineraryVersion > serverItineraryVersion + 1) {
@@ -1015,7 +1031,9 @@ export async function upsertSupabaseTrip(session: Session, state: AppState, trip
       created_at: _legacyCreatedAt,
       ...legacySharedUpdate
     } = legacyRow;
-    const fallback = explicitSharedTrip
+    const fallback = isNewOwnedTrip
+      ? await withTimeout(supabase.from('trips').insert(legacyRow))
+      : explicitSharedTrip
       ? await withTimeout(supabase
         .from('trips')
         .update(legacySharedUpdate)
@@ -1027,7 +1045,7 @@ export async function upsertSupabaseTrip(session: Session, state: AppState, trip
         .upsert(legacyRow, { onConflict: 'id' })
         .select('*')
         .single());
-    data = fallback.data;
+    data = fallback.data || (isNewOwnedTrip ? legacyRow : null);
     error = fallback.error;
   }
   if (error) throw error;
@@ -1040,7 +1058,7 @@ export async function upsertSupabaseTrip(session: Session, state: AppState, trip
       { onConflict: 'trip_id,user_id' },
     ).then(({ error: memberError }) => {
       if (memberError && !isMissingSharingTableError(memberError)) {
-        console.warn('[supabase] trip_members auto-seed failed:', memberError.message);
+        console.warn('[supabase] Could not initialize the owner membership.');
       }
     });
   }

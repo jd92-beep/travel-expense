@@ -1,3 +1,4 @@
+import { mergeInviteDrafts } from '../../../contracts/guide-delivery';
 import { mergeLedgerReceipts } from '../../../contracts/ledger-merge';
 export { rawReceiptSourceId } from '../../../contracts/ledger-merge';
 import { activeTrip, stampReceiptForTrip } from '../domain/trip/normalize';
@@ -56,7 +57,7 @@ export function filterSupersededTripQueue(
       .filter((remote) => tripItineraryVersion(remote) > tripItineraryVersion(localById.get(remote.id)))
       .map((remote) => remote.id),
   );
-  return queue.filter((item) => item.type !== 'trip' || item.status === 'error' || item.status === 'failed' || !superseded.has(item.entityId));
+  return queue.filter((item) => item.type !== 'trip' || !!item.payload?.guideParty || item.status === 'error' || item.status === 'failed' || !superseded.has(item.entityId));
 }
 
 function mergeTripItinerary(
@@ -124,7 +125,8 @@ export function mergePulledTrips(state: AppState, pulledTrips: TripProfile[]) {
   const byId = new Map(fallbackTrips.map((trip) => [trip.id, trip]));
   let activeTripId = state.activeTripId;
   const deletedTripIds = new Set(state.deletedTripIds || []);
-  for (const remoteTrip of pulledTrips) {
+  for (const incoming of pulledTrips) {
+    const remoteTrip = mergeInviteDrafts(byId.get(incoming.id), incoming);
     if (deletedTripIds.has(remoteTrip.id)) continue;
     const localTrip = byId.get(remoteTrip.id);
     const remoteUpdated = tripUpdatedAt(remoteTrip);

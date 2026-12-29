@@ -838,10 +838,19 @@ async function ensureSupabaseProfileOnce(session: Session): Promise<void> {
 // (who cannot read the owner's private profiles.app_settings blob) can see the
 // participants and ratios. RLS restricts writes to owners/admins; we mirror
 // that guard client-side and tolerate DBs that predate the table.
+// A new-trip retry may follow a lost response. Seed missing people only;
+// never archive or overwrite edits from another device on this path.
+export async function seedTripParty(session: Session, party: Pick<AppState, 'persons' | 'shareRatios'>, trip: TripProfile) {
+  const client = getSupabaseClient(session);
+  if (!client || !cleanUuid(trip.supabaseId)) throw new Error('Session unavailable');
+  await upsertSupabaseAccountingPeople(client, party, trip, true);
+}
+
 async function upsertSupabaseAccountingPeople(
   supabase: SupabaseClient,
-  state: AppState,
+  state: Pick<AppState, 'persons' | 'shareRatios'>,
   trip: TripProfile,
+  seedOnly = false,
 ): Promise<void> {
   const tripUuid = cleanUuid(trip.supabaseId);
   if (!tripUuid) return;
@@ -864,12 +873,13 @@ async function upsertSupabaseAccountingPeople(
   const { error } = await withTimeout(
     supabase
       .from('trip_accounting_people')
-      .upsert(rows, { onConflict: 'trip_id,person_id' })
+      .upsert(rows, { onConflict: 'trip_id,person_id', ignoreDuplicates: seedOnly })
   );
   if (error) {
     if (isMissingSharingTableError(error)) return;
     throw error;
   }
+  if (seedOnly) return;
   const activeIds = persons.map((person) => JSON.stringify(person.id)).join(',');
   const { error: archiveError } = await withTimeout(
     supabase
@@ -901,12 +911,12 @@ async function findTripUuid(supabase: SupabaseClient, userId: string, trip: Trip
   const explicit = cleanUuid(trip.supabaseId);
   if (explicit) return explicit;
   const source = sourceIdForTrip(trip);
-  const { data, error } = await supabase
+  const { data, error } = await withTimeout(supabase
     .from('trips')
     .select('id')
     .eq('owner_id', userId)
     .eq('legacy_source_id', source)
-    .maybeSingle();
+    .maybeSingle());
   if (error) throw error;
   return cleanUuid(data?.id) || crypto.randomUUID();
 }
@@ -925,7 +935,7 @@ async function existingTripUuid(supabase: SupabaseClient, userId: string, trip?:
   return cleanUuid(data?.id);
 }
 
-export async function upsertSupabaseTrip(session: Session, state: AppState, trip: TripProfile): Promise<TripProfile> {
+export async function upsertSupabaseTrip(session: Session, state: AppState, trip: TripProfile, freshGuide = false): Promise<TripProfile> {
   const supabase = getSupabaseClient(session);
   if (!supabase) return trip;
   await ensureSupabaseProfile(session);
@@ -1144,7 +1154,7 @@ export async function upsertSupabaseTrip(session: Session, state: AppState, trip
     // A timeout, schema error or version conflict is not a revoked trip. Preserve
     // the real error so the queue does not block all of this trip's siblings.
     if (!isTripAccessError(error)) throw error;
-    if (!explicitSharedTrip) {
+    if (!explicitSharedTrip && !freshGuide) {
       // Contested identity: this id/legacy-source collides with a row owned by ANOTHER
       // account (real-world case: the trip was created while a different account's session
       // was logged in during device setup). The local client has no sharing metadata saying
@@ -1203,7 +1213,7 @@ export async function upsertSupabaseTrip(session: Session, state: AppState, trip
       { onConflict: 'trip_id,user_id' },
     ).then(({ error: memberError }) => {
       if (memberError && !isMissingSharingTableError(memberError)) {
-        console.warn('[supabase] trip_members auto-seed failed:', memberError.message);
+        console.warn('[supabase] Could not initialize the owner membership.');
       }
     });
   }

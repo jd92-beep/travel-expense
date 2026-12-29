@@ -72,9 +72,13 @@ export function currencySuggestion(destination: string) {
 
 // A destination slug once displaced the unique suffix for long names. IDs
 // should not encode locations, nor collide for two simultaneous offline trips.
-export function newTripId(startDate: string) {
+export function opaqueId() {
   const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);
-  const suffix = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+  return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+}
+
+export function newTripId(startDate: string) {
+  const suffix = opaqueId();
   return 'trip_' + startDate.replace(/-/g, '') + '_' + suffix;
 }

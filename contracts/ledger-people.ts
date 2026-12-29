@@ -69,7 +69,10 @@ export function accountingSnapshots(trips: Trip[], rows: AccountingRow[], active
 // Shared accounting data may change independently of the current user's
 // profile timestamp. Never use one trip's participants for another trip.
 export function mergeAccountingSnapshots<T extends PeopleState & { trips?: Trip[] }>(
-  state: T, current: PeopleState & { autoSync: boolean }, settings: Partial<PeopleState>,
+  state: T, current: PeopleState & {
+    autoSync: boolean;
+    syncQueue?: { entityId: string; status: string; payload?: { guideParty?: boolean } }[];
+  }, settings: Partial<PeopleState>,
   pendingSettings: boolean, localIsNewer: boolean,
 ): T {
   if (!settings.peopleByTripId) return state;
@@ -80,6 +83,7 @@ export function mergeAccountingSnapshots<T extends PeopleState & { trips?: Trip[
     const people = settings.peopleByTripId[trip.id];
     if (!people?.length || (pendingSettings && trip.id === current.activeTripId)) continue;
     const canEdit = trip.sharing?.role !== 'viewer' && trip.sharing?.role !== 'editor';
+    if (canEdit && current.syncQueue?.some(q => q.entityId === trip.id && q.payload?.guideParty && q.status !== 'synced')) continue;
     if (canEdit && !current.autoSync && localIsNewer && (peopleByTripId[trip.id]?.length || trip.id === current.activeTripId)) continue;
     peopleByTripId[trip.id] = people;
     shareRatiosByTripId[trip.id] = settings.shareRatiosByTripId?.[trip.id] || {};

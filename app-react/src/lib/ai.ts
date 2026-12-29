@@ -127,7 +127,8 @@ export function isQuotaOrRateLimitError(error: unknown): boolean {
 
 function hasUsefulTripItinerary(draft: TripDraft): boolean {
   return Array.isArray(draft.trip.itinerary)
-    && draft.trip.itinerary.some((day) => (day.spots || []).some((spot) => String(spot.name || '').trim()));
+    && draft.trip.itinerary.some((day) => day.lodging?.name?.trim() ||
+      (day.spots || []).some((spot) => String(spot.name || '').trim() && !/^Spot \d+$/i.test(spot.name)));
 }
 
 function configuredTripAttemptTimeoutMs(): number | null {
@@ -743,7 +744,24 @@ function mergeTripDrafts(llmDraft: TripDraft, localDraft: TripDraft | null): Tri
   };
 }
 
-export async function parseTripParagraph(paragraph: string, state: AppState): Promise<TripDraft> {
+// The welcome flow is a new ledger. Never include an existing trip in the
+// provider input or quietly substitute a local draft for an explicit model.
+export function parseNewTripParagraph(paragraph: string, state: AppState): Promise<TripDraft> {
+  const id = 'trip_' + crypto.randomUUID();
+  const now = Date.now();
+  const currency = resolveTripContext(paragraph.slice(0, 28_000)).primaryCurrency;
+  const empty: TripProfile = {
+    id, name: '', startDate: '', endDate: '', destinationSummary: '', homeCurrency: 'HKD',
+    currencies: ['HKD', currency], timezones: [], version: 1, active: true, budget: 0,
+    itinerary: [], createdAt: now, updatedAt: now,
+  };
+  return parseTripParagraph(paragraph, {
+    ...state, trips: [empty], activeTripId: id, tripName: '', tripDateRange: { start: '', end: '' },
+    tripCurrency: currency, budget: 0, customItinerary: [], itineraryOverrides: {},
+  }, true);
+}
+
+export async function parseTripParagraph(paragraph: string, state: AppState, forNewTrip = false): Promise<TripDraft> {
   const current = activeTrip(state);
   const currentTrip = {
     id: current.id,
@@ -772,9 +790,9 @@ export async function parseTripParagraph(paragraph: string, state: AppState): Pr
       organizedItinerary: record.organizedItinerary || organizedItinerary,
     }, state, organizedItinerary);
     if (!hasUsefulTripItinerary(draft)) throw new Error('已選模型未能抽取行程地點。');
-    return mergeTripDrafts(draft, fastLocalDraft);
+    return forNewTrip ? draft : mergeTripDrafts(draft, fastLocalDraft);
   } catch (error) {
-    if (isQuotaOrRateLimitError(error)) throw error;
+    if (forNewTrip || isQuotaOrRateLimitError(error)) throw error;
     const message = error instanceof Error ? error.message : String(error);
     if (fastLocalDraft && hasUsefulTripItinerary(fastLocalDraft)) {
       return { ...fastLocalDraft, warnings: [message, ...fastLocalDraft.warnings] };

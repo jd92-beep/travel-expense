@@ -1,6 +1,6 @@
 import { TripInvitation, useInviteInbox } from '../../contracts/ui/TripInvitation';
 import { switchTrip } from '../../contracts/trip-selection';
-import { currencyOfTrip } from '../../contracts/trip-currency';
+import { insertGuide, prepareGuide } from '../../contracts/trip-guide';
 import { clearAccountAiData, prepareGoogleAiSession } from './lib/credentialBroker';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
@@ -17,7 +17,7 @@ import { mergePulledData } from './lib/syncMerge';
 import { useAppState } from './lib/useAppState';
 import { useSyncEngine } from './lib/useSyncEngine';
 import { clearCredentialSession } from './lib/storage';
-import type { Receipt, SyncQueueItem, TabId, TripInviteSummary, TripProfile } from './lib/types';
+import type { Receipt, SyncQueueItem, TabId, TripProfile } from './lib/types';
 import { TAB_MANIFEST } from './lib/tabs';
 import { isBoss } from './lib/constants';
 import { AuthGate } from './security/AuthGate';
@@ -25,10 +25,9 @@ import { HyperframeBackground } from './components/HyperframeBackground';
 import { fetchLiveCurrencySnapshot, loadCurrencySnapshot, usableSnapshot, type CurrencySnapshot } from './lib/currency';
 import { AnimatePresence, motion } from 'motion/react';
 import { shouldDisableHeavyEffects } from './lib/performance';
-import { acceptSupabaseTripInvite, createSupabaseTripInvite, hasSupabaseSession, useSupabaseAuth } from './lib/supabase';
+import { acceptSupabaseTripInvite, hasSupabaseSession, useSupabaseAuth } from './lib/supabase';
 import { SupabaseGate } from './security/SupabaseGate';
 import { WelcomeGuidePopup, type WelcomeGuideResult } from './components/WelcomeGuidePopup';
-import { upsertSupabaseTrip } from './lib/supabase';
 import { clearDeviceTrust } from './security/deviceTrust';
 import { TripThemeProvider } from './theme/tripTheme';
 
@@ -93,78 +92,28 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
   
   const [globalOcrBusy, setGlobalOcrBusy] = useState('');
   const [batch, setBatch] = useState<Array<Receipt & { selected?: boolean }>>([]);
-  const [skippedGuide, setSkippedGuide] = useState(false);
+  const [tripNotice, setTripNotice] = useState('');
+  const [guideLatched, setGuideLatched] = useState(false);
+  const [guideClosed, setGuideClosed] = useState(false);
 
-  const handleSaveGuideTrip = async (result: WelcomeGuideResult | TripProfile) => {
-    const guide = 'trip' in result
-      ? result
-      : { trip: result, persons: state.persons, shareRatios: state.shareRatios, sharingInvites: [] };
-    const { trip, persons, shareRatios, sharingInvites } = guide;
-    try {
-      if (!effectiveSupabaseSession) throw new Error('Supabase session unavailable');
-      const syncedTrip = await upsertSupabaseTrip(effectiveSupabaseSession, state, trip);
-      const createdInvites: TripInviteSummary[] = [];
-      for (const invite of sharingInvites || []) {
-        try {
-          createdInvites.push(await createSupabaseTripInvite(effectiveSupabaseSession, state, syncedTrip, invite));
-        } catch (inviteError) {
-          console.warn('[WelcomeGuide] Failed to create trip invite:', inviteError);
-        }
-      }
-      const visibleTrip = createdInvites.length
-        ? {
-          ...syncedTrip,
-          sharing: {
-            ...(syncedTrip.sharing || { role: 'owner' as const, memberCount: 1, pendingInviteCount: 0, isShared: false }),
-            role: syncedTrip.sharing?.role || 'owner',
-            isShared: true,
-            pendingInviteCount: (syncedTrip.sharing?.pendingInviteCount || 0) + createdInvites.length,
-            invites: [...(syncedTrip.sharing?.invites || []), ...createdInvites],
-          },
-        }
-        : syncedTrip;
-      setState((prev) => ({
-        ...prev,
-        trips: [visibleTrip],
-        activeTripId: visibleTrip.id,
-        tripName: visibleTrip.name,
-        tripDateRange: { start: visibleTrip.startDate, end: visibleTrip.endDate },
-        budget: visibleTrip.budget ?? prev.budget,
-        tripCurrency: currencyOfTrip(visibleTrip, prev.tripCurrency),
-        customItinerary: visibleTrip.itinerary || [],
-        persons,
-        shareRatios,
-        settingsUpdatedAt: Date.now(),
-      }));
-    } catch (err) {
-      console.error('Failed to save guide trip:', err);
-      setState((prev) => ({
-        ...prev,
-        trips: [trip],
-        activeTripId: trip.id,
-        tripName: trip.name,
-        tripDateRange: { start: trip.startDate, end: trip.endDate },
-        budget: trip.budget ?? prev.budget,
-        tripCurrency: currencyOfTrip(trip, prev.tripCurrency),
-        customItinerary: trip.itinerary || [],
-        persons,
-        shareRatios,
-        settingsUpdatedAt: Date.now(),
-      }));
-    }
+  const handleSaveGuideTrip = (result: WelcomeGuideResult) => {
+    const guide = prepareGuide(result);
+    if (supabaseAuth.session) syncEngine.requestGuide(guide.trip.id);
+    setState(prev => ({ ...prev, ...insertGuide(prev, guide) }));
+    if (result.sharingInvites.length) setTripNotice('邀請草稿已保留，請到「設定 → 旅程共享」查看連結。');
+    setGuideClosed(true);
   };
 
-  // Skipping the guide must never silently create a sample trip in the cloud.
-  const handleSkipGuide = () => setSkippedGuide(true);
+  // A late boot pull must not erase a guide already being edited.
+  const autoShowGuide = isCloudSyncActive && !isBoss(userEmail) && !state.trips?.length
+    && inbox.ready && !inbox.pending && !isHydratingScope;
+  useEffect(() => {
+    if (autoShowGuide) setGuideLatched(true);
+  }, [autoShowGuide]);
+  const showGuide = guideLatched && !guideClosed;
+  const reopenGuide = () => { setGuideLatched(true); setGuideClosed(false); };
 
-  const showGuide =
-    hasSupabaseSession(effectiveSupabaseSession) &&
-    !isBoss(userEmail) &&
-    (state.trips || []).length === 0 &&
-    inbox.ready && !inbox.pending && !isHydratingScope &&
-    !skippedGuide;
-
-  const syncEngine = useSyncEngine(state, setState, effectiveSupabaseSession);
+  const syncEngine = useSyncEngine(state, setState, effectiveSupabaseSession, setTripNotice);
   const { pull, sync } = syncEngine;
   const [tab, setTab] = useState<TabId>(() => safeTabId((typeof window !== 'undefined' && window.location.hash.slice(1)) || DEFAULT_LAUNCH_TAB));
   const [direction, setDirection] = useState<number>(0);
@@ -250,7 +199,7 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
 
     const bootSyncKey = [
       isCloudSyncActive ? `supabase:${effectiveSupabaseSession.user.id}` : hasCredentialBrokerSession(state) ? `broker:${state.credentialSessionExpiresAt || 0}` : 'local-dev-credential',
-      receiptCountRef.current === 0 ? 'pull' : 'sync',
+      !state.autoSync || receiptCountRef.current === 0 ? 'pull' : 'sync',
     ].join(':');
     if (bootSyncKeys.has(bootSyncKey) || bootSyncScheduledKey.current === bootSyncKey) return;
     bootSyncScheduledKey.current = bootSyncKey;
@@ -260,8 +209,7 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
       if (bootSyncKeys.has(bootSyncKey) || bootSyncInitiated.current) return;
       bootSyncKeys.add(bootSyncKey);
       bootSyncInitiated.current = true;
-      if (receiptCountRef.current === 0) {
-        console.log('[App] Boot pull — no local receipts, fetching from configured cloud sources');
+      if (!state.autoSync || receiptCountRef.current === 0) {
         void pull();
       } else {
         console.log('[App] Boot sync — existing local data');
@@ -352,10 +300,10 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
           }} />
       )}
       {showGuide && (
-        <WelcomeGuidePopup
+        <WelcomeGuidePopup authenticated={isCloudSyncActive}
           state={state}
           onSave={handleSaveGuideTrip}
-          onSkip={handleSkipGuide}
+          onDismiss={() => setGuideClosed(true)}
         />
       )}
       {globalOcrBusy && (
@@ -371,6 +319,8 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
         </div>
       )}
       <Shell active={safeTab} onTab={changeTab} syncState={syncEngine.engineState} onRetryFailed={handleSyncRetry}>
+        {tripNotice && <div className="invitation-note" role="status"><span>{tripNotice}</span>
+          <button type="button" onClick={() => setTripNotice('')}>知道了</button></div>}
         <ErrorBoundary key={safeTab}>
           <Suspense fallback={<LoadingState label="載入分頁" />}>
             {disableHeavy ? (
@@ -408,7 +358,7 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
                 )}
                 {safeTab === 'weather' && <Weather state={state} />}
                 {safeTab === 'stats' && <Stats state={state} onRecord={upsertReceipt} updateState={updateState} />}
-                {safeTab === 'settings' && <Settings supabaseAuth={supabaseAuth} state={state} setState={setState} updateState={updateState} onReset={resetLocal} syncState={syncEngine.engineState} onPull={syncEngine.pull} onPush={syncEngine.push} onPushSettings={syncEngine.pushSettings} cloudSyncAvailable={isCloudSyncActive} storageScope={storageScope} changeTab={changeTab} updatePassword={supabaseAuth.updatePassword} userEmail={userEmail} onSignOut={supabaseAuth.signOut} onClearDeviceData={clearSupabaseDeviceData} />}
+                {safeTab === 'settings' && <Settings onReopenGuide={reopenGuide} supabaseAuth={supabaseAuth} state={state} setState={setState} updateState={updateState} onReset={resetLocal} syncState={syncEngine.engineState} onPull={syncEngine.pull} onPush={syncEngine.push} onPushSettings={syncEngine.pushSettings} cloudSyncAvailable={isCloudSyncActive} storageScope={storageScope} changeTab={changeTab} updatePassword={supabaseAuth.updatePassword} userEmail={userEmail} onSignOut={supabaseAuth.signOut} onClearDeviceData={clearSupabaseDeviceData} />}
               </div>
             ) : (
               <AnimatePresence mode="wait" initial={false}>
@@ -459,7 +409,7 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
                   )}
                   {safeTab === 'weather' && <Weather state={state} />}
                   {safeTab === 'stats' && <Stats state={state} onRecord={upsertReceipt} updateState={updateState} />}
-                 {safeTab === 'settings' && <Settings supabaseAuth={supabaseAuth} state={state} setState={setState} updateState={updateState} onReset={resetLocal} syncState={syncEngine.engineState} onPull={syncEngine.pull} onPush={syncEngine.push} onPushSettings={syncEngine.pushSettings} cloudSyncAvailable={isCloudSyncActive} storageScope={storageScope} changeTab={changeTab} updatePassword={supabaseAuth.updatePassword} userEmail={userEmail} onSignOut={supabaseAuth.signOut} onClearDeviceData={clearSupabaseDeviceData} />}
+                 {safeTab === 'settings' && <Settings onReopenGuide={reopenGuide} supabaseAuth={supabaseAuth} state={state} setState={setState} updateState={updateState} onReset={resetLocal} syncState={syncEngine.engineState} onPull={syncEngine.pull} onPush={syncEngine.push} onPushSettings={syncEngine.pushSettings} cloudSyncAvailable={isCloudSyncActive} storageScope={storageScope} changeTab={changeTab} updatePassword={supabaseAuth.updatePassword} userEmail={userEmail} onSignOut={supabaseAuth.signOut} onClearDeviceData={clearSupabaseDeviceData} />}
                 </motion.div>
               </AnimatePresence>
             )}

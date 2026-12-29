@@ -1,3 +1,5 @@
+import { deliverGuide, guideFailure, mergePushedTrip } from '../../../contracts/guide-delivery';
+import { useGuideDispatch } from '../../../contracts/ui/useGuideDispatch';
 import { switchTrip } from '../../../contracts/trip-selection';
 import { mergeAccountingSnapshots } from '../../../contracts/ledger-people';
 import { mergeMirrorRows } from '../../../contracts/ledger-mirror';
@@ -7,7 +9,7 @@ import { pruneRevokedTrips } from '../../../contracts/ledger-access';
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { archiveReceipt, pullMirrorLedger, pullSettingsMeta, pushReceipt, pushSettingsMeta, pushTripPage } from './notion';
 import { canUseNotionMirror } from './notionAccess';
-import { archiveSupabaseReceipt, hasSupabaseSession, isSupabaseConfigured, pullSupabaseData, pushSupabaseSettings, upsertSupabaseReceipt, upsertSupabaseTrip } from './supabase';
+import { archiveSupabaseReceipt, createSupabaseTripInvite, seedTripParty, hasSupabaseSession, isSupabaseConfigured, pullSupabaseData, pushSupabaseSettings, upsertSupabaseReceipt, upsertSupabaseTrip } from './supabase';
 import { filterSupersededTripQueue, mergePulledData, rawReceiptSourceId, receiptSourceTombstoneKey } from './syncMerge';
 import type { AppState, Receipt, SyncEngineState, SyncQueueItem, TripProfile } from './types';
 import type { Session } from '@supabase/supabase-js';
@@ -59,7 +61,9 @@ export function useSyncEngine(
   state: AppState,
   setState: Dispatch<SetStateAction<AppState>>,
   supabaseSession?: Session | null,
+  onGuideNotice?: (message: string) => void,
 ) {
+  const requestedGuides = useRef(new Set<string>());
   const stateRef = useRef(state);
   const processingRef = useRef(false);
   const debounceRef = useRef<number | null>(null);
@@ -109,7 +113,7 @@ export function useSyncEngine(
     if (!aliveRef.current) return;
     setState((current) => ({
       ...current,
-      syncQueue: (current.syncQueue || []).map((queued) => queued.id === item.id ? { ...queued, ...patch, updatedAt: Date.now() } : queued),
+      syncQueue: (current.syncQueue || []).map((queued) => queued.id === item.id && queued.updatedAt === item.updatedAt ? { ...queued, ...patch } : queued),
     }));
   }, [setState]);
 
@@ -117,7 +121,7 @@ export function useSyncEngine(
     if (!aliveRef.current) return;
     setState((current) => ({
       ...current,
-      syncQueue: (current.syncQueue || []).filter((queued) => queued.id !== item.id),
+      syncQueue: (current.syncQueue || []).filter((queued) => queued.id !== item.id || queued.updatedAt !== item.updatedAt),
     }));
   }, [setState]);
 
@@ -154,25 +158,14 @@ export function useSyncEngine(
     if (!aliveRef.current) return;
     setState((current) => ({
       ...current,
-      trips: (current.trips || []).map((candidate) => {
-        if (candidate.id !== trip.id) return candidate;
-        const queueUpdatedAt = Number(item.payload?.updatedAt || trip.updatedAt || trip.createdAt || 0);
-        const currentUpdatedAt = Number(candidate.updatedAt || candidate.createdAt || Date.now());
-        if (queueUpdatedAt && currentUpdatedAt > queueUpdatedAt) {
-          return {
-            ...candidate,
-            supabaseId: trip.supabaseId || candidate.supabaseId,
-            notionPageId: trip.notionPageId || candidate.notionPageId,
-            sourceId: trip.sourceId || candidate.sourceId,
-          };
-        }
-        return { ...candidate, ...trip };
-      }),
+      trips: (current.trips || []).map(candidate => mergePushedTrip(candidate, item, trip)),
     }));
   }, [setState]);
 
   const settlePushStatus = useCallback((failures: number, lastError?: string) => {
     if (!aliveRef.current) return;
+    const prior = stateRef.current.syncQueue?.find(q => q.status === 'error' || q.status === 'failed');
+    if (!failures && prior) { failures = 1; lastError = prior.error; }
     lastPushSucceededRef.current = failures === 0;
     updateSyncState({
       status: failures ? 'error' : (pendingCount(stateRef.current.syncQueue) ? 'queued' : 'synced'),
@@ -239,8 +232,20 @@ export function useSyncEngine(
     if (item.type === 'trip') {
       const trip = current.trips?.find((candidate) => candidate.id === item.entityId);
       if (!trip) throw new Error('Original trip is no longer available; other trips were not modified');
+      const requested = requestedGuides.current.delete(item.entityId);
       let synced = hasSupabaseSession(session) ? await upsertSupabaseTrip(session, current, trip) : trip;
       if (!aliveRef.current) return;
+      if (item.payload?.guideParty && hasSupabaseSession(session)) {
+        applyTripSyncResult(item, synced);
+        await deliverGuide(synced, requested, {
+          state: () => aliveRef.current ? stateRef.current : undefined,
+          seed: party => seedTripParty(session, party, synced),
+          create: draft => createSupabaseTripInvite(session, stateRef.current, synced, draft),
+          update: merge => setState(prev => ({ ...prev, trips: prev.trips?.map(merge) })),
+          notice: onGuideNotice,
+        });
+        if (!aliveRef.current || !hasNotionSync) return;
+      }
       if (hasNotionSync) synced = await pushTripPage(current, synced);
       applyTripSyncResult(item, synced);
       return;
@@ -251,9 +256,9 @@ export function useSyncEngine(
       return;
     }
     if (hasNotionSync) await pushSettingsMeta(current);
-  }, [applyReceiptSyncResult, applyTripSyncResult]);
+  }, [setState, onGuideNotice, applyReceiptSyncResult, applyTripSyncResult]);
 
-  const push = useCallback(async () => {
+  const push = useCallback(async (options?: { guideTripId?: string }) => {
     if (!aliveRef.current) return;
     console.log('[SyncEngine] push() started');
     if (processingRef.current) {
@@ -279,6 +284,7 @@ export function useSyncEngine(
       let failures = 0;
       let lastError = '';
       for (const item of dedupeQueue(stateRef.current.syncQueue || [])) {
+        if (options?.guideTripId && (item.type !== 'trip' || item.entityId !== options.guideTripId)) continue;
         if (!aliveRef.current) return;
         if (item.status === 'failed' || item.status === 'error' || item.attempts >= MAX_SYNC_RETRY_ATTEMPTS || isVersionConflictError(item.error)) {
           failures += 1;
@@ -286,16 +292,20 @@ export function useSyncEngine(
           continue;
         }
         // A prior await may have been followed by a local edit or deletion.
-        if (!stateRef.current.syncQueue?.some(change => change.id === item.id)) continue;
+        if (!stateRef.current.syncQueue?.some(change => change.id === item.id && change.updatedAt === item.updatedAt)) continue;
         markQueueItem(item, { status: 'syncing' });
         try {
           await processItem(item);
           if (!aliveRef.current) return;
           removeQueueItem(item);
         } catch (error) {
-          failures += 1;
-          lastError = redactError(error);
+          lastError = item.payload?.guideParty ? guideFailure(error) : redactError(error);
           const nextAttempts = item.attempts + 1;
+          if (item.payload?.guideParty && isTransientSyncErrorMessage(lastError) && nextAttempts < MAX_SYNC_RETRY_ATTEMPTS) {
+            markQueueItem(item, { status: 'queued', attempts: nextAttempts, error: lastError });
+            continue;
+          }
+          failures += 1;
           const isAuthError = lastError.toLowerCase().includes('session') ||
                               lastError.includes('401') ||
                               lastError.toLowerCase().includes('unauthorized') ||
@@ -582,5 +592,6 @@ export function useSyncEngine(
     };
   }, [sync]);
 
-  return useMemo(() => ({ engineState, pull, push, pushSettings, sync, retryFailedItems }), [engineState, pull, push, pushSettings, sync, retryFailedItems]);
+  const requestGuide = useGuideDispatch(state.syncQueue, requestedGuides, push, processingRef);
+  return useMemo(() => ({ requestGuide, engineState, pull, push, pushSettings, sync, retryFailedItems }), [requestGuide, engineState, pull, push, pushSettings, sync, retryFailedItems]);
 }

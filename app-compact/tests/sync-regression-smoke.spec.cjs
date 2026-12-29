@@ -29,7 +29,7 @@ function sessionPayload() {
   };
 }
 
-test('failed guide trip cloud save queues one recoverable trip without the generic sync banner', async ({ page }) => {
+test('denied guide trip stays local with one actionable, terminal failure even after reload', async ({ page }) => {
   await page.route('https://test-travel-expense.supabase.co/auth/v1/**', async (route) => {
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ user: sessionPayload().user }) });
   });
@@ -53,6 +53,8 @@ test('failed guide trip cloud save queues one recoverable trip without the gener
   });
 
   await page.addInitScript(({ session, key }) => {
+    if (sessionStorage.getItem('fixture-loaded')) return;
+    sessionStorage.setItem('fixture-loaded', '1');
     localStorage.clear();
     indexedDB.deleteDatabase('travel-expense-react');
     localStorage.setItem('travel-expense-react:device-trust:v1', JSON.stringify({ ok: true, exp: Date.now() + 31_536_000_000 }));
@@ -77,11 +79,17 @@ test('failed guide trip cloud save queues one recoverable trip without the gener
       syncError: state.syncError,
     };
   }, scopedStorageKey)).toEqual({
-    queue: [expect.objectContaining({ status: 'queued', attempts: 0, error: expect.stringMatching(/row-level security/i) })],
-    globalSyncStatus: 'queued',
-    syncError: '',
+    queue: [expect.objectContaining({ status: 'error', attempts: 1, error: expect.stringContaining('旅程存取權不足') })],
+    globalSyncStatus: 'error',
+    syncError: expect.stringContaining('旅程存取權不足'),
   });
-  await expect(page.getByRole('button', { name: /同步失敗/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /同步失敗/ })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('button', { name: /同步失敗/ })).toBeVisible();
+  const restored = await page.evaluate(key => JSON.parse(localStorage.getItem(key)), scopedStorageKey);
+  expect(restored.trips[0].name).toBe('Queued guide trip');
+  expect(restored.syncQueue.filter(q => q.type === 'trip')).toMatchObject([{ status: 'error', attempts: 1 }]);
+  expect(JSON.stringify(restored)).not.toContain('row-level security');
 });
 
 test('IndexedDB-only scoped snapshot requeues a recoverable sync failure without the generic banner', async ({ page }) => {

@@ -34,6 +34,7 @@ type QueueRecord = { type: string; entityId: string };
 export function insertTrip<T extends FreshTrip, Q extends QueueRecord>(
   state: Parameters<typeof peopleForSwitch>[0] & { trips?: T[]; tripCurrency?: string; syncQueue?: Q[] },
   trip: T,
+  options: { guideParty?: boolean } = {},
 ) {
   const id = trip.id;
   if (!id || state.trips?.some(t => t.id === id) || state.syncQueue?.some(q => q.type === 'trip' && q.entityId === id)) return null;
@@ -43,7 +44,7 @@ export function insertTrip<T extends FreshTrip, Q extends QueueRecord>(
   const item = {
     id: 'sync_' + id + '_' + now, type: 'trip', entityId: id, op: 'create',
     status: 'queued', attempts: 0, createdAt: now, updatedAt: now,
-    payload: { tripId: id, sourceId: trip.sourceId || 'trip_' + id, updatedAt: now },
+    payload: { ...options, tripId: id, sourceId: trip.sourceId || 'trip_' + id, updatedAt: now },
   } as const;
   return {
     ...selected,

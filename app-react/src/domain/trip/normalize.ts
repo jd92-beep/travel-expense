@@ -1,4 +1,4 @@
-import { newTripId } from '../../../../contracts/trip-draft';
+import { lastDay, newTripId } from '../../../../contracts/trip-draft';
 import { currencyOfTrip } from '../../../../contracts/trip-currency';
 import { receiptSnapshot } from '../../../../contracts/ledger-currency';
 import { APP_SCHEMA_VERSION, DEFAULT_STATE, ITINERARY, normalizeThemePreference } from '../../lib/constants';
@@ -128,7 +128,7 @@ export function createTripProfile(input: {
   const id = newTripId(startDate);
   const itinerary = normalizeItinerary(
     Array.from({ length: inclusiveDays(startDate, endDate) }, (_, idx) => {
-      const date = localYmd(new Date(`${startDate}T00:00:00`).getTime() + idx * 86_400_000);
+      const date = lastDay(startDate, idx + 1) || startDate;
       return {
         day: idx + 1,
         date,

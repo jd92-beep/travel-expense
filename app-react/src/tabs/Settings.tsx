@@ -96,6 +96,7 @@ export function Settings({
   userEmail = null,
   onSignOut,
   onClearDeviceData,
+  onReopenGuide,
 }: {
   supabaseAuth: Pick<ReturnType<typeof useSupabaseAuth>, 'session' | 'deleteUserAccount'>;
   state: AppState;
@@ -113,6 +114,7 @@ export function Settings({
   userEmail?: string | null;
   onSignOut?: () => Promise<void> | void;
   onClearDeviceData?: () => Promise<void> | void;
+  onReopenGuide: () => void;
 }) {
   const persons = getPersons(state);
   const currentTrip = activeTrip(state);
@@ -1301,7 +1303,7 @@ export function Settings({
         <div style={{ marginBottom: '1.5rem', borderBottom: '1px dashed rgba(255,255,255,0.1)', paddingBottom: '1.5rem' }}>
           <div className="section-head">
             <h2>建立新旅程</h2>
-            <span className="pill">Multi-trip</span>
+            <button className="secondary" type="button" onClick={onReopenGuide}>重新開啟歡迎指南</button>
           </div>
           <div className="form-grid">
             <label>新旅程名

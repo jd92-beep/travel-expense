@@ -1,3 +1,5 @@
+import { deliverGuide, guideFailure, mergePushedTrip } from '../../../contracts/guide-delivery';
+import { useGuideDispatch } from '../../../contracts/ui/useGuideDispatch';
 import { mergeAccountingSnapshots } from '../../../contracts/ledger-people';
 import { mergeMirrorRows } from '../../../contracts/ledger-mirror';
 import { pruneRevokedTrips } from '../../../contracts/ledger-access';
@@ -5,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, type Dispatch, type SetStateAc
 import { archiveReceipt, pullMirrorLedger, pullSettingsMeta, pushReceipt, pushSettingsMeta, pushTripPage } from './notion';
 import { canUseNotionMirror } from './notionAccess';
 import { recordClientHeartbeat } from './clientHeartbeat';
-import { archiveSupabaseReceipt, createSharedTripOutboxSupabaseAdapter, hasSupabaseSession, isSupabaseConfigured, pullSupabaseData, pushSupabaseSettings, uploadReceiptPhoto, upsertSupabaseReceipt, upsertSupabaseTrip } from './supabase';
+import { archiveSupabaseReceipt, createSupabaseTripInvite, seedTripParty, createSharedTripOutboxSupabaseAdapter, hasSupabaseSession, isSupabaseConfigured, pullSupabaseData, pushSupabaseSettings, uploadReceiptPhoto, upsertSupabaseReceipt, upsertSupabaseTrip } from './supabase';
 import { drainSharedTripOutbox } from './sharedTripNotionOutbox';
 import { filterSupersededTripQueue, isReceiptTombstoned, mergePulledData, rawReceiptSourceId, receiptSourceTombstoneKey } from './syncMerge';
 import { canManuallyRetry, isVersionConflictError, retryFailedChange, enqueueChange, isTransientSyncErrorMessage, settleChange, type JournalOutcome } from './changeJournal';
@@ -25,7 +27,7 @@ const MIN_SYNC_INTERVAL_MS = 30_000;
 // and expects an immediate, honest result).
 export const AUTO_SYNC_AUTH_RETRY_DELAY_MS = 2500;
 
-type SyncOptions = { auto?: boolean };
+type SyncOptions = { auto?: boolean; guideTripId?: string };
 
 function redactError(error: unknown) {
   let raw = 'Sync failed';
@@ -98,7 +100,9 @@ export function useSyncEngine(
   state: AppState,
   setState: Dispatch<SetStateAction<AppState>>,
   supabaseSession?: Session | null,
+  onGuideNotice?: (message: string) => void,
 ) {
+  const requestedGuides = useRef(new Set<string>());
   const stateRef = useRef(state);
   const processingRef = useRef(false);
   const debounceRef = useRef<number | null>(null);
@@ -108,7 +112,8 @@ export function useSyncEngine(
   const lastPushSucceededRef = useRef(true);
   const syncingRef = useRef(false);
   const pullingRef = useRef(false);
-  const needsSyncAfterCurrentRef = useRef(false);
+  const deferredRef = useRef<'pull' | 'sync' | null>(null);
+  const pullRef = useRef<() => Promise<void>>(async () => {});
   const syncRef = useRef<() => Promise<void>>(async () => {});
   const aliveRef = useRef(true);
   // Trips whose push failed with an access/RLS denial. Persisted across push/pull cycles so the
@@ -132,7 +137,8 @@ export function useSyncEngine(
     processingRef.current = false;
     pullingRef.current = false;
     syncingRef.current = false;
-    needsSyncAfterCurrentRef.current = false;
+    deferredRef.current = null;
+    requestedGuides.current.clear();
     hydratedTripPullRef.current = false;
     accessDeniedTripsRef.current.clear();
     backfillSuspendedRef.current.clear();
@@ -152,21 +158,24 @@ export function useSyncEngine(
       processingRef.current = false;
       pullingRef.current = false;
       syncingRef.current = false;
-      needsSyncAfterCurrentRef.current = false;
+      deferredRef.current = null;
       if (tripPullDebounceRef.current) window.clearTimeout(tripPullDebounceRef.current);
     };
   }, []);
 
-  const scheduleSyncAfterCurrent = useCallback(() => {
-    needsSyncAfterCurrentRef.current = true;
+  // A read deferred behind a write must remain a read. Escalating a boot
+  // pull to a full sync would also send unrelated work with auto-sync off.
+  const scheduleSyncAfterCurrent = useCallback((kind: 'pull' | 'sync' = 'sync') => {
+    if (!deferredRef.current || kind === 'sync') deferredRef.current = kind;
   }, []);
 
   const runDeferredSync = useCallback(() => {
-    if (!aliveRef.current || processingRef.current || pullingRef.current || syncingRef.current || !needsSyncAfterCurrentRef.current) return;
-    needsSyncAfterCurrentRef.current = false;
+    if (!aliveRef.current || processingRef.current || pullingRef.current || syncingRef.current || !deferredRef.current) return;
+    const kind = deferredRef.current;
+    deferredRef.current = null;
     const generation = operationGenerationRef.current;
     window.setTimeout(() => {
-      if (isOperationCurrent(generation)) void syncRef.current();
+      if (isOperationCurrent(generation)) void (kind === 'pull' ? pullRef.current : syncRef.current)();
     }, 0);
   }, [isOperationCurrent]);
 
@@ -284,23 +293,7 @@ export function useSyncEngine(
     if (!aliveRef.current) return;
     setState((current) => ({
       ...current,
-      trips: (current.trips || []).map((candidate) => {
-        if (candidate.id !== trip.id) return candidate;
-        const queueUpdatedAt = Number(item.payload?.updatedAt || trip.updatedAt || trip.createdAt || 0);
-        // Same missing-timestamp rule as receipts: never invent Date.now() as "local newer".
-        const currentUpdatedAt = Number(candidate.updatedAt || candidate.createdAt || 0);
-        // Mid-flight trip edit: keep local newer content; only adopt cloud identity.
-        // Next local edit re-queues a fresh payload (same contract as before).
-        if (queueUpdatedAt && currentUpdatedAt > queueUpdatedAt) {
-          return {
-            ...candidate,
-            supabaseId: trip.supabaseId || candidate.supabaseId,
-            notionPageId: trip.notionPageId || candidate.notionPageId,
-            sourceId: trip.sourceId || candidate.sourceId,
-          };
-        }
-        return { ...candidate, ...trip };
-      }),
+      trips: (current.trips || []).map(candidate => mergePushedTrip(candidate, item, trip)),
     }));
   }, [setState]);
 
@@ -417,8 +410,20 @@ export function useSyncEngine(
           error: `同步旅程失敗：本機已搵唔到旅程 ${String(item.entityId).slice(0, 12)}（可能已刪除）；已停止重試，未有改動其他旅程。`,
         };
       }
-      let synced = hasSupabaseSession(session) ? await upsertSupabaseTrip(session, current, trip) : trip;
+      const requested = requestedGuides.current.delete(item.entityId);
+      let synced = hasSupabaseSession(session) ? await upsertSupabaseTrip(session, current, trip, !!item.payload?.guideParty) : trip;
       if (!isOperationCurrent(generation)) return;
+      if (item.payload?.guideParty && hasSupabaseSession(session)) {
+        applyTripSyncResult(item, synced);
+        await deliverGuide(synced, requested, {
+          state: () => isOperationCurrent(generation) ? stateRef.current : undefined,
+          seed: party => seedTripParty(session, party, synced),
+          create: async draft => (await createSupabaseTripInvite(session, stateRef.current, synced, draft)).invite,
+          update: merge => setState(prev => ({ ...prev, trips: prev.trips?.map(merge) })),
+          notice: onGuideNotice,
+        });
+        if (!isOperationCurrent(generation) || !hasNotionSync) return;
+      }
       if (hasNotionSync) synced = await pushTripPage(current, synced);
       if (!isOperationCurrent(generation)) return;
       applyTripSyncResult(item, synced);
@@ -431,7 +436,7 @@ export function useSyncEngine(
       return;
     }
     if (hasNotionSync) await pushSettingsMeta(current);
-  }, [applyReceiptSyncResult, applyTripSyncResult, isOperationCurrent]);
+  }, [setState, onGuideNotice, applyReceiptSyncResult, applyTripSyncResult, isOperationCurrent]);
 
   const push = useCallback(async (options?: SyncOptions) => {
     const generation = operationGenerationRef.current;
@@ -477,6 +482,7 @@ export function useSyncEngine(
         || '',
       );
       for (const item of dedupeQueue(stateRef.current.syncQueue || [])) {
+        if (options?.guideTripId && (item.type !== 'trip' || item.entityId !== options.guideTripId)) continue;
         if (!isOperationCurrent(generation)) return;
         if (!(stateRef.current.syncQueue || []).some((current) => current.id === item.id && current.updatedAt === item.updatedAt)) continue;
         if (item.status === 'failed' || item.status === 'error' || item.attempts >= MAX_SYNC_RETRY_ATTEMPTS) continue;
@@ -500,7 +506,7 @@ export function useSyncEngine(
           if (item.type === 'receipt') backfillSuspendedRef.current.delete(item.entityId);
         } catch (error) {
           if (!isOperationCurrent(generation)) return;
-          lastError = redactError(error);
+          lastError = item.payload?.guideParty ? guideFailure(error) : redactError(error);
           const lowerError = lastError.toLowerCase();
           const isAuthError = lowerError.includes('session') ||
                               lastError.includes('401') ||
@@ -517,7 +523,7 @@ export function useSyncEngine(
           const isAccessError = /row-level security|42501|permission denied|存取權/i.test(lastError);
           if (isAccessError && tripKey) accessDeniedTrips.add(tripKey);
 
-          const retryable = isTransientSyncError(error) && !isAuthError && !isVersionConflict && !isAccessError;
+          const retryable = (item.payload?.guideParty ? isTransientSyncErrorMessage(lastError) : isTransientSyncError(error)) && !isAuthError && !isVersionConflict && !isAccessError;
           if (retryable) {
             settleQueueItem(item, { kind: 'retryable-error', error: lastError });
             continue;
@@ -543,7 +549,7 @@ export function useSyncEngine(
           }
 
           failures += 1;
-          const safeMessage = isVersionConflict
+          const safeMessage = isVersionConflict && !item.payload?.guideParty
             // Prefix with 版本衝突 so changeJournal's terminalError() and History's
             // isVersionConflictError() both match the STORED message — without it the
             // Cantonese copy below lacks 40001/版本衝突 and restoreJournal resurrects the
@@ -592,11 +598,11 @@ export function useSyncEngine(
     const generation = operationGenerationRef.current;
     if (!isOperationCurrent(generation)) return;
     if (pullingRef.current) {
-      scheduleSyncAfterCurrent();
+      scheduleSyncAfterCurrent('pull');
       return;
     }
     if (processingRef.current) {
-      scheduleSyncAfterCurrent();
+      scheduleSyncAfterCurrent('pull');
       return;
     }
     if (!navigator.onLine) {
@@ -913,6 +919,8 @@ export function useSyncEngine(
     }
   }, [updateSyncState, setState, scheduleSyncAfterCurrent, runDeferredSync, isOperationCurrent]);
 
+  pullRef.current = pull;
+
   const pushSettings = useCallback(async () => {
     const generation = operationGenerationRef.current;
     if (!isOperationCurrent(generation)) return;
@@ -1079,5 +1087,6 @@ export function useSyncEngine(
     };
   }, [sync]);
 
-  return useMemo(() => ({ engineState, pull, push, pushSettings, sync, retryFailedItems, dismissPurgedNotice }), [engineState, pull, push, pushSettings, sync, retryFailedItems, dismissPurgedNotice]);
+  const requestGuide = useGuideDispatch(state.syncQueue, requestedGuides, push, processingRef, pullingRef);
+  return useMemo(() => ({ requestGuide, engineState, pull, push, pushSettings, sync, retryFailedItems, dismissPurgedNotice }), [requestGuide, engineState, pull, push, pushSettings, sync, retryFailedItems, dismissPurgedNotice]);
 }

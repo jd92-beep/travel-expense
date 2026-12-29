@@ -1,6 +1,6 @@
 import { TripInvitation, useInviteInbox } from '../../contracts/ui/TripInvitation';
 import { insertTrip, switchTrip } from '../../contracts/trip-selection';
-import { currencyOfTrip } from '../../contracts/trip-currency';
+import { insertGuide, prepareGuide } from '../../contracts/trip-guide';
 import { lazy, Suspense, useTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { ErrorBoundary } from './app/ErrorBoundary';
@@ -16,16 +16,15 @@ import { canUseNotionMirror } from './lib/notionAccess';
 import { useAppState } from './lib/useAppState';
 import { useSyncEngine } from './lib/useSyncEngine';
 import { clearCredentialSession, clearStoredState } from './lib/storage';
-import type { AppState, Person, Receipt, SyncQueueItem, TabId, TripInviteSummary, TripProfile, TripSharingInviteDraft } from './lib/types';
+import type { AppState, Receipt, TabId } from './lib/types';
 import { TAB_MANIFEST, tabDirection } from './lib/tabs';
 import { DEFAULT_STATE, isBoss } from './lib/constants';
 import { AuthGate } from './security/AuthGate';
 import { appRatePatchFromSnapshot, fetchLiveCurrencySnapshot, loadCurrencySnapshot, usableSnapshot, type CurrencySnapshot } from './lib/currency';
-import { acceptSupabaseTripInvite, createSupabaseTripInvite, hasSupabaseSession, useSupabaseAuth } from './lib/supabase';
+import { acceptSupabaseTripInvite, hasSupabaseSession, useSupabaseAuth } from './lib/supabase';
 import { SupabaseGate } from './security/SupabaseGate';
 import { clearIndexedState } from './storage/indexedDb';
 import type { WelcomeGuideResult } from './components/WelcomeGuidePopup';
-import { upsertSupabaseTrip } from './lib/supabase';
 import { clearDeviceTrust } from './security/deviceTrust';
 import { clearTrustedDevice } from './security/trustedDevice';
 import { TripThemeProvider } from './theme/tripTheme';
@@ -114,8 +113,6 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
   const [tripNotice, setTripNotice] = useState('');
   const [isNewTripWizardOpen, setIsNewTripWizardOpen] = useState(false);
   const bootSyncKeys = useRef(new Set<string>());
-  const stateRef = useRef(state);
-  stateRef.current = state;
   const scanTripId = activeTrip(state).id;
   const cloudAccountId = effectiveSupabaseSession?.user?.id || '';
   const scanScopeRef = useRef({ storageScope, tripId: scanTripId });
@@ -124,147 +121,12 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
   }
   const scanScope = scanScopeRef.current;
 
-  // Client-side invite options the RPC does not own: `createAccountingPerson` adds the invitee
-  // to the split list (equal-proportion default), `displayName` labels the pending invite row.
-  const buildInvitePersons = (persons: Person[], shareRatios: Record<string, number>, drafts: TripSharingInviteDraft[]) => {
-    let nextPersons = persons;
-    let nextShareRatios = shareRatios;
-    for (const draft of drafts.filter((invite) => invite.createAccountingPerson)) {
-      const name = (draft.displayName || '').trim() || draft.email.split('@')[0] || draft.email;
-      if (nextPersons.some((person) => person.name.trim().toLowerCase() === name.toLowerCase())) continue;
-      const id = `p_invite_${draft.email.replace(/[^a-z0-9]+/gi, '_').toLowerCase()}`;
-      if (nextPersons.some((person) => person.id === id)) continue;
-      const existing = nextPersons.map((person) => Number(nextShareRatios[person.id]) || 0);
-      const avg = existing.length ? existing.reduce((acc, value) => acc + value, 0) / existing.length : 1;
-      nextPersons = [...nextPersons, { id, name, emoji: '👤', color: '#2D6E48' }];
-      nextShareRatios = { ...nextShareRatios, [id]: Math.max(1, Math.round(avg)) };
-    }
-    return { persons: nextPersons, shareRatios: nextShareRatios };
-  };
-
-  // Invites that could not reach the server stay visible as local pending rows so the user can
-  // regenerate the link from Settings → 旅程共享 instead of losing the invite entirely.
-  const localInviteSummary = (draft: TripSharingInviteDraft): TripInviteSummary => ({
-    id: `local_${draft.email}`,
-    email: draft.email,
-    role: draft.role,
-    status: 'pending',
-    expiresAt: '',
-    createdAt: new Date().toISOString(),
-    displayName: draft.displayName,
-  });
-
-  const handleSaveGuideTrip = async (result: WelcomeGuideResult | TripProfile) => {
-    const guide = 'trip' in result
-      ? result
-      : { trip: result, persons: stateRef.current.persons, shareRatios: stateRef.current.shareRatios, sharingInvites: [] };
-    const { trip, sharingInvites } = guide;
-    const { persons, shareRatios } = buildInvitePersons(guide.persons, guide.shareRatios, sharingInvites || []);
+  const handleSaveGuideTrip = (result: WelcomeGuideResult) => {
+    const guide = prepareGuide(result);
+    if (supabaseAuth.session) syncEngine.requestGuide(guide.trip.id);
+    setState(prev => ({ ...prev, ...insertGuide(prev, guide) }));
+    if (result.sharingInvites.length) setTripNotice('邀請草稿已保留，請到「設定 → 旅程共享」查看連結。');
     setGuideClosed(true);
-    try {
-      if (!supabaseAuth.session) throw new Error('Supabase session unavailable');
-      const syncedTrip = await upsertSupabaseTrip(supabaseAuth.session, stateRef.current, trip);
-      const createdInvites: TripInviteSummary[] = [];
-      const failedInviteDrafts: TripSharingInviteDraft[] = [];
-      for (const invite of sharingInvites || []) {
-        try {
-          createdInvites.push((await createSupabaseTripInvite(supabaseAuth.session, stateRef.current, syncedTrip, invite)).invite);
-        } catch (inviteError) {
-          console.warn('[WelcomeGuide] Failed to create trip invite:', inviteError);
-          failedInviteDrafts.push(invite);
-        }
-      }
-      const pendingLocal = failedInviteDrafts.map(localInviteSummary);
-      const visibleTrip = (createdInvites.length || pendingLocal.length)
-        ? {
-          ...syncedTrip,
-          sharing: {
-            ...(syncedTrip.sharing || { role: 'owner' as const, memberCount: 1, pendingInviteCount: 0, isShared: false }),
-            role: syncedTrip.sharing?.role || 'owner',
-            isShared: true,
-            pendingInviteCount: (syncedTrip.sharing?.pendingInviteCount || 0) + createdInvites.length + pendingLocal.length,
-            invites: [...(syncedTrip.sharing?.invites || []), ...createdInvites, ...pendingLocal],
-          },
-        }
-        : syncedTrip;
-      setState((prev) => ({
-        ...prev,
-        trips: prev.trips?.length
-          ? [...prev.trips.map((item) => ({ ...item, active: false })), visibleTrip]
-          : [visibleTrip],
-        activeTripId: visibleTrip.id,
-        tripName: visibleTrip.name,
-        tripDateRange: { start: visibleTrip.startDate, end: visibleTrip.endDate },
-        budget: visibleTrip.budget ?? 0,
-        tripCurrency: currencyOfTrip(visibleTrip, prev.tripCurrency),
-        customItinerary: visibleTrip.itinerary || [],
-        itineraryOverrides: {},
-        persons,
-        shareRatios,
-        settingsUpdatedAt: Date.now(),
-      }));
-      if (failedInviteDrafts.length) {
-        updateState({ syncError: `有 ${failedInviteDrafts.length} 個邀請未送出，可到「設定 → 旅程共享」重建連結。` });
-      }
-    } catch (error) {
-      const pendingLocal = (sharingInvites || []).map(localInviteSummary);
-      const offlineTrip = pendingLocal.length
-        ? {
-          ...trip,
-          sharing: {
-            role: 'owner' as const,
-            memberCount: 1,
-            isShared: true,
-            pendingInviteCount: pendingLocal.length,
-            invites: pendingLocal,
-          },
-        }
-        : trip;
-      const now = Date.now();
-      const queue: SyncQueueItem = {
-        id: `sync_${now}_${(typeof crypto !== 'undefined' && crypto.randomUUID)
-          ? crypto.randomUUID()
-          : Math.random().toString(16).slice(2)}`,
-        type: 'trip',
-        entityId: trip.id,
-        op: 'upsert',
-        status: 'queued',
-        attempts: 0,
-        error: error instanceof Error
-          ? (error as Error & { backendError?: string }).backendError || error.message
-          : String(error),
-        createdAt: now,
-        updatedAt: now,
-        payload: {
-          notionPageId: trip.notionPageId,
-          supabaseId: trip.supabaseId,
-          sourceId: trip.sourceId || trip.id,
-          updatedAt: trip.updatedAt,
-        },
-      };
-      setState((prev) => ({
-        ...prev,
-        trips: prev.trips?.length
-          ? [...prev.trips.map((item) => ({ ...item, active: false })), offlineTrip]
-          : [offlineTrip],
-        activeTripId: offlineTrip.id,
-        tripName: offlineTrip.name,
-        tripDateRange: { start: offlineTrip.startDate, end: offlineTrip.endDate },
-        budget: offlineTrip.budget ?? 0,
-        tripCurrency: currencyOfTrip(offlineTrip, prev.tripCurrency),
-        customItinerary: offlineTrip.itinerary || [],
-        itineraryOverrides: {},
-        persons,
-        shareRatios,
-        settingsUpdatedAt: now,
-        syncQueue: [
-          ...(prev.syncQueue || []).filter((item) => item.type !== queue.type || item.entityId !== queue.entityId),
-          queue,
-        ],
-        syncError: '',
-        globalSyncStatus: 'queued',
-      }));
-    }
   };
 
   // Dismissal is session-only: no placeholder trip is written, so the guide simply reappears on
@@ -292,7 +154,7 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
     setGuideClosed(false);
   };
 
-  const syncEngine = useSyncEngine(state, setState, effectiveSupabaseSession);
+  const syncEngine = useSyncEngine(state, setState, effectiveSupabaseSession, setTripNotice);
   const { pull, sync } = syncEngine;
   const [tab, setTab] = useState<TabId>(() => safeTabId((typeof window !== 'undefined' && window.location.hash.slice(1)) || DEFAULT_LAUNCH_TAB));
   const [settingsSection, setSettingsSection] = useState('');
@@ -454,7 +316,7 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
 
     const bootSyncKey = [
       hasSupabaseSession(effectiveSupabaseSession) ? `supabase:${effectiveSupabaseSession.user.id}` : hasCredentialBrokerSession(state) ? `broker:${state.credentialSessionExpiresAt || 0}` : 'local-dev-credential',
-      receiptCountRef.current === 0 ? 'pull' : 'sync',
+      !state.autoSync || receiptCountRef.current === 0 ? 'pull' : 'sync',
     ].join(':');
     if (bootSyncKeys.current.has(bootSyncKey) || bootSyncScheduledKey.current === bootSyncKey) return;
     bootSyncScheduledKey.current = bootSyncKey;
@@ -464,7 +326,7 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
       if (bootSyncKeys.current.has(bootSyncKey) || bootSyncInitiated.current) return;
       bootSyncKeys.current.add(bootSyncKey);
       bootSyncInitiated.current = true;
-      if (receiptCountRef.current === 0) {
+      if (!state.autoSync || receiptCountRef.current === 0) {
         void pull();
       } else {
         void sync({ auto: true });
@@ -474,7 +336,7 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
       window.clearTimeout(timer);
       if (!bootSyncKeys.current.has(bootSyncKey)) bootSyncScheduledKey.current = '';
     };
-  }, [isStorageReady, state.credentialSession, state.credentialSessionExpiresAt, pull, sync, effectiveSupabaseSession, userEmail, supabaseAuth.configured, supabaseAuth.loading]);
+  }, [isStorageReady, state.autoSync, state.credentialSession, state.credentialSessionExpiresAt, pull, sync, effectiveSupabaseSession, userEmail, supabaseAuth.configured, supabaseAuth.loading]);
 
   // One-shot migration: fold legacy per-spot itinerary overrides (personal memo layer)
   // into the trip itinerary so they survive AI updates and reach shared-trip members.
@@ -577,7 +439,7 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
       )}
       {showGuide && (
         <Suspense fallback={null}>
-          <WelcomeGuidePopup
+          <WelcomeGuidePopup authenticated={isCloudSyncActive}
             state={state}
             onSave={handleSaveGuideTrip}
             onDismiss={handleDismissGuide}

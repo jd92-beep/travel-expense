@@ -24,7 +24,9 @@ dialog.trip-flow::backdrop { background: rgb(7 23 32 / .55); backdrop-filter: bl
 .trip-flow .tf-heading h2, .trip-flow .tf-body h3, .trip-flow p {
   margin: 0; line-height: 1.45; color: inherit; overflow-wrap: anywhere;
 }
-.trip-flow .tf-heading h2 { font-size: 1.25rem; font-weight: 770; outline: none !important; }
+.trip-flow .tf-heading h2 { font-size: 1.25rem; font-weight: 770; }
+/* Focuses the new step for screen readers; this title is not a control. */
+dialog.trip-flow .tf-heading h2[tabindex="-1"]:focus { outline: none !important; }
 .trip-flow .tf-body h3 { font-size: 1.0625rem; font-weight: 720; }
 .trip-flow .tf-symbol {
   display: grid; place-items: center; height: 44px; width: 44px; border-radius: 14px;

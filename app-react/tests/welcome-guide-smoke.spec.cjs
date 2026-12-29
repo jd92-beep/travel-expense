@@ -41,11 +41,13 @@ test('New Supabase account guide captures trip members and split ratios', async 
   await page.goto('http://localhost:8902/travel-expense/react/');
 
   await expect(page.getByText('旅伴與分帳比例')).toBeVisible();
-  await expect(page.getByLabel('人數')).toBeVisible();
+  await page.getByText('旅伴與分帳比例').click();
+  await expect(page.getByLabel('人數', { exact: true })).toHaveValue('1');
+  await page.getByLabel('人數', { exact: true }).fill('2');
   await expect(page.getByLabel('你嘅顯示名稱')).toBeVisible();
   await expect(page.getByLabel('旅伴 2 名稱')).toBeVisible();
 
-  await page.getByLabel('人數').fill('3');
+  await page.getByLabel('人數', { exact: true }).fill('3');
   await expect(page.getByLabel('旅伴 3 名稱')).toBeVisible();
   await page.getByLabel('你嘅顯示名稱').fill('User 1');
   await page.getByLabel('旅伴 2 名稱').fill('May');
@@ -59,6 +61,11 @@ test('New Supabase account guide captures trip members and split ratios', async 
   await page.getByRole('button', { name: /手動輸入旅行細節/ }).click();
   await page.getByLabel('旅行名稱').fill('Guide Smoke Trip');
   await page.getByLabel('目的地國家/城市').fill('Seoul Korea');
+  await expect(page.getByLabel('主結算幣種')).toHaveValue('KRW');
+  await page.getByText('旅行偏好', { exact: true }).click();
+  await page.getByLabel('旅行風格').selectOption('food');
+  await page.getByLabel('Home city').fill('Hong Kong');
+  await page.getByLabel('天氣偏好').selectOption('rain');
   await page.getByRole('button', { name: /建立並進入 App/ }).click();
 
   await page.getByLabel('主要分頁').getByRole('button', { name: '主頁', exact: true }).click();
@@ -77,6 +84,9 @@ test('New Supabase account guide captures trip members and split ratios', async 
       p_trip_2: 1,
       p_trip_3: 0.5,
     },
-    trips: [expect.objectContaining({ name: 'Guide Smoke Trip' })],
+    tripCurrency: 'KRW',
+    trips: [expect.objectContaining({ name: 'Guide Smoke Trip', intelligence: expect.objectContaining({
+      tripStyle: 'food', homeCity: 'Hong Kong', weatherPreference: 'rain',
+    }) })],
   });
 });

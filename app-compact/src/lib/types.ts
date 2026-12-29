@@ -361,6 +361,7 @@ export interface SyncQueueItem {
   createdAt: number;
   updatedAt: number;
   payload?: {
+    guideParty?: boolean;
     notionPageId?: string;
     supabaseId?: string;
     tripId?: string;

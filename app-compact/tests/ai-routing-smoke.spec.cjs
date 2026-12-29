@@ -197,11 +197,17 @@ test('Welcome Guide creates an independent trip from AI while preserving the old
   await guide.getByRole('button',{name:/開始 AI 智能解析/}).click();
   await expect(guide).toContainText('New Seoul');
   await expect(guide).not.toContainText('OLD_SECOND_DAY');
+  await guide.getByText('檢查每日行程').click();
+  await expect(guide.getByText('NEW_SHOW', { exact: true })).toBeVisible();
+  await guide.getByLabel('旅行名稱').fill('Seoul evening');
+  await guide.getByLabel('主結算幣種').selectOption('HKD');
   await guide.getByRole('button',{name:'確認建立新旅程',exact:true}).click();
   await expect(guide).toHaveCount(0);
   const stored=await page.evaluate(()=>JSON.parse(localStorage.getItem('boss-japan-tracker')));
   const fresh=stored.trips.find(t=>t.id===stored.activeTripId);
   expect(fresh.id).not.toBe(oldTrip.id);expect(fresh.itinerary).toHaveLength(1);
+  expect(fresh.name).toBe('Seoul evening');
+  expect(stored.tripCurrency).toBe('HKD');
   expect(fresh.itinerary[0].spots.map(s=>s.name)).toEqual(['NEW_SHOW']);
   expect(stored.trips.find(t=>t.id===oldTrip.id).itinerary).toMatchObject(oldTrip.itinerary);
   expect(JSON.stringify(calls[0].input)).not.toContain('OLD_PRIVATE_TRIP');
@@ -213,7 +219,8 @@ test('Welcome Guide does not offer the old trip as a successful analysis after p
   const guide=page.locator('.welcome-guide-modal');
   await guide.locator('textarea').fill('not an itinerary');
   await guide.getByRole('button',{name:/開始 AI 智能解析/}).click();
-  await expect(guide).toContainText('Provider unavailable');
+  await expect(guide.getByRole('alert')).toContainText('原文已保留');
+  await expect(guide).not.toContainText('Provider unavailable');
   await expect(guide.locator('textarea')).toHaveValue('not an itinerary');
   await expect(guide.getByRole('button',{name:'確認建立新旅程',exact:true})).toHaveCount(0);
   expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('boss-japan-tracker')).activeTripId)).toBe(oldTrip.id);

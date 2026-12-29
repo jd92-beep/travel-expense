@@ -95,7 +95,7 @@ function location(r: Fields) {
   };
 }
 
-function itineraryDay(value: unknown, index: number) {
+export function itineraryDay(value: unknown, index: number) {
   const d = object(value);
   const hotel = d.lodging == null ? undefined : object(d.lodging);
   const dayDate = date(d.date);

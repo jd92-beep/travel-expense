@@ -43,12 +43,15 @@ async function openGuide(page) {
   await page.goto(`${APP_ORIGIN}/travel-expense/compact/`);
 
   await expect(page.getByText('旅伴與分帳比例')).toBeVisible();
+  await expect(page.getByLabel('旅行名稱')).toHaveValue('');
+  await page.getByText('旅伴與分帳比例').click();
 }
 
 test('New Supabase account guide captures trip members and split ratios', async ({ page }) => {
   await openGuide(page);
   await expect(page.getByRole('button', { name: '增加人數' })).toBeVisible();
   await expect(page.getByLabel('你嘅顯示名稱')).toBeVisible();
+  await page.getByText('旅行偏好', {exact: true}).click();
   await expect(page.getByLabel('First-run personalization')).toBeVisible();
 
   await page.getByRole('button', { name: '增加人數' }).click();
@@ -60,7 +63,7 @@ test('New Supabase account guide captures trip members and split ratios', async 
   await page.getByLabel('旅行風格').selectOption('food');
   await page.getByLabel('Home city').fill('Hong Kong');
   await page.getByLabel('天氣偏好').selectOption('rain');
-  await page.getByLabel('偏好貨幣').selectOption('KRW');
+  await page.getByLabel('主結算幣種').selectOption('KRW');
 
   const ratioInputs = page.locator('.welcome-guide-modal input[type="number"]');
   await ratioInputs.nth(0).fill('50');
@@ -130,6 +133,7 @@ for (const [width, targets] of [[320, [2, 8, 1]], [390, [4, 1, 8]], [1024, [8, 2
       expect(await minus.isDisabled()).toBe(target === 1);
       expect(await plus.isDisabled()).toBe(target === 8);
     }
+    await guide.getByText('分享呢個旅程', {exact: true}).click();
     const email = guide.getByRole('textbox', { name: 'Email', exact: true });
     const checkbox = guide.getByLabel('同時加入分帳名單');
     const add = guide.getByRole('button', { name: '加入邀請' });

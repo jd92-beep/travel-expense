@@ -299,5 +299,103 @@ exports.accountEntry = function accountEntry(test, expect, base) {
       expect(log.writes).not.toContain('trips');
       expect((await state(page)).trips || []).toHaveLength(0);
     });
+
+    for (const rejected of [false, true]) {
+      test('guide persists before a slow write and scopes ' + (rejected ? 'denied invitations' : 'party + invitations') + ' to one new trip', async ({ page }) => {
+        const log = await harness(page, { empty: true, signedIn: true });
+        const inserts = [], invites = [], party = [];
+        let unblock, committed;
+        const delayed = new Promise(resolve => { unblock = resolve; });
+        await page.route(origin + '/rest/v1/**', async route => {
+          const req = route.request();
+          const table = new URL(req.url()).pathname.split('/').pop();
+          if (req.method() === 'GET' && committed) {
+            if (table === 'trips') return route.fulfill({ json: [committed] });
+            if (table === 'trip_accounting_people') return route.fulfill({ json: party.flat() });
+            if (table === 'trip_invites' && !rejected && invites.length) {
+              return route.fulfill({ json: [{ id: second, trip_id: committed.id, role: 'viewer', status: 'pending',
+                email_normalized: 'bo@example.invalid', created_at: committed.created_at, expires_at: '2099-01-01T00:00:00Z' }] });
+            }
+          }
+          if (req.method() !== 'POST') return route.fallback();
+          if (table === 'trips') {
+            inserts.push(req.postDataJSON());
+            await delayed;
+            committed = inserts.at(-1);
+            return route.fulfill({ status: 201, body: '' });
+          }
+          if (table === 'trip_accounting_people') {
+            party.push(req.postDataJSON());
+            return route.fulfill({ status: 201, body: '' });
+          }
+          if (table === 'create_trip_invite') {
+            invites.push(req.postDataJSON());
+            if (rejected) return route.fulfill({ status: 403, json: { code: '42501', message: marker } });
+            return route.fulfill({ json: [{ invite_id: second, role: 'viewer', email_normalized: 'bo@example.invalid',
+              expires_at: '2099-01-01T00:00:00Z', token: value }] });
+          }
+          return route.fallback();
+        });
+        await page.addInitScript(k => {
+          const q = { id: 'other', type: 'settings', entityId: 'settings', op: 'upsert', status: 'queued',
+            attempts: 0, createdAt: 3600, updatedAt: 3600, payload: { updatedAt: 3600 } };
+          localStorage.setItem(k, JSON.stringify({ autoSync: false, trips: [], receipts: [], syncQueue: [q] }));
+        }, key);
+        await page.setViewportSize({ width: 390, height: 794 });
+        await page.goto(base);
+        const guide = page.locator('dialog.welcome-guide-modal');
+        await expect(guide).toBeVisible();
+        await guide.getByLabel('旅行名稱').fill('首爾週末遊');
+        await guide.getByLabel('目的地國家/城市').fill('首爾');
+        await expect(guide.getByLabel('主結算幣種')).toHaveValue('KRW');
+        await guide.getByLabel('主結算幣種').selectOption('HKD');
+        await guide.getByLabel('旅程總預算').fill('31.999');
+        await button(guide, '建立並進入 App').click();
+        await expect(guide.getByRole('alert').first()).toContainText('有效');
+        expect(inserts).toHaveLength(0);
+        await guide.getByLabel('旅程總預算').fill('31.50');
+        await guide.getByText('分享呢個旅程', { exact: true }).click();
+        await guide.getByLabel('Email', { exact: true }).fill('Bo@EXAMPLE.INVALID');
+        await guide.getByLabel('顯示名稱（選填）').fill('Bo');
+        await guide.getByLabel('邀請角色').selectOption('viewer');
+        await guide.getByLabel('同時加入分帳名單').check();
+        await button(guide, '建立並進入 App').click();
+        await expect(guide.getByRole('alert')).toContainText('未加入');
+        await button(guide, '加入邀請').click();
+        await expect(guide.getByText('加入邀請對象後 · 2 人分帳')).toBeVisible();
+        try {
+          await button(guide, '建立並進入 App').click();
+          await expect(guide).toHaveCount(0);
+          await expect.poll(() => inserts.length).toBe(1);
+          await expect.poll(async () => (await state(page)).trips?.[0]?.name).toBe('首爾週末遊');
+          // Cross the app's 800ms boot-pull boundary while the write is still pending.
+          await page.waitForTimeout(950);
+          const snapshot = await state(page);
+          expect(snapshot.autoSync).toBe(false);
+          expect(snapshot.syncQueue.map(q => q.id)).toContain('other');
+          expect(snapshot.trips[0].supabaseId).toBeFalsy();
+          expect(snapshot.trips[0].sharing.invites[0].id).toMatch(/^local_[\da-f-]+$/);
+          expect(snapshot.persons.map(p => p.name)).toEqual(['我', 'Bo']);
+          expect(snapshot.persons[1].id).not.toContain('example');
+          expect(snapshot.syncQueue.some(q => q.entityId === snapshot.activeTripId && q.payload.guideParty)).toBe(true);
+          expect([...party, ...invites]).toEqual([]);
+        } finally { unblock(); }
+        await expect.poll(async () => (await state(page)).syncQueue?.map(q => q.id)).toEqual(['other']);
+        const after = await state(page);
+        expect(inserts).toHaveLength(1);
+        expect(inserts[0]).toMatchObject({ name: '首爾週末遊', trip_currency: 'HKD', budget_amount: 31.5, owner_id: uid });
+        expect(party).toEqual([[
+          expect.objectContaining({ name: '我', trip_id: inserts[0].id, share_ratio: 1 }),
+          expect.objectContaining({ name: 'Bo', trip_id: inserts[0].id, share_ratio: 1 }),
+        ]]);
+        expect(invites).toEqual([{ p_trip_id: inserts[0].id, p_email: 'bo@example.invalid', p_role: 'viewer', p_expires_days: 14 }]);
+        expect(after.trips[0].supabaseId).toBe(inserts[0].id);
+        expect(after.trips[0].sharing.invites[0].id).toEqual(rejected ? expect.stringMatching(/^local_/) : second);
+        expect(JSON.stringify(after)).not.toContain(value);
+        expect(JSON.stringify(after)).not.toContain(marker);
+        await expect(page.getByText(rejected ? /個邀請未能確認/ : /邀請連結已建立/)).toBeVisible();
+        expect(log.errors).toEqual([]);
+      });
+    }
   });
 };
