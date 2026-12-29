@@ -5,37 +5,40 @@ const DB_VERSION = 1;
 const STATE_STORE = 'state';
 const SNAPSHOT_KEY = 'app-state';
 
+// A browser can suspend a database open without dispatching "blocked".
+// A deadline is a read failure, never proof of an empty database. Do not
+// let a late open continue a stale write or leak a connection into the next login.
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     let settled = false;
+    const finish = () => {
+      if (settled) return false;
+      settled = true;
+      clearTimeout(deadline);
+      clearTimeout(blocked);
+      return true;
+    };
+    const timeout = () => {
+      if (finish()) reject(new Error('IndexedDB open timed out'));
+    };
+    let blocked: ReturnType<typeof setTimeout> | undefined;
+    const deadline = setTimeout(timeout, 8_000);
     req.onupgradeneeded = () => {
+      if (settled) { req.transaction?.abort(); return; }
       const db = req.result;
       if (!db.objectStoreNames.contains(STATE_STORE)) db.createObjectStore(STATE_STORE);
     };
     req.onblocked = () => {
-      const timer = setTimeout(() => {
-        settled = true;
-        reject(new Error('IndexedDB open blocked — timeout after 3s'));
-      }, 3000);
-      req.onsuccess = () => {
-        clearTimeout(timer);
-        if (settled) {
-          // Timed out earlier — don't leak the late connection.
-          req.result.close();
-          return;
-        }
-        resolve(req.result);
-      };
-      req.onerror = () => {
-        clearTimeout(timer);
-        if (settled) return;
-        settled = true;
-        reject(req.error || new Error('IndexedDB open failed'));
-      };
+      if (!settled && blocked === undefined) blocked = setTimeout(timeout, 3_000);
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error || new Error('IndexedDB open failed'));
+    req.onsuccess = () => {
+      if (finish()) resolve(req.result);
+      else req.result.close();
+    };
+    req.onerror = () => {
+      if (finish()) reject(req.error || new Error('IndexedDB open failed'));
+    };
   });
 }
 
@@ -52,10 +55,16 @@ function runTx<T>(db: IDBDatabase, mode: IDBTransactionMode, exec: (store: IDBOb
     const settle = (fn: () => void) => {
       if (settled) return;
       settled = true;
+      clearTimeout(deadline);
       fn();
     };
     const tx = db.transaction(STATE_STORE, mode);
     const req = exec(tx.objectStore(STATE_STORE));
+    const deadline = setTimeout(() => {
+      // Never release the write queue with an abandoned live transaction.
+      try { tx.abort(); } catch { /* Already committed or aborted. */ }
+      settle(() => reject(new Error('IndexedDB transaction timed out')));
+    }, 12_000);
     req.onsuccess = () => { result = req.result as T; };
     req.onerror = () => settle(() => reject(req.error || new Error('IndexedDB request failed')));
     // Resolve on oncomplete (not req.onsuccess): writes must reach commit, and a late

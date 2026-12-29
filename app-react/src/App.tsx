@@ -1,3 +1,5 @@
+import { StorageNotice } from '../../contracts/ui/StorageNotice';
+import { downloadCurrentTrip } from './lib/tripBackup';
 import { useCaptureQueue } from '../../contracts/ui/useCaptureQueue';
 import { clearAccountSidecars, clearScopeSidecars, clearDeviceCopies, removeDeviceEntry } from '../../contracts/device-clearance';
 import { type ExitAction } from '../../contracts/account-exit';
@@ -111,11 +113,12 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
   const isCloudSyncActive = hasSupabaseSession(effectiveSupabaseSession);
   const userEmail = effectiveSupabaseSession?.user?.email || null;
   const cloudAccountId = effectiveSupabaseSession?.user?.id || '';
-  const { state, setState, updateState, upsertReceipt, appendReceipts, deleteReceipt, resolveReceipt, pausePersistence, isHydratingScope } = useAppState(isCloudSyncActive, storageScope, userEmail, cloudAccountId);
+  const { state, setState, updateState, upsertReceipt, appendReceipts, deleteReceipt, resolveReceipt,
+    pausePersistence, isHydratingScope, readFailed, saveProblem, retryLoad, retrySave, saveNow } = useAppState(isCloudSyncActive, storageScope, userEmail, cloudAccountId);
   useEffect(() => {
     const session = supabaseAuth.session;
-    if (session?.provider_token) void prepareGoogleAiSession({credentialBrokerUrl:state.credentialBrokerUrl},session).catch(() => {});
-  }, [supabaseAuth.session,state.credentialBrokerUrl]);
+    if (!isHydratingScope && session?.provider_token) void prepareGoogleAiSession({credentialBrokerUrl:state.credentialBrokerUrl},session).catch(() => {});
+  }, [isHydratingScope, supabaseAuth.session, state.credentialBrokerUrl]);
 
   
   const { globalOcrBusy, batch, status: captureStatus, report, editing, original, closeEditor, setEditing, writable,
@@ -142,7 +145,7 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
   const showGuide = guideLatched && !guideClosed;
   const reopenGuide = () => { setGuideLatched(true); setGuideClosed(false); };
 
-  const syncEngine = useSyncEngine(state, setState, effectiveSupabaseSession, setTripNotice);
+  const syncEngine = useSyncEngine(state, setState, effectiveSupabaseSession, setTripNotice, !isHydratingScope);
   const { pull, sync } = syncEngine;
   const [tab, setTab] = useState<TabId>(() => safeTabId((typeof window !== 'undefined' && window.location.hash.slice(1)) || DEFAULT_LAUNCH_TAB));
   const bootSyncScheduledKey = useRef('');
@@ -284,7 +287,8 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
           </span>
         </div>
       )}
-      <Shell active={safeTab} onTab={changeTab} syncState={syncEngine.engineState} onRetryFailed={handleSyncRetry}>
+      <Shell active={safeTab} onTab={changeTab} syncState={syncEngine.engineState} onRetryFailed={handleSyncRetry}
+        saveProblem={saveProblem} onRetrySave={retrySave} onBackup={() => downloadCurrentTrip(state)}>
         {tripNotice && <div className="invitation-note" role="status"><span>{tripNotice}</span>
           <button type="button" onClick={() => setTripNotice('')}>知道了</button></div>}
         <ErrorBoundary key={safeTab}>
@@ -332,7 +336,7 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
               )}
               {safeTab === 'weather' && <Weather state={state} />}
               {safeTab === 'stats' && <Stats state={state} onRecord={upsertReceipt} updateState={updateState} />}
-              {safeTab === 'settings' && <Settings onReopenGuide={reopenGuide} supabaseAuth={supabaseAuth} state={state} setState={setState} updateState={updateState} onReset={() => beginReset(pausePersistence)} syncState={syncEngine.engineState} onPull={syncEngine.pull} onPush={syncEngine.push} onPushSettings={syncEngine.pushSettings} cloudSyncAvailable={isCloudSyncActive} storageScope={storageScope} changeTab={changeTab} updatePassword={supabaseAuth.updatePassword} userEmail={userEmail} onSignOut={supabaseAuth.signOut} onExit={exitAccount} />}
+              {safeTab === 'settings' && <Settings onReopenGuide={reopenGuide} supabaseAuth={supabaseAuth} state={state} setState={setState} updateState={updateState} onReset={() => beginReset(pausePersistence)} saveNow={saveNow} syncState={syncEngine.engineState} onPull={syncEngine.pull} onPush={syncEngine.push} onPushSettings={syncEngine.pushSettings} cloudSyncAvailable={isCloudSyncActive} storageScope={storageScope} changeTab={changeTab} updatePassword={supabaseAuth.updatePassword} userEmail={userEmail} onSignOut={supabaseAuth.signOut} onExit={exitAccount} />}
             </div>
           </Suspense>
           {editing !== undefined && (
@@ -412,6 +416,9 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
     </TripThemeProvider>
   );
 
+  if (readFailed) {
+    return <main className="storage-recovery"><StorageNotice problem="unreadable" onRetry={retryLoad} /></main>;
+  }
   if (isHydratingScope) return <LoadingState label="載入帳號資料" />;
   if (supabaseAuth.configured) {
     return appContent;

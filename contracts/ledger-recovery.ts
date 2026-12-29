@@ -1,3 +1,5 @@
+export const MAX_SYNC_RETRY_ATTEMPTS = 3;
+
 export const isVersionConflictError = (error?: string) => /40001|version conflict|版本衝突/i.test(error || '');
 export function isTransientSyncErrorMessage(error: unknown): boolean {
   const raw = (error instanceof Error

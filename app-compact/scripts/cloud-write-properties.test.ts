@@ -306,6 +306,12 @@ try {
       cases++;
     }
   }
+  for (const status of ['error', 'offline', 'pulling', 'pushing', 'queued', 'idle']) {
+    const restored = normalizeState({ ...DEFAULT_STATE, globalSyncStatus: status, syncError: 'Pull failed', syncQueue: [] });
+    const actionable = status === 'error' || status === 'offline';
+    assert.deepEqual([restored.globalSyncStatus, restored.syncError], actionable ? [status, 'Pull failed'] : ['idle', '']);
+    cases++;
+  }
   for (const error of ['503 service unavailable', 'connection timed out', '40001 version conflict', 'permission denied']) {
     for (const status of ['error', 'failed', 'syncing']) {
       for (let attempts = 0; attempts <= MAX_SYNC_RETRY_ATTEMPTS + 1; attempts++) {

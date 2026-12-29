@@ -439,7 +439,7 @@ test('Compact PWA readiness strip surfaces queue, install, update, cache, and mo
 
 test('Boot currency and sync effects run once without noisy mobile 403s', async ({ page }) => {
   const consoleEvents = [];
-  const notionPaths = [];
+  const queries = [];
   const quotes = [];
   page.on('request', req => {
     if (new URL(req.url()).hostname === 'open.er-api.com') quotes.push(req.url());
@@ -460,7 +460,7 @@ test('Boot currency and sync effects run once without noisy mobile 403s', async 
   }));
   await page.route('**/notion/request', async (route) => {
     const payload = route.request().postDataJSON();
-    notionPaths.push(`${payload.method || 'GET'} ${payload.path}`);
+    if (payload.path.endsWith('/query')) queries.push({ method: payload.method, path: payload.path, body: payload.body });
     if (payload.method === 'GET') {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, data: { properties: {} } }) });
     }
@@ -517,9 +517,18 @@ test('Boot currency and sync effects run once without noisy mobile 403s', async 
   });
   await page.goto(`${APP_ORIGIN}/travel-expense/compact/#dashboard`);
   await expect(page.getByLabel('旅程總覽')).toBeVisible();
-  await expect.poll(() => notionPaths.filter((path) => path.includes('/query')).length).toBeGreaterThanOrEqual(2);
+  // A hydrated personal account performs ONE filtered ledger pull (both trips
+  // and receipts), not a second scan caused by switching from the demo trip.
+  // No unscoped settings lookup is allowed for a Supabase account.
+  const expected = [{
+    method: 'POST',
+    path: '/databases/fake-notion-db-id/query',
+    body: { page_size: 100, filter: { property: 'TripID', rich_text: { equals: 'trip_active' } } },
+  }];
+  await expect.poll(() => queries).toEqual(expected);
+  // Observe beyond both the trip-change and boot debounce intervals.
   await page.waitForTimeout(1200);
-  expect(notionPaths.filter((path) => path.includes('/query')).length).toBeGreaterThanOrEqual(2);
+  expect(queries).toEqual(expected);
   // Check the request and the saved accounting table, not a debug message.
   expect(quotes).toEqual(['https://open.er-api.com/v6/latest/HKD']);
   await expect.poll(() => page.evaluate(() => {

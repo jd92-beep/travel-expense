@@ -8,6 +8,32 @@
 - Provider credentials are server-only. React stores only the Credential Broker URL and a short-lived broker session; provider keys are stripped from local backup, IndexedDB snapshots, Notion settings meta rows, docs, and production build output.
 - No password verifier or encrypted verifier payload is shipped to the browser. Device trust is stored only after the Credential Broker accepts the password and registers the device.
 
+## Shared offline ledger (Compact 0.64.0 / React 0.2.31)
+
+Both clients keep the same storage namespaces. The app-local modules in
+`src/lib` bind migration, theme defaults, broker allowlists and React DOM
+to one typed ledger in `../contracts`:
+
+- `ledger-types.ts`, `ledger-journal.ts` and `receipt-tombstones.ts` define
+  the records, durable change queue and trip-scoped receipt identity.
+- `ledger-storage.ts` and `indexed-snapshot.ts` handle the two device copies.
+  `device-ledger.ts` reconciles them. A known successor or access revocation
+  outranks row timestamps. For unrelated copies, merge surviving receipts
+  by trip and SourceID; only a corresponding winning edit can bring across
+  a missing receipt job. A newer acknowledgement must not be replayed.
+- `ui/useDeviceLedger.ts` gates rendering and automatic sync on hydration.
+  `ui/useSnapshotWriter.ts` distinguishes a failed write, one surviving
+  copy, and an unreadable copy protected against overwrite. A manual save
+  waits for the actual transaction outcome. Remote sync is a separate result.
+- `ui/DeviceResetGate.tsx` lives above the account ledger. Clearing all of
+  this account's device trips is not the same as active-trip-only export,
+  sign-out or cloud deletion. A reset epoch stops stale tabs from saving;
+  interrupted clears require explicit confirmation. No automatic reload.
+
+`scripts/storage-recovery-smoke.cjs` and `scripts/local-reset-smoke.cjs` in
+the repository root exercise both real clients with disposable browser
+storage. Do not point these fixtures at a personal browser profile.
+
 ## Runtime Layers
 
 ```text

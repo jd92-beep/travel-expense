@@ -3,7 +3,7 @@ import {
   canonicalReceiptKey,
   canonicalTombstoneWins,
   mergeCanonicalReceiptTombstones,
-} from '../src/lib/receiptTombstones.ts';
+} from '../../contracts/receipt-tombstones.ts';
 
 const deleted = {
   supabaseId: '00000000-0000-4000-8000-000000000001',

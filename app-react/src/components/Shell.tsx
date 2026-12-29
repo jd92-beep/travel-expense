@@ -1,3 +1,5 @@
+import { StorageNotice } from '../../../contracts/ui/StorageNotice';
+import type { SaveProblem } from '../../../contracts/ui/useSnapshotWriter';
 import { BarChart3, CalendarDays, CloudSun, Home, List, ScanLine, Settings } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
@@ -45,12 +47,18 @@ export function Shell({
   children,
   syncState,
   onRetryFailed,
+  saveProblem,
+  onRetrySave,
+  onBackup,
 }: {
   active: TabId;
   onTab: (tab: TabId) => void;
   children: ReactNode;
   syncState?: SyncEngineState;
   onRetryFailed?: () => void;
+  saveProblem?: SaveProblem | null;
+  onRetrySave: () => void;
+  onBackup: () => void;
 }) {
   const [online, setOnline] = useState(() => navigator.onLine);
   const [updateReady, setUpdateReady] = useState(false);
@@ -157,8 +165,9 @@ export function Shell({
           className="pointer-events-none fixed inset-0 -z-10 opacity-[0.08] mix-blend-soft-light"
         />
       )}
-      {!online && <div className="top-notice offline">離線模式：資料會繼續保存在本機</div>}
-      {updateReady && (
+      {saveProblem && <StorageNotice problem={saveProblem} onRetry={onRetrySave} onBackup={onBackup} />}
+      {!online && <div className="top-notice offline">{saveProblem === 'failed' ? '離線模式：同步已暫停' : '離線模式：資料會繼續保存在本機'}</div>}
+      {updateReady && saveProblem !== 'failed' && (
         <div className="top-notice update">
           發現新版本
           <button type="button" onClick={() => location.reload()}>立即更新</button>

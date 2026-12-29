@@ -136,6 +136,9 @@ test('Complete persistence failure is logged as failed', async ({ page }) => {
 
   await page.goto(`${APP_ORIGIN}/travel-expense/compact/`);
   await expect.poll(() => warnings.some((warning) => warning.includes('[useAppState] Persist failed:'))).toBe(true);
+  await expect(page.locator('.storage-notice[role=alert]')).toContainText('最新改動未能儲存到本機');
+  expect(warnings.filter(message => message.includes('[useAppState] Persist failed:')))
+    .toEqual(['[useAppState] Persist failed: device copy unavailable']);
 });
 
 test('Scoped bootstrap waits for canonical hydration before exposing snapshot state', async ({ page }) => {

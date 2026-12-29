@@ -103,6 +103,7 @@ export function useSyncEngine(
   setState: Dispatch<SetStateAction<AppState>>,
   supabaseSession?: Session | null,
   onGuideNotice?: (message: string) => void,
+  storageReady = true,
 ) {
   const requestedGuides = useRef(new Set<string>());
   const stateRef = useRef(state);
@@ -1050,8 +1051,10 @@ export function useSyncEngine(
     }, 100);
   }, [setState, sync, isOperationCurrent]);
 
+  // A failed or delayed device read is not an empty account. Do not sync
+  // defaults in response to an online, foreground or active-trip event.
   useEffect(() => {
-    if (!aliveRef.current || !state.activeTripId) return;
+    if (!storageReady || !aliveRef.current || !state.activeTripId) return;
     if (!hydratedTripPullRef.current) {
       hydratedTripPullRef.current = true;
       lastPulledTripIdRef.current = state.activeTripId;
@@ -1069,18 +1072,19 @@ export function useSyncEngine(
     return () => {
       if (tripPullDebounceRef.current) window.clearTimeout(tripPullDebounceRef.current);
     };
-  }, [state.activeTripId, state.credentialSession, state.credentialSessionExpiresAt, pull, supabaseSession]);
+  }, [storageReady, state.activeTripId, state.credentialSession, state.credentialSessionExpiresAt, pull, supabaseSession]);
 
   useEffect(() => {
-    if (!state.autoSync || !pendingCount(state.syncQueue) || (!hasSupabaseSession(supabaseSession) && !canUseNotionMirror(state, false, (supabaseSession as any)?.user?.email || null))) return;
+    if (!storageReady || !state.autoSync || !pendingCount(state.syncQueue) || (!hasSupabaseSession(supabaseSession) && !canUseNotionMirror(state, false, (supabaseSession as any)?.user?.email || null))) return;
     if (debounceRef.current) window.clearTimeout(debounceRef.current);
     debounceRef.current = window.setTimeout(() => void push({ auto: true }), DEBOUNCE_MS);
     return () => {
       if (debounceRef.current) window.clearTimeout(debounceRef.current);
     };
-  }, [push, state.autoSync, state.credentialSession, state.credentialSessionExpiresAt, state.syncQueue, supabaseSession]);
+  }, [storageReady, push, state.autoSync, state.credentialSession, state.credentialSessionExpiresAt, state.syncQueue, supabaseSession]);
 
   useEffect(() => {
+    if (!storageReady) return;
     const onOnline = () => {
       if (stateRef.current.autoSync) void sync({ auto: true });
     };
@@ -1097,7 +1101,7 @@ export function useSyncEngine(
       window.removeEventListener('online', onOnline);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [sync]);
+  }, [storageReady, sync]);
 
   const requestGuide = useGuideDispatch(state.syncQueue, requestedGuides, push, processingRef, pullingRef);
   return useMemo(() => ({ requestGuide, engineState, pull, push, pushSettings, sync, retryFailedItems, dismissPurgedNotice }), [requestGuide, engineState, pull, push, pushSettings, sync, retryFailedItems, dismissPurgedNotice]);

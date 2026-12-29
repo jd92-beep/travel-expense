@@ -133,8 +133,8 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
 
   useEffect(() => {
     const session = supabaseAuth.session;
-    if (session?.provider_token) void prepareGoogleAiSession({credentialBrokerUrl:state.credentialBrokerUrl}, session).catch(() => {});
-  }, [supabaseAuth.session,state.credentialBrokerUrl]);
+    if (isStorageReady && session?.provider_token) void prepareGoogleAiSession({credentialBrokerUrl:state.credentialBrokerUrl}, session).catch(() => {});
+  }, [isStorageReady, supabaseAuth.session, state.credentialBrokerUrl]);
 
   const { globalOcrBusy, batch, status: captureStatus, report, editing, original, closeEditor, setEditing, writable,
     isCurrentTrip, acceptScanDraft, acceptScanBatch, acceptScanBusy, foreground } =
@@ -179,7 +179,7 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
     setGuideClosed(false);
   };
 
-  const syncEngine = useSyncEngine(state, setState, effectiveSupabaseSession, setTripNotice);
+  const syncEngine = useSyncEngine(state, setState, effectiveSupabaseSession, setTripNotice, isStorageReady);
   const { pull, sync } = syncEngine;
   const [tab, setTab] = useState<TabId>(() => safeTabId((typeof window !== 'undefined' && window.location.hash.slice(1)) || DEFAULT_LAUNCH_TAB));
   const [settingsSection, setSettingsSection] = useState('');

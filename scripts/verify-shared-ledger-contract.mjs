@@ -29,11 +29,28 @@ if (canonicalMigration) {
 }
 
 const apps = ['app-react', 'app-compact'].filter((app) =>
-  fs.existsSync(path.join(root, app, 'src/lib/receiptTombstones.ts')),
+  fs.existsSync(path.join(root, app, 'package.json')),
 );
+
+if (apps.length) checks.push({
+  file: 'contracts/receipt-tombstones.ts',
+  expectations: [
+    ['canonical receipt key', /export function canonicalReceiptKey\(/],
+    ['canonical tombstone comparison', /export function canonicalTombstoneWins\(/],
+    ['revision-aware restore', /export function mergeCanonicalReceiptTombstones</],
+  ],
+});
 
 for (const app of apps) {
   checks.push(
+    {
+      file: `${app}/src/lib/receiptTombstones.ts`,
+      expectations: [['shared tombstone adapter', /from '\.\.\/\.\.\/\.\.\/contracts\/receipt-tombstones'/]],
+    },
+    {
+      file: `${app}/src/lib/useAppState.ts`,
+      expectations: [['shared device ledger', /useDeviceLedger<AppState>\(adapter,/]],
+    },
     {
       file: `${app}/src/lib/supabase.ts`,
       expectations: [

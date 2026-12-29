@@ -403,5 +403,66 @@ for (const cursor of [{ writer: 'phone', sequence: 2, parents: [] }, { writer: '
     assert.ok(!('__compactWrite' in state));
   }
 }
+
+// Ledger-level clocks are not receipt acknowledgements. Two disjoint mirrors
+// may have different local ids for the same edit; keep terminal work bound
+// to the correct surviving row, including a reused id from a second trip.
+const newerTripClock = { ...base, syncQueue: [], settingsUpdatedAt: 91_000,
+  receipts: [replica, { ...other, updatedAt: 60_000 }] };
+for (const [a, b] of [[unsent, newerTripClock], [newerTripClock, unsent]]) {
+  state = await createScopedPersistence(memoryAdapter(a).adapter, memoryAdapter(b).adapter).hydrateScope('local', null);
+  const changed = state.receipts.find(row => row.tripId === 'alpha')!;
+  assert.equal(changed.store, 'edited');
+  assert.equal(changed.supabaseId, 'cloud-id');
+  assert.equal(state.syncQueue.length, 1);
+  assert.equal(state.syncQueue[0].entityId, changed.id);
+  assert.equal(state.syncQueue[0].error, '40001 version conflict');
+  assert.equal(state.syncQueue[0].attempts, 3);
+  assert.notEqual(changed.id, state.receipts.find(row => row.tripId === 'beta')?.id);
+}
+
+// A different explicit SourceID must remain a different receipt even if
+// two old clients happened to generate the very same local row id.
+const reused = { ...edit, sourceId: 'distinct', updatedAt: 230, store: 'distinct' };
+state = await createScopedPersistence(memoryAdapter({ ...base, receipts: [reused], settingsUpdatedAt: 90_000 }).adapter,
+  memoryAdapter(unsent).adapter).hydrateScope('local', null);
+assert.equal(state.receipts.length, 2);
+assert.equal(new Set(state.receipts.map(r => r.id)).size, 2);
+assert.equal(state.receipts.find(row => row.store === 'edited')?.id, state.syncQueue[0].entityId);
+
+// Don't requeue an already superseded payload just because the other
+// mirror still holds it.
+const newerRow = { ...newerTripClock, receipts: [{ ...replica, updatedAt: 400, syncStatus: 'synced' }] };
+state = await createScopedPersistence(memoryAdapter(unsent).adapter, memoryAdapter(newerRow).adapter)
+  .hydrateScope('local', null);
+assert.equal(state.syncQueue.length, 0);
+assert.equal(state.receipts[0].store, 'older');
+
+// Legacy clients have no writer cursor. An explicit leave still wins over
+// a high timestamp, in either storage direction.
+const left = { ...base, tripAccessRevision: 2, trips: [tripB], activeTripId: 'beta', receipts: [], syncQueue: [] };
+for (const [a, b] of [[left, newerTripClock], [newerTripClock, left]]) {
+  state = await createScopedPersistence(memoryAdapter(a).adapter, memoryAdapter(b).adapter).hydrateScope('local', null);
+  assert.deepEqual(state.trips.map(t => t.id), ['beta']);
+  assert.equal(state.tripAccessRevision, 2);
+  assert.deepEqual(state.receipts, []);
+}
+for (const invalid of [{ trips: [[]] }, { receiptTombstones: { bad: null } }, { deletedTripIds: 'bad' }]) {
+  await assert.rejects(createScopedPersistence(memoryAdapter(invalid).adapter, memoryAdapter().adapter)
+    .hydrateScope('local', null), /unreadable/);
+}
+
+// A failed read with no journal entries is actionable for an account. A
+// detached device ledger must not present retry for a destination it lost.
+for (const status of ['error', 'offline']) {
+  const failedPull = { receipts: [], syncQueue: [], globalSyncStatus: status, syncError: 'pull refused' };
+  for (const scope of ['local', 'supabase:fixture']) {
+    const recovered = await createScopedPersistence(memoryAdapter(failedPull).adapter, memoryAdapter().adapter)
+      .hydrateScope(scope, null);
+    assert.deepEqual([recovered.globalSyncStatus, recovered.syncError],
+      scope === 'local' ? ['idle', ''] : [status, 'pull refused']);
+  }
+}
+
 console.log('scoped persistence tests passed');
 await server.close();

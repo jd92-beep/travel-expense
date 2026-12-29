@@ -64,7 +64,9 @@ import {
 } from '../lib/notion';
 import { canUseNotionMirror, configuredNotionDatabaseId, hasUserScopedNotionDatabase, notionMirrorGuardMessage } from '../lib/notionAccess';
 import type { AppState, Person, Receipt, SyncEngineState, SyncQueueItem, TripDraft, TripProfile } from '../lib/types';
-import { clearCredentialSession, saveState, stripPortableBackupState } from '../lib/storage';
+import { downloadCurrentTrip } from '../lib/tripBackup';
+import type { SaveOutcome } from '../../../contracts/ui/useSnapshotWriter';
+import { clearCredentialSession } from '../lib/storage';
 import { createSupabaseTripInvite, inviteLinkForToken, leaveSupabaseTrip, removeSupabaseTripMember, revokeSupabaseTripInvite, updateSupabaseTripMemberRole, type useSupabaseAuth } from '../lib/supabase';
 import { clearDeviceTrust } from '../security/deviceTrust';
 import { clearTrustedDevice } from '../security/trustedDevice';
@@ -95,6 +97,7 @@ export function Settings({
   setState,
   updateState,
   onReset,
+  saveNow,
   syncState,
   onPull,
   onPush,
@@ -113,6 +116,7 @@ export function Settings({
   setState: Dispatch<SetStateAction<AppState>>;
   updateState: (change: SettingsUpdate) => void;
   onReset: () => Promise<void>;
+  saveNow: () => Promise<SaveOutcome>;
   syncState?: SyncEngineState;
   onPull?: () => Promise<void>;
   onPush?: () => Promise<void>;
@@ -501,9 +505,29 @@ export function Settings({
     setStatus('已重設為均分比例');
   }
 
-  function saveLocalSettingsNow() {
-    saveState(migrateAppState(state), storageScope);
-    setStatus('本機設定已保存；provider credentials/session 已自動排除。');
+  async function saveLocalSettingsNow(push = false) {
+    if (busy) return;
+    const canPush = push && (brokerReady || cloudSyncAvailable);
+    await run(push ? '儲存並同步設定' : '儲存設定', async () => {
+      const outcome = await saveNow();
+      if (outcome === 'changed' || !isTripCurrent()) return '設定已變更，請確認後重試。';
+      const local = {
+        succeeded: '本機設定已保存，未包含金鑰或登入憑證。',
+        degraded: '本機只儲存到一份副本，請檢查裝置空間。',
+        protected: '已保留未能讀取的副本，設定只寫入可用的儲存空間。',
+        failed: '未能儲存本機設定，請勿關閉，請先備份再重試。',
+      }[outcome];
+      if (!push) return local;
+      if (!canPush) return local + ' Save & Push Settings 已安全暫停：Credential Broker session 未連線。';
+      // An explicit cloud save can still protect the ledger when disk is full.
+      try {
+        if (onPushSettings) await onPushSettings();
+        else await pushSettingsMeta(state);
+        return local + ' 已推送 non-secret settings meta';
+      } catch (error) {
+        return local + ' 雲端設定未能同步：' + redactedError(error);
+      }
+    });
   }
 
   async function pullPendingEmail() {
@@ -534,14 +558,6 @@ export function Settings({
     });
     setTripDraft(null);
     setStatus(`已套用旅程：${draft.trip.name}`);
-  }
-
-  function safeBackupState() {
-    const itinerary = bakeItineraryOverrides(state) || getItinerary(state);
-    return stripPortableBackupState({
-      ...state, activeTripId: currentTrip.id, trips: [{ ...currentTrip, itinerary }],
-      customItinerary: itinerary, receipts: scopedReceiptsForTrip(state, currentTrip),
-    });
   }
 
   async function importItinerary(file?: File) {
@@ -605,7 +621,7 @@ export function Settings({
 
   function exportBackup() {
     try {
-      downloadJson(currentTrip.name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').slice(0, 70) + '-backup.json', safeBackupState());
+      downloadCurrentTrip(state);
     } catch (error) {
       setStatus(error instanceof BackupError ? error.message : '未能匯出備份，請重試。');
     }
@@ -1085,7 +1101,7 @@ export function Settings({
           </div>
         )}
         <div className="action-row wrap">
-          <button className="secondary" type="button" disabled={!!busy} onClick={saveLocalSettingsNow}>Save Local Settings</button>
+          <button className="secondary" type="button" disabled={!!busy} onClick={() => void saveLocalSettingsNow()}>Save Local Settings</button>
           <button className="secondary" type="button" disabled={notionActionDisabled} onClick={() => {
             if (!requireNotionMirror('測試 Notion')) return;
             void run('測試 Notion', async () => `連線正常：${await testNotion(state)}`);
@@ -1106,15 +1122,7 @@ export function Settings({
           }}>
             <Upload size={18} /> {publicSupabaseOnly ? 'Push Supabase' : 'Push All'}
           </StatefulActionButton>
-          <button className="secondary" type="button" disabled={!!busy} onClick={() => {
-            saveLocalSettingsNow();
-            if (!requireBroker('Save & Push Settings', true)) return;
-            void run('Save & Push Settings', async () => {
-            if (onPushSettings) await onPushSettings();
-            else await pushSettingsMeta(state);
-            return '已推送 non-secret settings meta';
-            });
-          }}>{publicSupabaseOnly ? 'Save & Push Supabase Settings' : 'Save & Push Settings'}</button>
+          <button className="secondary" type="button" disabled={!!busy} onClick={() => void saveLocalSettingsNow(true)}>{publicSupabaseOnly ? 'Save & Push Supabase Settings' : 'Save & Push Settings'}</button>
           <button className="secondary" type="button" disabled={notionActionDisabled} onClick={() => {
             if (!requireNotionMirror('Schema migrate')) return;
             void run('Schema', async () => migrateNotionSchema(state));
@@ -1261,7 +1269,7 @@ export function Settings({
         </AccordionCard>
       )}
 
-      {status && <Toast tone={/失敗|未連線|暫停|請輸入/.test(status) ? 'warning' : 'success'}>{status}</Toast>}
+      {status && <Toast tone={/失敗|未連線|暫停|請輸入|未能|只儲存|請確認後重試/.test(status) ? 'warning' : 'success'}>{status}</Toast>}
       </div>
     </section>
   );

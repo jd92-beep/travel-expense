@@ -92,52 +92,54 @@ test('Final lock gate smoke without trusted device', async ({ page }) => {
   await expect(page.getByText(/本機安全防護鎖|先解鎖再使用/).first()).toBeVisible();
 });
 
-test('Sync error indicator is clickable and retries sync', async ({ page }) => {
+test('Sync error indicator is clickable and retries a failed pull with an empty queue', async ({ page }) => {
+  const requests = [];
+  await page.route('**/notion/request', async route => {
+    const request = route.request().postDataJSON();
+    requests.push(request.method + ' ' + request.path);
+    const data = request.method === 'GET' ? { properties: {} } : { results: [], has_more: false };
+    await route.fulfill({ status: 200, json: { ok: true, data } });
+  });
   await page.addInitScript(() => {
     window.__disable_supabase_configured = true;
-  });
-  await page.goto(`${APP_URL}#dashboard`);
-  await page.evaluate(async () => {
-    const clearIndexedSnapshot = () => new Promise((resolve) => {
-      const req = indexedDB.open('travel-expense-react', 1);
-      req.onupgradeneeded = () => {
-        const db = req.result;
-        if (!db.objectStoreNames.contains('state')) db.createObjectStore('state');
-      };
-      req.onerror = () => resolve(undefined);
-      req.onsuccess = () => {
-        const db = req.result;
-        const tx = db.transaction('state', 'readwrite');
-        tx.objectStore('state').delete('app-state');
-        tx.oncomplete = () => {
-          db.close();
-          resolve(undefined);
-        };
-        tx.onerror = () => {
-          db.close();
-          resolve(undefined);
-        };
-      };
-    });
-    await clearIndexedSnapshot();
-    localStorage.clear();
+    // Defer automatic boot pulls until the user can review the previous failure.
+    Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false });
     localStorage.setItem('travel-expense-react:device-trust:v1', JSON.stringify({ ok: true, exp: Date.now() + 31_536_000_000 }));
+    localStorage.setItem('boss-japan-tracker:credential-session:v1', JSON.stringify({
+      credentialSession: 'synthetic-retry', credentialSessionExpiresAt: Date.now() + 60_000,
+    }));
     localStorage.setItem('boss-japan-tracker', JSON.stringify({
-      lastTab: 'dashboard',
-      receipts: [],
-      autoSync: false,
-      globalSyncStatus: 'error',
-      syncError: 'manual smoke failure',
-      syncQueue: [],
+      lastTab: 'dashboard', receipts: [], autoSync: false,
+      globalSyncStatus: 'error', syncError: 'synthetic pull failure', syncQueue: [],
     }));
   });
-
-  await page.reload();
+  await page.goto(APP_URL + '#dashboard');
   const retry = page.getByRole('button', { name: /Sync error/ });
   await expect(retry).toBeVisible();
+  expect(requests).toHaveLength(0);
+  await page.evaluate(() => { Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true }); });
   await retry.click();
+  await expect.poll(() => requests.some(request => request.endsWith('/query'))).toBe(true);
   await expect(retry).toBeHidden();
+  await expect.poll(() => page.evaluate(() => {
+    const restored = JSON.parse(localStorage.getItem('boss-japan-tracker'));
+    return [restored.globalSyncStatus, restored.syncError];
+  })).toEqual(['synced', '']);
   await expect(page.locator('.sync-status-indicator')).not.toContainText('Sync error');
+});
+
+test('A disconnected local ledger does not advertise a retry for an orphan error', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__disable_supabase_configured = true;
+    localStorage.setItem('travel-expense-react:device-trust:v1', JSON.stringify({ ok: true, exp: Date.now() + 86_400_000 }));
+    localStorage.setItem('boss-japan-tracker', JSON.stringify({
+      autoSync: false, receipts: [], globalSyncStatus: 'error', syncError: 'synthetic stale error', syncQueue: [],
+    }));
+  });
+  await page.goto(APP_URL + '#dashboard');
+  await expect(page.getByLabel('旅程總覽')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Sync error/ })).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('boss-japan-tracker')).globalSyncStatus)).toBe('idle');
 });
 
 test('Boot currency and sync effects run once without noisy mobile 403s', async ({ page }) => {
