@@ -117,12 +117,18 @@ exports.receiptBatch = (test, expect, url, client) => {
   });
 
   test('Capture: a voice response with two entries survives review, and a failed email never becomes a note', async ({ page }) => {
-    const calls = await open(page, body => body.kind === 'voice' ? {
-      json: { ok: true, data: [
-        { store: '早餐', date: day, total: '￥１，２３０', currency: 'JPY', bookingRef: 'Ref-1' },
-        { store: '租車', date: day, total: '$10.50', currency: 'USD', bookingRef: ' REF-1 ' },
-      ] },
-    } : { status: 429, json: { ok: false, error: 'Daily quota exceeded' } });
+    // Tokyo is already on the 28th while Hong Kong is still on the 27th.
+    await page.clock.setFixedTime(new Date('2026-12-27T15:30:00Z'));
+    const captures = [];
+    const calls = await open(page, body => {
+      captures.push([body.kind, body.input?.localDay]);
+      return body.kind === 'voice' ? {
+        json: { ok: true, data: [
+          { store: '早餐', date: day, total: '￥１，２３０', currency: 'JPY', bookingRef: 'Ref-1' },
+          { store: '租車', date: day, total: '$10.50', currency: 'USD', bookingRef: ' REF-1 ' },
+        ] },
+      } : { status: 429, json: { ok: false, error: 'Daily quota exceeded' } };
+    });
     await page.getByRole('button', { name: '語音', exact: true }).click();
     await page.getByPlaceholder(/例：.*全家/).fill('早餐同租車');
     await page.getByRole('button', { name: '解析', exact: true }).click();
@@ -143,6 +149,7 @@ exports.receiptBatch = (test, expect, url, client) => {
     await expect(page.getByRole('dialog')).toHaveCount(0);
     expect(JSON.stringify(await saved(page))).not.toContain('Private fixture');
     expect(calls).toHaveLength(2);
+    expect(captures).toEqual([['voice', day], ['email', day]]);
   });
 
   test('Capture: quota halts a screenshot batch, keeps the first image and allows manual repair', async ({ page }) => {

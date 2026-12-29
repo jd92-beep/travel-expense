@@ -1,3 +1,4 @@
+import { TravelNow } from '../../../contracts/ui/TravelNow';
 import { isReceiptConflict } from '../../../contracts/ledger-conflict';
 import { activeTrip } from '../domain/trip/normalize';
 import { privateEligible as canBePrivateReceipt } from '../../../contracts/repayment';
@@ -11,7 +12,7 @@ import { receiptEditable } from '../../../contracts/repayment';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CATEGORIES, PAYMENTS } from '../lib/constants';
 import { SUPPORTED_CURRENCIES } from '../lib/currency';
-import { getPersons, safePhotoUrl, todayForReceipts } from '../lib/domain';
+import { getPersons, safePhotoUrl, receiptTimeZone, todayForReceipts } from '../lib/domain';
 import { prepareAttachment } from '../../../contracts/receipt-image';
 import type { AppState, CategoryId, PaymentId, Receipt, SplitMode } from '../lib/types';
 import { ReceiptPhotoModal } from './ReceiptPhotoModal';
@@ -216,6 +217,10 @@ function ExpenseEditor({
             <input type="time" value={draft.time || ''} onChange={(e) => set('time', e.target.value)} />
           </label>
         </div>
+        {!readOnly && <TravelNow zone={receiptTimeZone(state)} onChoose={(day, time) => {
+          set('date', day);
+          set('time', time);
+        }} />}
         <div className="form-grid">
           <label>金額
             <input aria-label="金額" type="text" inputMode="decimal" value={totalInput} onChange={e => setTotalInput(e.target.value)} />

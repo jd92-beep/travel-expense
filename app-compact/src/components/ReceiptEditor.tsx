@@ -1,3 +1,4 @@
+import { TravelNow } from '../../../contracts/ui/TravelNow';
 import { isReceiptConflict } from '../../../contracts/ledger-conflict';
 import { AllocationFields, useAllocation } from '../../../contracts/ui/AllocationFields';
 import { PaymentEditor } from '../../../contracts/ui/PaymentEditor';
@@ -8,7 +9,7 @@ import { flushSync } from 'react-dom';
 import { CATEGORIES, PAYMENTS } from '../lib/constants';
 import { parseItemsText, serializeLineItems } from '../lib/receiptItems';
 import { currencyPrefix, formatReceiptAmount, perHkdForCurrency, receiptHkd, receiptForeign, SUPPORTED_CURRENCIES } from '../lib/currency';
-import { canBePrivateReceipt, getItinerary, getPersons, receiptCurrencyForDate, safePhotoUrl, todayForReceipts } from '../lib/domain';
+import { canBePrivateReceipt, getItinerary, getPersons, receiptCurrencyForDate, safePhotoUrl, receiptTimeZone, todayForReceipts } from '../lib/domain';
 import { activeTrip } from '../domain/trip/normalize';
 import type { AppState, CategoryId, PaymentId, Receipt, ReceiptLineItem, SplitMode } from '../lib/types';
 import { prepareAttachment } from '../../../contracts/receipt-image';
@@ -563,6 +564,10 @@ function ExpenseEditor({
             <input type="time" value={draft.time || ''} onChange={(e) => set('time', e.target.value)} disabled={readOnly} />
           </label>
         </div>
+        {!readOnly && <TravelNow zone={receiptTimeZone(state, itinerary)} onChoose={(day, time) => {
+          set('date', day);
+          set('time', time);
+        }} />}
         <div className="form-grid form-grid--pair">
           <label>類別
             <select value={draft.category} onChange={(e) => set('category', e.target.value as CategoryId)} disabled={readOnly}>

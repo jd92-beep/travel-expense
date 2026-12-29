@@ -16,7 +16,8 @@ import { DEFAULT_AI_MODEL_ID, DEFAULT_GOOGLE_BACKUP_MODEL, AI_MODELS } from './c
 // @ts-expect-error TS5097: Node's strip-types runner needs the extension.
 import { resolveCatalogAiModelId } from './providerCatalog.ts';
 import type { AppState, CategoryId, ItineraryDay, PaymentId, Receipt, ReceiptLineItem, TripDraft, TripExtractionReport, TripIntelligence, TripProfile } from './types';
-import { validateItinerary } from './domain';
+import { todayForReceipts, validateItinerary } from './domain';
+import { receiptDateFromText } from '../../../contracts/receipt-date';
 import { prepareScan } from '../../../contracts/receipt-image';
 import { isCurrencyCode, SUPPORTED_CURRENCIES } from './currency';
 
@@ -111,90 +112,7 @@ function validPayment(value: unknown): PaymentId {
   return '';
 }
 
-function localCalendarYmd(timeZone = 'Asia/Hong_Kong'): string {
-  const zone = timeZone || 'Asia/Hong_Kong';
-  try {
-    const parts = new Intl.DateTimeFormat('en-CA', {
-      timeZone: zone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).formatToParts(new Date());
-    const get = (type: string) => parts.find((p) => p.type === type)?.value || '';
-    return `${get('year')}-${get('month')}-${get('day')}`;
-  } catch {
-    const now = new Date();
-    const pad = (n: number) => String(n).padStart(2, '0');
-    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-  }
-}
-
-function addYmdDays(ymd: string, days: number): string {
-  const [y, m, d] = ymd.split('-').map(Number);
-  if (!y || !m || !d) return ymd;
-  const dt = new Date(Date.UTC(y, m - 1, d + days));
-  return dt.toISOString().slice(0, 10);
-}
-
-/** Resolve Cantonese/Mandarin relative day words into absolute YYYY-MM-DD. */
-export function resolveRelativeYmd(text: string, todayYmdValue: string): string | '' {
-  const raw = String(text || '');
-  if (/大後天|大后天/.test(raw)) return addYmdDays(todayYmdValue, 3);
-  if (/後天|后天/.test(raw)) return addYmdDays(todayYmdValue, 2);
-  if (/明天|聽日|听日|明日/.test(raw)) return addYmdDays(todayYmdValue, 1);
-  if (/昨天|尋日|寻日|昨日/.test(raw)) return addYmdDays(todayYmdValue, -1);
-  if (/今天|今日|今朝|今晚/.test(raw)) return todayYmdValue;
-  const nextWeek = raw.match(/(?:下個?星期|下个?星期|下週|下周)\s*([一二三四五六日天])/);
-  if (nextWeek) {
-    const map: Record<string, number> = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 0, 天: 0 };
-    const target = map[nextWeek[1]] ?? 0;
-    const [y, m, d] = todayYmdValue.split('-').map(Number);
-    const now = new Date(Date.UTC(y, m - 1, d));
-    const nowDow = now.getUTCDay();
-    const deltaToMonday = ((1 - nowDow) + 7) % 7 || 7;
-    const monday = new Date(now.getTime() + deltaToMonday * 86400000);
-    const offset = target === 0 ? 6 : target - 1;
-    return new Date(monday.getTime() + offset * 86400000).toISOString().slice(0, 10);
-  }
-  return '';
-}
-
-function ymdFromText(rawText: string, fallback: string, tripRange?: { start?: string; end?: string }): string {
-  const text = toHalfWidthDigits(String(rawText || ''));
-  const today = localCalendarYmd('Asia/Hong_Kong');
-  const relative = resolveRelativeYmd(text, today);
-  if (relative) return relative;
-  const cjk = text.match(/(20\d{2})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})/);
-  if (cjk) return `${cjk[1]}-${cjk[2].padStart(2, '0')}-${cjk[3].padStart(2, '0')}`;
-  const iso = text.match(/20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}/);
-  if (iso) {
-    const [y, m, d] = iso[0].split(/[-/.]/);
-    return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
-  }
-  const year = (fallback || '').slice(0, 4) || today.slice(0, 4);
-  // Prefer a slash date that lands inside the trip range (handles DD/MM vs MM/DD).
-  const slash = text.match(/(\d{1,2})\s*[/]\s*(\d{1,2})/);
-  if (slash && tripRange?.start && tripRange?.end) {
-    const a = Number(slash[1]);
-    const b = Number(slash[2]);
-    const asMd = `${year}-${String(a).padStart(2, '0')}-${String(b).padStart(2, '0')}`;
-    const asDm = `${year}-${String(b).padStart(2, '0')}-${String(a).padStart(2, '0')}`;
-    const inRange = (v: string) => v >= tripRange.start! && v <= tripRange.end!;
-    if (inRange(asMd) && !inRange(asDm)) return asMd;
-    if (inRange(asDm) && !inRange(asMd)) return asDm;
-  }
-  const md = text.match(/(\d{1,2})\s*[月/]\s*(\d{1,2})\s*(?:日)?/);
-  if (md) {
-    let a = Number(md[1]);
-    let b = Number(md[2]);
-    // Cantonese "15/3" is usually day/month — if first number > 12, swap.
-    if (slash && a > 12 && b <= 12) {
-      const tmp = a; a = b; b = tmp;
-    }
-    return `${year}-${String(a).padStart(2, '0')}-${String(b).padStart(2, '0')}`;
-  }
-  return fallback;
-}
+export { resolveRelativeYmd } from '../../../contracts/receipt-date';
 
 // Currency signals the local no-AI fallback can recognize, checked in order: unambiguous
 // symbols/words first, the ¥/JPY family near the end (¥ is treated as JPY by long-standing
@@ -281,7 +199,7 @@ export function heuristicReceiptFromText(text: string, state: AppState): Receipt
     id: `text_${Date.now()}_${Math.random().toString(16).slice(2)}`,
     store: storeMatch?.[1]?.trim() || firstLine || '文字匯入',
     total,
-    date: ymdFromText(text, state.tripDateRange.start, state.tripDateRange),
+    date: receiptDateFromText(text, todayForReceipts(state), state.tripDateRange),
     time: timeMatch ? `${timeMatch[1].padStart(2, '0')}:${timeMatch[2]}` : '',
     bookingRef: bookingMatch?.[1] || '',
     category,
@@ -1076,7 +994,7 @@ export async function scanReceiptImage(file: File, state: AppState, onPreview: (
 
 export async function parseTextWithAi(text: string, state: AppState, source: string, isCurrentTrip?: (id?: string) => boolean): Promise<Receipt[]> {
   if (text.length > 60000) throw new Error('每次最多 60,000 字，請分批核對。');
-  const prompt: TravelTask = { task: 'receipts', source: text, range: state.tripDateRange };
+  const prompt: TravelTask = { task: 'receipts', source: text, range: state.tripDateRange, localDay: todayForReceipts(state) };
   const parsed = await callPreferredJson(state, prompt, source.includes('voice') ? 'voice' : 'email', undefined, isCurrentTrip);
   const rows = extractedRows(parsed);
   return rows.map((row, i) => {

@@ -35,11 +35,12 @@ import {
   mapsUrl,
   openMapExternal, 
   safeExternalUrl,
-  todayForReceipts, 
+  receiptTimeZone,
   safePhotoUrl,
   getReceiptHkdAmount,
   getResolvedTripCurrency
 } from '../lib/domain';
+import { useTripDay } from '../../../contracts/ui/useTripDay';
 import { isExpenseReceipt, isRepayment } from '../../../contracts/settlement';
 import { activeTrip, createTripProfile, scopedReceiptsForTrip } from '../domain/trip/normalize';
 import type { AppState, ItinerarySpot, Receipt, TabId } from '../lib/types';
@@ -129,7 +130,7 @@ export function Dashboard({
   const trip = activeTrip(state);
   const itinerary = useMemo(() => getItinerary(state), [state]);
   const tripReceipts = useMemo(() => scopedReceiptsForTrip(state, trip), [state, trip]);
-  const today = todayForReceipts(state, itinerary);
+  const today = useTripDay(receiptTimeZone(state, itinerary));
 
   const resolvedTripCurrency = getResolvedTripCurrency(state, trip);
 

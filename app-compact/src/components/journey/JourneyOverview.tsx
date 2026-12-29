@@ -1,7 +1,8 @@
 import { travelWindow } from '../../../../contracts/ledger-budget';
 import { CalendarDays, Plane, BedDouble, ListChecks, ArrowUpRight, MapPin, ArrowRight, UsersRound } from 'lucide-react';
 import { activeTrip } from '../../domain/trip/normalize';
-import { getItinerary, getPersons, getScheduleSpots, itineraryMapUrl, todayForReceipts } from '../../lib/domain';
+import { getItinerary, getPersons, getScheduleSpots, itineraryMapUrl, receiptTimeZone } from '../../lib/domain';
+import { useTripDay } from '../../../../contracts/ui/useTripDay';
 import type { AppState, TabId } from '../../lib/types';
 import { isMapStop } from '../../lib/journeyTools';
 import { DayRail } from './DayRail';
@@ -14,7 +15,7 @@ export function JourneyOverview({ state, onTab, onPlanner, budget, selectedDate,
 }) {
   const trip = activeTrip(state);
   const days = getItinerary(state);
-  const today = todayForReceipts(state, days);
+  const today = useTripDay(receiptTimeZone(state, days));
   const day = days.find(d => d.date === selectedDate) || days.find(d => d.date === today) || days[0];
   const region = day?.region && day.region !== trip.name ? day.region : day?.date === today ? '今日行程' : '當日行程';
   const spots = day ? getScheduleSpots(state, day, []) : [];

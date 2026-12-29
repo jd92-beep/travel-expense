@@ -10,7 +10,8 @@ import { opaqueId } from '../../../contracts/trip-draft';
 import { ReviewBatch, QuickLines } from '../../../contracts/ui/ReviewBatch';
 import { useReceiptCapture } from '../../../contracts/ui/useReceiptCapture';
 import type { ReviewRow } from '../../../contracts/receipt-batch';
-import { getItinerary, getPersons, receiptCurrencyForDate, todayForReceipts } from '../lib/domain';
+import { getItinerary, getPersons, receiptCurrencyForDate, receiptTimeZone } from '../lib/domain';
+import { useTripDay } from '../../../contracts/ui/useTripDay';
 import { activeTrip } from '../domain/trip/normalize';
 import { redactedError } from '../lib/credentialBroker';
 import type { AppState, Receipt } from '../lib/types';
@@ -76,7 +77,7 @@ export function Scan({
   const [mode, setMode] = useState<ScanMode>('scan');
   const trip = activeTrip(state);
   const itinerary = useMemo(() => getItinerary(state), [state]);
-  const today = todayForReceipts(state, itinerary);
+  const today = useTripDay(receiptTimeZone(state, itinerary));
   const [isListening, setIsListening] = useState(false);
   const occupied = !writable || processing || !!busy || batch.length > 0;
   const [lastDraft, setLastDraft] = useState<Receipt | null>(null);

@@ -1,0 +1,32 @@
+/* Explicitly separate the trip's clock from a timestamp on a receipt. */
+.travel-now {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+  margin-block: 10px 8px;
+  padding: 6px 8px 6px 10px;
+  border-radius: 10px;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.travel-now time { white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 700; }
+.travel-now span { display: grid; gap: 1px; overflow-wrap: anywhere; }
+.travel-now span small { color: inherit; font-size: 12px; line-height: 1.5; }
+.travel-now span time { font-size: 15px; }
+html:root .travel-now > button {
+  min-height: 44px;
+  flex: 0 0 auto;
+  padding: 7px 8px;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 10px;
+  color: inherit;
+  font: inherit;
+  font-weight: 650;
+  line-height: 1.25;
+}
+.travel-now button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.travel-now button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

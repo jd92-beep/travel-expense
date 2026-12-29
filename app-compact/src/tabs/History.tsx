@@ -76,7 +76,7 @@ export function History({
     return acc;
   }, new Map()), [tripReceipts]);
   const people = useMemo(() => getPersons(state), [state]);
-  const desk = useHistoryDesk(tripReceipts, state, resolvedTripCurrency, people, CATEGORIES, PAYMENTS);
+  const desk = useHistoryDesk(tripReceipts, state, resolvedTripCurrency, people, CATEGORIES, PAYMENTS, trip);
   const { groups, query, setQuery, category, setCategory, firstPending } = desk;
   const viewPhoto = photoId && tripReceipts.find(r => r.id === photoId);
   useEffect(() => {

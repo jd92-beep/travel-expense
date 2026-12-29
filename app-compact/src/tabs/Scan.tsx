@@ -10,7 +10,8 @@ import { CurrencyCalculator, RateModeSwitch } from '../components/CurrencyTools'
 import { automaticNotice } from '../lib/modelPolicy';
 import { isQuotaOrRateLimitError, parseTextWithAi, scanReceiptImage } from '../lib/ai';
 import { convertAmount, convertReference, pairSnapshot, parseReferenceAmount, currencyPrefix, fetchLiveCurrencySnapshot, formatReceiptAmount, loadCurrencySnapshot, usableSnapshot, SUPPORTED_CURRENCIES, type CurrencySnapshot } from '../lib/currency';
-import { categoryById, displayStore, getItinerary, getPersons, receiptCurrencyForDate, getReceiptTripAmount, getResolvedTripCurrency, isPendingReceipt, todayForReceipts } from '../lib/domain';
+import { categoryById, displayStore, getItinerary, getPersons, receiptCurrencyForDate, getReceiptTripAmount, getResolvedTripCurrency, isPendingReceipt, receiptTimeZone } from '../lib/domain';
+import { useTripDay } from '../../../contracts/ui/useTripDay';
 import { isExpenseReceipt, isRepayment } from '../../../contracts/settlement';
 import { accountingRate, formatRate, pairLabel, settingsFixedRate } from '../lib/rateMode';
 import { redactedError } from '../lib/credentialBroker';
@@ -193,7 +194,7 @@ export function Scan({
     onDraft(receipt);
   }, [onDraft]);
   const itinerary = useMemo(() => getItinerary(state), [state]);
-  const today = todayForReceipts(state, itinerary);
+  const today = useTripDay(receiptTimeZone(state, itinerary));
   const entryCurrency = receiptCurrencyForDate(state, today, itinerary);
   const ledgerCurrency = tripCurrency;
   const ledgerPrefix = currencyPrefix(ledgerCurrency);

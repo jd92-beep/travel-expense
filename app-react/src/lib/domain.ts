@@ -1,3 +1,5 @@
+import { todayYmd, tripZone } from '../../../contracts/trip-clock';
+export { todayYmd };
 import { isAwaiting, merchantName } from '../../../contracts/settlement';
 import { validateDays } from '../../../contracts/itinerary-input';
 import { currencyOfTrip } from '../../../contracts/trip-currency';
@@ -86,27 +88,14 @@ export function downloadJson(filename: string, value: unknown): void {
   window.setTimeout(() => URL.revokeObjectURL(a.href), 1500);
 }
 
-export function todayYmd(timeZone = 'Asia/Hong_Kong'): string {
-  const zone = normalizeZone(timeZone) || 'Asia/Hong_Kong';
-  let safeZone = zone;
-  try {
-    new Intl.DateTimeFormat('en', { timeZone: safeZone }).format(new Date());
-  } catch {
-    safeZone = 'Asia/Hong_Kong';
-  }
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: safeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(new Date());
-  const get = (type: string) => parts.find((p) => p.type === type)?.value || '';
-  return `${get('year')}-${get('month')}-${get('day')}`;
+export function receiptTimeZone(state: AppState, itinerary?: ItineraryDay[]): string {
+  const trip = activeTrip(state);
+  return tripZone(trip, itinerary || trip.itinerary || getItinerary(state));
 }
 
 export function todayForReceipts(state: AppState, itinerary?: ItineraryDay[]): string {
-  const trip = activeTrip(state);
-  return todayYmd(trip.timezones?.[0] || (itinerary || getItinerary(state))[0]?.timezone || 'Asia/Hong_Kong');
+  // Preserve real calendar dates outside the itinerary, too.
+  return todayYmd(receiptTimeZone(state, itinerary));
 }
 
 export function getTripPhase(state: AppState, date?: string): TripPhase {

@@ -1,6 +1,7 @@
 export type AiProvider = 'openrouter' | 'opencode' | 'google' | 'kimi' | 'mimo' | 'volcano';
 export type TravelTask =
-  | { task: 'scan' | 'receipts'; source?: string; range?: {start:string;end:string} }
+  | { task: 'scan'; range?: {start:string;end:string} }
+  | { task: 'receipts'; source: string; range?: {start:string;end:string}; localDay?: string }
   | { task: 'organize' | 'extract'; source: string; trip: object; intent: string }
   | { task: 'merchants'; names: string[] }
   | { task: 'test' };

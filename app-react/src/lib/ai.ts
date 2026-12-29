@@ -1,6 +1,7 @@
 import { itineraryProposal } from '../../../contracts/itinerary-proposal';
 import { itineraryContext, mergeDaySpots, cleanItinerarySource, isTripName } from '../../../contracts/itinerary-input';
-import { validateItinerary } from './domain';
+import { todayForReceipts, validateItinerary } from './domain';
+import { receiptDateFromText } from '../../../contracts/receipt-date';
 import { boundedAi } from '../../../contracts/personal-ai';
 export { isQuotaOrRateLimitError } from '../../../contracts/ai-failure';
 import { capturedMoney, extractedRows } from '../../../contracts/receipt-batch';
@@ -29,17 +30,6 @@ function validPayment(value: unknown): PaymentId {
   if (/suica|ic/.test(v)) return 'suica';
   if (/paypay/.test(v)) return 'paypay';
   return 'cash';
-}
-
-function ymdFromText(text: string, fallback: string): string {
-  const iso = text.match(/20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}/);
-  if (iso) {
-    const [y, m, d] = iso[0].split(/[-/.]/);
-    return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
-  }
-  const md = text.match(/(\d{1,2})\s*[月/]\s*(\d{1,2})\s*(?:日)?/);
-  if (md) return `${(fallback || '').slice(0, 4)}-${md[1].padStart(2, '0')}-${md[2].padStart(2, '0')}`;
-  return fallback;
 }
 
 function amountCandidatesFromText(text: string): number[] {
@@ -88,7 +78,7 @@ export function heuristicReceiptFromText(text: string, state: AppState): Receipt
     id: `text_${Date.now()}_${Math.random().toString(16).slice(2)}`,
     store: storeMatch?.[1]?.trim() || firstLine || '文字匯入',
     total,
-    date: ymdFromText(text, state.tripDateRange.start),
+    date: receiptDateFromText(text, todayForReceipts(state), state.tripDateRange),
     time: timeMatch ? `${timeMatch[1].padStart(2, '0')}:${timeMatch[2]}` : '',
     bookingRef: bookingMatch?.[1] || '',
     category,
@@ -569,7 +559,7 @@ export async function scanReceiptImage(file: File, state: AppState, onPreview: (
 
 export async function parseTextWithAi(text: string, state: AppState, source: string, isCurrentTrip?: (id?: string) => boolean): Promise<Receipt[]> {
   if (text.length > 60000) throw new Error('每次最多 60,000 字，請分批核對。');
-  const prompt: TravelTask = { task: 'receipts', source: text, range: state.tripDateRange };
+  const prompt: TravelTask = { task: 'receipts', source: text, range: state.tripDateRange, localDay: todayForReceipts(state) };
   const parsed = await callPreferredJson(state, prompt, source.includes('voice') ? 'voice' : 'email', undefined, isCurrentTrip);
   const rows = extractedRows(parsed);
   return rows.map((row, i) => {

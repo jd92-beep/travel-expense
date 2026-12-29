@@ -1,3 +1,4 @@
+import { firstInstant, nearbyOffsets, travelZone, tripZone, zoneClock, type TripCalendar } from './trip-clock';
 import { ledgerDay, ledgerUnits } from './ledger-budget';
 import { majorUnits, moneyText } from './ledger-money';
 import { isAwaiting, isExpenseReceipt, isRepayment, type SettlementLine } from './settlement';
@@ -41,13 +42,37 @@ export function historySubtotal(sum: Totals, currency: string) {
   return (sum.value == null ? currency + ' 待換算' : prefix + moneyText(majorUnits(sum.value, currency), currency)) + ' · ' + home;
 }
 const fold = (text: string) => text.normalize('NFKC').toLowerCase().replace(/(\d),(?=\d{3}\b)/g, '$1');
-function timeKey(row: HistoryRow, day: string) {
-  const parts = /^(\d{1,2}):([0-5]\d)(?::([0-5]\d))?$/.exec(row.time || '');
-  if (parts && +parts[1] < 24) return +parts[1] * 3600 + +parts[2] * 60 + +(parts[3] || 0);
-  if (!row.createdAt) return -1;
-  const d = new Date(row.createdAt);
-  return d.getFullYear() === Number(day.slice(0, 4)) && d.getMonth() + 1 === Number(day.slice(5, 7)) && d.getDate() === Number(day.slice(8))
-    ? d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds() : -1;
+function historyTime(calendar: TripCalendar) {
+  const primary = tripZone(calendar);
+  const zones = new Map(calendar.itinerary?.map(d => [d.date, d.timezone]));
+  const days = new Map<string, { zone: string; midnight: number; offsets: number[] }>();
+  return (row: HistoryRow, day: string) => {
+    const unknown = Number.MIN_SAFE_INTEGER;
+    if (!day) return unknown;
+    let clock = days.get(day);
+    if (!clock) {
+      const zone = travelZone(zones.get(day), primary);
+      const midnight = Date.parse(day + 'T00:00:00Z');
+      clock = { zone, midnight, offsets: nearbyOffsets(zone, midnight + 43_200_000) };
+      days.set(day, clock);
+    }
+    const { zone, midnight, offsets } = clock;
+    const parts = /^(\d{1,2}):([0-5]\d)(?::([0-5]\d))?$/.exec(row.time || '');
+    if (parts && +parts[1] < 24) {
+      // A printed receipt time outranks its scan/import timestamp.
+      const wall = midnight + (+parts[1] * 3600 + +parts[2] * 60 + +(parts[3] || 0)) * 1000;
+      return offsets.length === 1 ? wall - offsets[0] : firstInstant(zone, wall, offsets) ?? unknown;
+    }
+    // A later import of yesterday's expenses is not a purchase at today's
+    // import time. Use creation as a sort hint only on the same local day.
+    const stamp = row.createdAt;
+    if (!stamp || !Number.isFinite(stamp)) return unknown;
+    if (offsets.length === 1) {
+      const elapsed = stamp + offsets[0] - midnight;
+      return elapsed >= 0 && elapsed < 86_400_000 ? stamp : unknown;
+    }
+    return zoneClock(zone, stamp)?.date === day ? stamp : unknown;
+  };
 }
 
 // Build this index only from active, visible rows. Never persist it, read
@@ -55,7 +80,9 @@ function timeKey(row: HistoryRow, day: string) {
 export function indexHistory<R extends HistoryRow>(
   receipts: R[], rates: Parameters<typeof ledgerUnits>[1], currency: string, people: Member[],
   categories: readonly Member[], payments: readonly Member[], failed = new Map<string, unknown>(),
+  calendar: TripCalendar = {},
 ) {
+  const timeKey = historyTime(calendar);
   const members = new Map(people.map(p => [p.id, p.name]));
   const categoryNames = new Map(categories.map(p => [p.id, p.name]));
   const paymentNames = new Map(payments.map(p => [p.id, p.name]));

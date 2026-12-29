@@ -1,3 +1,4 @@
+import { homeZone, normalizeZone, zoneClock } from '../../../contracts/trip-clock';
 import { isMapStop, itineraryLeg, itineraryReminder, itineraryRouteLegs } from '../lib/journeyTools';
 import { ItineraryRouteEstimate } from '../components/journey/ItineraryRouteEstimate';
 import { createPortal } from 'react-dom';
@@ -25,10 +26,7 @@ import { JourneyPlanner, type PlannerView } from '../components/journey/JourneyP
 type ScheduleSpot = ItinerarySpot & { _spotIdx: number; receiptId?: string };
 type TimelineStatus = 'is-passed' | 'is-live' | 'is-future' | 'is-untimed';
 
-// Intl.DateTimeFormat construction is expensive — hoist the fixed weekday formatters and
-// cache the per-timezone parts formatters instead of rebuilding them per spot per render.
 const zhWeekdayShortFmt = new Intl.DateTimeFormat('zh-HK', { weekday: 'short' });
-const zonePartsFormatterCache = new Map<string, Intl.DateTimeFormat>();
 
 type TimelineLiveContext = {
   mode: 'active' | 'before' | 'after' | 'outside' | 'empty';
@@ -806,36 +804,9 @@ function formatTimelineMinutes(total: number): string {
 }
 
 function normalizeTimelineTimezone(value?: string): string {
-  const zone = String(value || '').trim();
-  if (zone === 'JST') return 'Asia/Tokyo';
-  if (zone === 'HKT') return 'Asia/Hong_Kong';
-  if (zone === 'KST') return 'Asia/Seoul';
-  // Neutral home fallback rather than assuming Japan when a day has no timezone.
-  return zone || 'Asia/Hong_Kong';
+  return normalizeZone(value) || homeZone;
 }
 
-function datePartsForZone(nowMs: number, timezone: string): { date: string; minutes: number } | null {
-  try {
-    let formatter = zonePartsFormatterCache.get(timezone);
-    if (!formatter) {
-      formatter = new Intl.DateTimeFormat('en-CA', {
-        timeZone: timezone,
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-        hourCycle: 'h23',
-      });
-      zonePartsFormatterCache.set(timezone, formatter);
-    }
-    const parts = formatter.formatToParts(new Date(nowMs));
-    const value = (type: string) => parts.find((part) => part.type === type)?.value || '';
-    return {
-      date: `${value('year')}-${value('month')}-${value('day')}`,
-      minutes: (Number(value('hour')) || 0) * 60 + (Number(value('minute')) || 0),
-    };
-  } catch {
-    return null;
-  }
+function datePartsForZone(nowMs: number, timezone: string) {
+  return zoneClock(timezone, nowMs);
 }

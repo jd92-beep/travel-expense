@@ -15,8 +15,9 @@ import {
   getItinerary,
   getPersons,
   getResolvedTripCurrency,
-  todayForReceipts
+  receiptTimeZone
 } from '../lib/domain';
+import { useTripDay } from '../../../contracts/ui/useTripDay';
 import type { AppState, Receipt } from '../lib/types';
 import { EmptyState, GlassCard, StatusPill } from '../components/ui';
 import { AvatarBadge } from '../components/AvatarBadge';
@@ -47,7 +48,7 @@ export function Stats({ state, updateState, onRecord }: { state: AppState; onRec
   const activeRate = perHkdForCurrency(state, resolvedTripCurrency);
 
   const all = scopedState.receipts;
-  const today = todayForReceipts(state, itinerary);
+  const today = useTripDay(receiptTimeZone(state, itinerary));
   const byTrip = summarizeExpenses(all, state, resolvedTripCurrency);
   const byHkd = resolvedTripCurrency === 'HKD' ? byTrip : summarizeExpenses(all, state, 'HKD');
   const calendar = { ...trip, itinerary };

@@ -1051,6 +1051,26 @@ async function run() {
       const text = await personalFetch(env, '/openrouter/json', { method:'POST', session, body: { input:{task:'receipts',source:'Train fare JPY 540'}, kind:'email', model:'nvidia/nemotron-3-super-120b-a12b:free' } });
       assert.equal(text.response.status, 200);
       assert.deepEqual(compatibleCalls.at(-1).body.reasoning, { effort:'low', exclude:true });
+      assert.match(compatibleCalls.at(-1).body.messages[1].content, /Today in Asia\/Hong_Kong: /);
+      for (const kind of ['voice', 'email']) {
+        const fromTrip = await personalFetch(env, '/openrouter/json', { method:'POST', session, body: {
+          kind, model:'nvidia/nemotron-3-super-120b-a12b:free',
+          input:{task:'receipts', source:'尋日車票 USD 4', localDay:'2028-02-29'},
+        } });
+        assert.equal(fromTrip.response.status, 200);
+        const prompt = compatibleCalls.at(-1).body.messages[1].content;
+        assert.match(prompt, /Today in the trip calendar: 2028-02-29/);
+        assert.doesNotMatch(prompt, /Today in Asia\/Hong_Kong/);
+      }
+      const beforeInvalidDate = compatibleCalls.length;
+      for (const localDay of ['2026-02-29','2026-11-31','2026-00-20', '2026-10-05 extra', ['2026-10-05'], null]) {
+        const badDay = await personalFetch(env, '/openrouter/json', { method:'POST', session, body: {
+          kind:'voice', model:'nvidia/nemotron-3-super-120b-a12b:free',
+          input:{task:'receipts', source:'早餐 USD 2', localDay},
+        } });
+        assert.equal(badDay.response.status, 400);
+      }
+      assert.equal(compatibleCalls.length, beforeInvalidDate);
       compatibleStatus = 429;
       const beforeQuota = compatibleCalls.length;
       const quota = await personalFetch(env, '/openrouter/json', { method:'POST', session, body: { input:{task:'receipts',source:'Train fare JPY 540'}, kind:'email', model:'qwen/qwen3.7-flash' } });

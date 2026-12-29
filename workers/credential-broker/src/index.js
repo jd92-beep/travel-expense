@@ -5,7 +5,7 @@ import { buildReceiptPrompt, buildTextReceiptPrompt, buildTripExtractionPrompt, 
 import { PROVIDER_MODELS, aiModelRecord } from './provider-catalog.js';
 
 const SERVICE = 'travel-expense-credential-broker';
-const VERSION = '2026.12.30.1';
+const VERSION = '2026.12.30.2';
 const SESSION_HEADER = 'X-Travel-Session';
 const SUPABASE_AUTH_HEADER = 'X-Supabase-Auth';
 const SESSION_TTL_MS = 1000 * 60 * 60 * 8;
@@ -103,6 +103,14 @@ function travelPrompt(body) {
   if (body.kind === 'test' && task === 'test') return 'Reply OK.';
   if (body.kind === 'scan' && task === 'scan' && body.image) return buildReceiptPrompt(state);
   if (['voice','email'].includes(body.kind) && task === 'receipts' && sourceValid(60000)) {
+    // Snapshot the date of capture, not the server date of a possible retry.
+    // A date is sufficient; the client need not disclose location or zone.
+    if (input.localDay !== undefined) {
+      const day = input.localDay;
+      if (typeof day !== 'string' || !date(day) || day.length !== 10 ||
+          !Number.isFinite(Date.parse(day)) || new Date(day).toISOString().slice(0, 10) !== day) invalid();
+      return buildTextReceiptPrompt(source, state, day, true);
+    }
     const today = new Intl.DateTimeFormat('en-CA', {timeZone:'Asia/Hong_Kong',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
     return buildTextReceiptPrompt(source, state, today);
   }

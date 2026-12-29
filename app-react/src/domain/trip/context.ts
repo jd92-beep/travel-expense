@@ -1,3 +1,5 @@
+import { normalizeZone } from '../../../../contracts/trip-clock';
+export { normalizeZone };
 import type { TripIntelligence, TripThemeKey } from '../../lib/types';
 
 export const TRIP_INTELLIGENCE_SCHEMA_VERSION = 1;
@@ -168,15 +170,6 @@ const DESTINATION_CONTEXTS: DestinationContext[] = [
     pattern: /美國|美国|紐約|纽约|洛杉磯|洛杉矶|usa|america|new\s*york|los\s*angeles|usd/i,
   },
 ];
-
-export function normalizeZone(value?: unknown): string {
-  const zone = String(value || '').trim();
-  if (zone === 'JST') return 'Asia/Tokyo';
-  if (zone === 'HKT') return 'Asia/Hong_Kong';
-  if (zone === 'KST') return 'Asia/Seoul';
-  if (zone === 'CST') return 'Asia/Shanghai';
-  return zone;
-}
 
 function validThemeKey(value: unknown): TripThemeKey | undefined {
   const key = String(value || '').trim();

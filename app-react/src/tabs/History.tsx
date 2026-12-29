@@ -44,7 +44,7 @@ export function History({
   const tripReceipts = useMemo(() => scopedReceiptsForTrip(state, trip), [state, trip]);
   const resolvedTripCurrency = getResolvedTripCurrency(state, trip);
   const people = useMemo(() => getPersons(state), [state]);
-  const desk = useHistoryDesk(tripReceipts, state, resolvedTripCurrency, people, CATEGORIES, PAYMENTS);
+  const desk = useHistoryDesk(tripReceipts, state, resolvedTripCurrency, people, CATEGORIES, PAYMENTS, trip);
   const { groups, query, setQuery, category, setCategory, firstPending } = desk;
   const viewPhoto = photoId && tripReceipts.find(r => r.id === photoId);
   const handleSwitchTrip = (tripId: string) => {

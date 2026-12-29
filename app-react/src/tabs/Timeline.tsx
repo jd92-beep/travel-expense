@@ -4,7 +4,8 @@ import { CalendarDays, Home, MapPin, PencilLine, ReceiptText, RotateCcw } from '
 import { ActionSheet, GlassCard, Reveal, StatusPill, TimelineRail } from '../components/ui';
 import { MagicCard } from '../components/ui/magic-card';
 import { ShineBorder } from '../components/ui/shine-border';
-import { categoryById, dayLooseReceipts, fmt, getItinerary, getScheduleSpots, hkd, mapsUrl, safeExternalUrl, setItineraryOverride, todayForReceipts } from '../lib/domain';
+import { categoryById, dayLooseReceipts, fmt, getItinerary, getScheduleSpots, hkd, mapsUrl, safeExternalUrl, setItineraryOverride, receiptTimeZone } from '../lib/domain';
+import { useTripDay } from '../../../contracts/ui/useTripDay';
 import type { AppState, ItinerarySpot, Receipt } from '../lib/types';
 import { ReceiptRow } from './Dashboard';
 import { ReceiptPhotoModal } from '../components/ReceiptPhotoModal';
@@ -16,7 +17,7 @@ import '../styles/timeline.css';
 type ScheduleSpot = ItinerarySpot & { _spotIdx: number; receiptId?: string };
 
 export function Timeline({ state, setState, onOpen }: { state: AppState; setState: Dispatch<SetStateAction<AppState>>; onOpen: (receipt: Receipt) => void }) {
-  const today = todayForReceipts(state);
+  const today = useTripDay(receiptTimeZone(state));
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [editing, setEditing] = useState<{ date: string; idx: number; original: ItinerarySpot } | null>(null);
   const [dayReceipts, setDayReceipts] = useState<string | null>(null);

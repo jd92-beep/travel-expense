@@ -2,6 +2,9 @@
 import { pocketPacking } from './pocketPacking.ts';
 // @ts-expect-error TS5097: also consumed by Node's strip-types test runner.
 import { GEO_DICTIONARY } from './geo.ts';
+// @ts-expect-error TS5097: also consumed by Node's strip-types test runner.
+import { firstInstant, normalizeZone } from '../../../contracts/trip-clock.ts';
+export { normalizeZone };
 import type { ItineraryDay, ItinerarySpot, PackingSuggestion } from './types';
 
 export const AI_CHECKLIST_GROUP = 'AI 推薦額外用品';
@@ -134,42 +137,15 @@ export function calendarTime(date: string, time?: string) {
 
 // Finite itinerary events use UTC when a zone is known. This avoids depending on
 // an importing calendar's TZID database or emitting incomplete VTIMEZONE blocks.
-const calendarFormatters = new Map<string, Intl.DateTimeFormat>();
-
-// Imported itineraries often label clocks with abbreviations ("HKT", "JST"), which Intl rejects.
-const ZONE_ALIASES: Record<string, string> = {
-  HKT: 'Asia/Hong_Kong', JST: 'Asia/Tokyo', KST: 'Asia/Seoul', SGT: 'Asia/Singapore', ICT: 'Asia/Bangkok',
-  NZST: 'Pacific/Auckland', NZDT: 'Pacific/Auckland', NZT: 'Pacific/Auckland', AEST: 'Australia/Sydney', AEDT: 'Australia/Sydney',
-  UTC: 'UTC', GMT: 'UTC',
-};
-export const normalizeZone = (zone?: string) => (zone && ZONE_ALIASES[zone.trim().toUpperCase()]) || zone || '';
-
 export function calendarInstant(local: string, rawZone: string): string {
   const timezone = normalizeZone(rawZone);
   if (!timezone) return local;
-  let formatter = calendarFormatters.get(timezone);
-  if (!formatter) {
-    formatter = new Intl.DateTimeFormat('en-CA', {
-      timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit',
-      hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
-    });
-    calendarFormatters.set(timezone, formatter);
-  }
-  const wallTime = (instant: number) => {
-    const parts = formatter!.formatToParts(instant);
-    const get = (type: string) => Number(parts.find(part => part.type === type)?.value);
-    return Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'));
-  };
   const desired = Date.UTC(Number(local.slice(0, 4)), Number(local.slice(4, 6)) - 1, Number(local.slice(6, 8)), Number(local.slice(9, 11)), Number(local.slice(11, 13)), Number(local.slice(13, 15)));
   // Both offsets around a daylight-saving boundary are considered. If the local
   // clock repeats, RFC 5545 selects its first occurrence; nonexistent times fail.
-  const offsets = new Set([-36, 0, 36].map(hours => {
-    const sample = desired + hours * 3_600_000;
-    return wallTime(sample) - sample;
-  }));
-  const matches = [...offsets].map(offset => desired - offset).filter(instant => wallTime(instant) === desired).sort((a, b) => a - b);
-  if (!matches.length) throw new Error(`時間 ${local.slice(9, 11)}:${local.slice(11, 13)} 在 ${timezone} 不存在，請檢查夏令時間轉換日的行程。`);
-  return new Date(matches[0]).toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
+  const instant = firstInstant(timezone, desired);
+  if (instant == null) throw new Error(`時間 ${local.slice(9, 11)}:${local.slice(11, 13)} 在 ${timezone} 不存在，請檢查夏令時間轉換日的行程。`);
+  return new Date(instant).toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
 }
 
 export function spotEndInstant(day: Pick<ItineraryDay, 'date' | 'timezone'>, spot: ItinerarySpot) {

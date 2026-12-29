@@ -15,7 +15,7 @@ const kinds = { expenses: '已入帳開支', pending: '待確認', refunds: '退
 
 export function useHistoryDesk<R extends HistoryRow>(
   receipts: R[], rates: Params<R>[1] & { syncQueue?: ConflictJob[] }, currency: string, people: Params<R>[3],
-  categories: Params<R>[4], payments: Params<R>[5],
+  categories: Params<R>[4], payments: Params<R>[5], calendar: Params<R>[7],
 ) {
   const [query, setText] = useState('');
   const [category, setType] = useState('all');
@@ -32,8 +32,8 @@ export function useHistoryDesk<R extends HistoryRow>(
     }
     return jobs;
   }, [receipts, rates.syncQueue]);
-  const index = useMemo(() => indexHistory(receipts, rates, currency, people, categories, payments, failed),
-    [receipts, rates, currency, people, categories, payments, failed]);
+  const index = useMemo(() => indexHistory(receipts, rates, currency, people, categories, payments, failed, calendar),
+    [receipts, rates, currency, people, categories, payments, failed, calendar]);
   const result = useMemo(() => selectHistory(index, query, category, filters, limit), [index, query, category, filters, limit]);
   const setQuery = (q: string) => { setText(q); setLimit(pageSize); };
   const setCategory = (c: string) => { setType(c); setLimit(pageSize); };

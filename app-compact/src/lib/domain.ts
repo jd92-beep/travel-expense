@@ -1,3 +1,5 @@
+import { todayYmd, tripZone } from '../../../contracts/trip-clock';
+export { todayYmd };
 import { isAwaiting, merchantName } from '../../../contracts/settlement';
 import { validateDays } from '../../../contracts/itinerary-input';
 import { dailyAverage, travelWindow } from '../../../contracts/ledger-budget';
@@ -78,35 +80,14 @@ export function downloadBlob(filename: string, blob: Blob): void {
   window.setTimeout(() => URL.revokeObjectURL(a.href), 1500);
 }
 
-export function todayYmd(timeZone = 'Asia/Hong_Kong', atMs: number = Date.now()): string {
-  const zone = normalizeZone(timeZone) || 'Asia/Hong_Kong';
-  let safeZone = zone;
-  try {
-    new Intl.DateTimeFormat('en', { timeZone: safeZone }).format(new Date(atMs));
-  } catch {
-    safeZone = 'Asia/Hong_Kong';
-  }
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: safeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(new Date(atMs));
-  const get = (type: string) => parts.find((p) => p.type === type)?.value || '';
-  return `${get('year')}-${get('month')}-${get('day')}`;
+export function receiptTimeZone(state: AppState, itinerary?: ItineraryDay[]): string {
+  const trip = activeTrip(state);
+  return tripZone(trip, itinerary || trip.itinerary || getItinerary(state));
 }
 
-export function todayForReceipts(state: AppState, precomputedItinerary?: ItineraryDay[]): string {
-  const trip = activeTrip(state);
-  const zone = trip.timezones?.[0]
-    || (precomputedItinerary || getItinerary(state))[0]?.timezone
-    || '';
-  // Keep HKT as fallback when no trip timezone.
-  if (!zone) return todayYmd('Asia/Hong_Kong');
-
-  // A purchase before/after a trip still belongs to its real local calendar date.
-  // Clamping whole adjacent days silently changed dates in ReceiptEditor and Stats.
-  return todayYmd(zone);
+export function todayForReceipts(state: AppState, itinerary?: ItineraryDay[]): string {
+  // Preserve real calendar dates outside the itinerary, too.
+  return todayYmd(receiptTimeZone(state, itinerary));
 }
 
 // A sparse itinerary must not shrink the budget denominator.

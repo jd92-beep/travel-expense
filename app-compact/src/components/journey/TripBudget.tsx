@@ -4,7 +4,8 @@ import { budgetCurrencies, budgetDisplayCurrency, budgetEntry, budgetRateKey, bu
 import { activeTrip } from '../../domain/trip/normalize';
 import { enqueueChange } from '../../lib/changeJournal';
 import { formatCurrencyAmount } from '../../lib/currency';
-import { getResolvedTripCurrency, todayForReceipts } from '../../lib/domain';
+import { getResolvedTripCurrency, receiptTimeZone } from '../../lib/domain';
+import { useTripDay } from '../../../../contracts/ui/useTripDay';
 import type { AppState, ItineraryDay, Receipt } from '../../lib/types';
 
 type Controls = {
@@ -16,7 +17,7 @@ type Controls = {
 export function useTripBudget(state: AppState, receipts: Receipt[], itinerary: ItineraryDay[]) {
   const trip = activeTrip(state);
   const primary = getResolvedTripCurrency(state, trip);
-  const today = todayForReceipts(state, itinerary);
+  const today = useTripDay(receiptTimeZone(state, itinerary));
   return useMemo(() => {
     const codes = budgetCurrencies(primary, trip.currencies || [], receipts, state);
     const currency = budgetDisplayCurrency(state.displayCurrency, primary, codes);
