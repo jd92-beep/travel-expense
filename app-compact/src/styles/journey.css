@@ -866,7 +866,7 @@ html:root[data-app-theme] .journey-shell .journey-itinerary-heading {
 }
 
 /* Header menus sit above sticky legacy ledger controls, below modal dialogs. */
-html:root[data-app-theme] .journey-shell .journey-topbar { z-index: 1100; }
+html:root[data-app-theme] .journey-shell .journey-topbar { z-index: 1010; }
 html:root[data-app-theme] .journey-shell .journey-sync-slot .sync-status-indicator { position: relative !important; }
 html:root[data-app-theme] .journey-shell .compact-release-notes {
   width: calc(100% - 40px); max-width: 1116px; margin: 20px auto; padding: 20px;

@@ -1040,6 +1040,25 @@ async function findReceiptUuid(supabase: SupabaseClient, tripUuid: string, userI
   return cleanUuid(data?.id) || crypto.randomUUID();
 }
 
+// Read-only comparison. Never ensure a profile, create a trip, or submit
+// the draft as a side effect of opening the conflict review.
+export async function compareSupabaseReceipt(session: Session, state: AppState, receipt: Receipt, signal: AbortSignal): Promise<Receipt> {
+  const supabase = getSupabaseClient(session);
+  const trip = activeTrip(state);
+  const id = cleanUuid(receipt.supabaseId);
+  const tripId = cleanUuid(trip.supabaseId);
+  if (!supabase || !id || !tripId || !isSupabaseConfigured() || !session.user.id ||
+    receipt.tripId !== trip.id || (receipt.ownerId && receipt.ownerId !== session.user.id)) throw new Error('Unavailable receipt');
+  const { data, error } = await withTimeout(supabase.from('receipts').select('*')
+    .eq('id', id).eq('trip_id', tripId).eq('owner_id', session.user.id).is('deleted_at', null)
+    .abortSignal(signal).maybeSingle(), 12_000);
+  const row = data as SupabaseReceiptRow | null;
+  if (signal.aborted || error || !row || row.id !== id || row.trip_id !== tripId || row.owner_id !== session.user.id ||
+    row.deleted_at || !Number.isSafeInteger(row.version) || Number(row.version) < 1 || row.amount == null ||
+    !Number.isFinite(Number(row.amount)) || !row.record_date || typeof row.store !== 'string') throw new Error('Unavailable receipt');
+  return rowToReceiptForTrip(row, state, trip, receipt.id, session.user.id);
+}
+
 export async function upsertSupabaseReceipt(session: Session, state: AppState, receipt: Receipt): Promise<Receipt> {
   const supabase = getSupabaseClient(session);
   if (!supabase) return receipt;

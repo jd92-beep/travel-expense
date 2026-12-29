@@ -2,7 +2,7 @@ import { insertTrip, switchTrip } from '../../../contracts/trip-selection';
 import { budgetSnapshot, hasLargeCost, summarizeExpenses } from '../../../contracts/ledger-budget';
 import { NewTripWizard } from '../../../contracts/ui/NewTripWizard';
 import { SUPPORTED_CURRENCIES } from '../lib/currency';
-import { moneyText } from '../../../contracts/ledger-money';
+import { majorUnits, moneyText } from '../../../contracts/ledger-money';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { 
   CalendarDays, 
@@ -432,8 +432,9 @@ export function Dashboard({
                         <button 
                           type="button" 
                           className="flex-shrink-0 flex items-center text-[#D94132]"
+                          aria-label={'查看 ' + displayStore(r) + ' 收據相片'}
                           onClick={(e) => { e.preventDefault(); e.stopPropagation(); setViewPhoto(r); }} 
-                          style={{ cursor: 'pointer', background: 'none', border: 'none', padding: 0 }}
+                          style={{ cursor: 'pointer', background: 'none', border: 'none', minWidth: 40, minHeight: 40, justifyContent: 'center', padding: 0 }}
                         >
                           <Camera size={14} className="w-4 h-4 text-[#D94132] animate-pulse" />
                         </button>
@@ -690,8 +691,10 @@ export function ReceiptRow({
   state, 
   receipt, 
   onOpen, 
-  onViewPhoto 
-}: { 
+  onViewPhoto, homeUnits, displayDate
+}: {
+  homeUnits?: number | null;
+  displayDate?: string;
   state: AppState; 
   receipt: Receipt; 
   onOpen: (receipt: Receipt) => void; 
@@ -699,7 +702,9 @@ export function ReceiptRow({
 }) {
   const cat = categoryById(receipt.category);
   const persons = getPersons(state);
-  const person = persons.find((p) => p.id === (receipt.personId || persons[0].id)) || persons[0];
+  const payerIds = receipt.payers?.length ? receipt.payers.map(p => p.personId) : [receipt.personId || persons[0]?.id];
+  const memberName = (id?: string) => persons.find(p => p.id === id)?.name || '待核對';
+  const payer = payerIds.map(memberName).join('、');
   const beneficiary = !isRepayment(receipt) && receipt.splitMode === 'private' && receipt.beneficiaryId && receipt.beneficiaryId !== receipt.personId
     ? persons.find((p) => p.id === receipt.beneficiaryId)
     : null;
@@ -712,10 +717,7 @@ export function ReceiptRow({
   return (
     <div 
       className="receipt-row flex items-center justify-between p-4 bg-white border border-slate-100 rounded-2xl mb-3 shadow-sm hover:translate-y-[-1px] transition-all cursor-pointer" 
-      role="button" 
-      tabIndex={0} 
-      onClick={() => onOpen(receipt)} 
-      onKeyDown={(e) => { if (e.key === 'Enter') onOpen(receipt); }}
+      onClick={() => onOpen(receipt)}
     >
       <div className="flex items-center gap-3 min-w-0 flex-1">
         <VisualIcon id={receipt.category as any} size="md" className="shrink-0" />
@@ -723,24 +725,31 @@ export function ReceiptRow({
           <strong className="flex items-center gap-1.5 min-w-0 text-slate-800 font-bold text-[14px] leading-snug">
             <span className="flex items-center gap-1 min-w-0 flex-1 flex-wrap">
               {isRepayment(receipt) && <span className="pill">還款 · 不計開支</span>}
-              {isPendingReceipt(receipt) && <span className="text-[10px] bg-amber-100 text-amber-800 font-bold px-1.5 py-0.5 rounded-md shrink-0">⏳ pending</span>}
+              {isPendingReceipt(receipt) && <span className="text-[10px] bg-amber-100 text-amber-800 font-bold px-1.5 py-0.5 rounded-md shrink-0">待確認</span>}
               {beneficiary && <span className="text-[10px] bg-pink-100 text-pink-800 font-bold px-1.5 py-0.5 rounded-md shrink-0">代付</span>}
-              <span className="line-clamp-2 break-all whitespace-normal">{displayStore(receipt)}</span>
+              <button className="min-w-0 w-full"
+                style={{ display: 'grid', gap: 4, minHeight: 44, textAlign: 'left', background: 'none', border: 0, padding: 0, color: 'inherit', font: 'inherit', whiteSpace: 'normal' }}
+                type="button">
+                <span className="sr-only">開啟紀錄：</span>
+                <span className="line-clamp-2 break-all whitespace-normal">{displayStore(receipt)}</span>
+                <small style={{ color: 'var(--ink)', fontSize: 12, fontWeight: 500, overflowWrap: 'anywhere' }}>
+                  {[displayDate, receipt.time, cat.name, isRepayment(receipt) ? payer + ' → ' + memberName(receipt.beneficiaryId) : payer,
+                    receipt.bookingRef ? '編號 ' + receipt.bookingRef : ''].filter(Boolean).join(' · ')}
+                </small>
+              </button>
             </span>
             {photoSrc && (
               <button 
                 type="button" 
                 className="flex-shrink-0 flex items-center text-[#D94132]"
+                aria-label={'查看 ' + displayStore(receipt) + ' 收據相片'}
                 onClick={(e) => { e.preventDefault(); e.stopPropagation(); onViewPhoto ? onViewPhoto(receipt) : window.open(photoSrc, '_blank', 'noopener,noreferrer'); }} 
-                style={{ cursor: 'pointer', background: 'none', border: 'none', padding: 0 }}
+                style={{ cursor: 'pointer', background: 'none', border: 'none', minWidth: 40, minHeight: 40, justifyContent: 'center', padding: 0 }}
               >
-                <Camera size={14} className="w-4 h-4 text-[#D94132]" />
+                <Camera size={14} className="w-4 h-4 text-[#D94132]" aria-hidden="true" />
               </button>
             )}
           </strong>
-          <small className="text-slate-400 text-xs font-medium line-clamp-2 block mt-0.5 leading-tight whitespace-normal">
-            {[receipt.time, cat.name, person.name, receipt.bookingRef ? `編號 ${receipt.bookingRef}` : ''].filter(Boolean).join(' · ')}
-          </small>
           {mapHref && (
             <a
               className="inline-flex w-fit items-center gap-1 text-[11px] font-bold text-[#18395C] hover:underline"
@@ -757,7 +766,7 @@ export function ReceiptRow({
       </div>
       <span className="amount flex flex-col items-end shrink-0">
         <strong className="text-[15px] font-extrabold text-slate-900">{cash(receipt.total, receipt.currency || receipt.originalCurrency || state.tripCurrency)}</strong>
-        <small className="text-[10px] text-slate-400">{cash(getReceiptHkdAmount(receipt, state), 'HKD')}</small>
+        <small className="text-[10px] text-slate-400">{homeUnits === null ? '港幣待換算' : cash(homeUnits == null ? getReceiptHkdAmount(receipt, state) : majorUnits(homeUnits, 'HKD'), 'HKD')}</small>
       </span>
     </div>
   );

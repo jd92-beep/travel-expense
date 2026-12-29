@@ -1,3 +1,4 @@
+import { isReceiptConflict } from './ledger-conflict';
 import { receiptEditable } from './repayment';
 import { rawReceiptSourceId } from './ledger-merge';
 
@@ -33,6 +34,8 @@ function originalRow<R extends Entry, Q extends Job>(state: Ledger<R, Q>, option
   const { trip, userId } = options;
   const matches = state.receipts.filter(row => row.id === expected.id);
   const current = matches[0];
+  // Editing or deleting the local form is not resolution of a 40001.
+  if (state.syncQueue?.some(q => q.entityId === expected.id && isReceiptConflict(q))) return;
   if (matches.length !== 1 || current.deletedAt || !receiptEditable(current, trip, userId)
     || (!current.tripId && (state.trips?.length || 0) > 1)) return;
   // Opening an editor is not a lock. A later pull, delete or change of owner

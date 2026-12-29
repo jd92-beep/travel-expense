@@ -25,7 +25,7 @@ import { TAB_MANIFEST, tabDirection } from './lib/tabs';
 import { DEFAULT_STATE, isBoss } from './lib/constants';
 import { AuthGate } from './security/AuthGate';
 import { appRatePatchFromSnapshot, fetchLiveCurrencySnapshot, loadCurrencySnapshot, usableSnapshot, type CurrencySnapshot } from './lib/currency';
-import { acceptSupabaseTripInvite, hasSupabaseSession, useSupabaseAuth } from './lib/supabase';
+import { acceptSupabaseTripInvite, compareSupabaseReceipt, hasSupabaseSession, useSupabaseAuth } from './lib/supabase';
 import { SupabaseGate } from './security/SupabaseGate';
 import { clearIndexedState } from './storage/indexedDb';
 import type { WelcomeGuideResult } from './components/WelcomeGuidePopup';
@@ -127,7 +127,7 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
   const isCloudSyncActive = hasSupabaseSession(effectiveSupabaseSession);
   const userEmail = effectiveSupabaseSession?.user?.email || null;
   const cloudAccountId = effectiveSupabaseSession?.user?.id || '';
-  const { state, setState, updateState, upsertReceipt, appendReceipts, deleteReceipt, resetLocal, flushPersist, setClearingDevice, isStorageReady, readFailed, retryLoad, saveProblem, retrySave } = useAppState(isCloudSyncActive, storageScope, userEmail, cloudAccountId);
+  const { state, setState, updateState, upsertReceipt, appendReceipts, deleteReceipt, resolveReceipt, resetLocal, flushPersist, setClearingDevice, isStorageReady, readFailed, retryLoad, saveProblem, retrySave } = useAppState(isCloudSyncActive, storageScope, userEmail, cloudAccountId);
 
   useEffect(() => {
     const session = supabaseAuth.session;
@@ -467,13 +467,14 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
               {safeTab === 'timeline' && <Timeline selectedDate={selectedPlannerDate} onSelectDate={selectPlannerDate} key={`${storageScope}:${scanTripId}`} state={state} setState={setState} scope={storageScope} plannerView={plannerView} onPlannerView={setPlannerView} onExpenses={openItineraryExpenses} />}
               {safeTab === 'history' && (
                 <History
+                  key={JSON.stringify([storageScope, activeTrip(state).id, state.tripAccessRevision])}
                   currentUserId={cloudAccountId}
                   state={state}
-                  setState={setState}
+                  onResolve={resolveReceipt}
+                  onCompare={supabaseAuth.configured && effectiveSupabaseSession
+                    ? (row, signal) => compareSupabaseReceipt(effectiveSupabaseSession, state, row, signal)
+                    : undefined}
                   onOpen={setEditing}
-                  onConfirmPending={(receipt) => {
-                    if (!upsertReceipt({ ...receipt, store: receipt.store.replace(/^⏳\s*/, '') }, receipt)) staleEntry();
-                  }}
                   onFlushPersist={flushPersist}
                 />
               )}

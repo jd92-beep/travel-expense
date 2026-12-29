@@ -48,7 +48,7 @@ test('Click camera icon in record tab and display receipt image modal', async ({
   await expect(page.getByText('Test Camera Receipt')).toBeVisible();
 
   // 點擊相機 icon 📷
-  const cameraBtn = page.locator('.receipt-row').filter({ hasText: 'Test Camera Receipt' }).locator('button');
+  const cameraBtn = page.locator('.receipt-row').filter({ hasText: 'Test Camera Receipt' }).getByRole('button', { name: '查看 Test Camera Receipt 收據相片' });
   await expect(cameraBtn).toBeVisible();
   await cameraBtn.click();
 

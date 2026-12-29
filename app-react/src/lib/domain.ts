@@ -1,3 +1,4 @@
+import { isAwaiting, merchantName } from '../../../contracts/settlement';
 import { validateDays } from '../../../contracts/itinerary-input';
 import { currencyOfTrip } from '../../../contracts/trip-currency';
 import { getReceiptHkdAmount, getReceiptTripAmount, perHkdForCurrency } from '../../../contracts/ledger-currency';
@@ -140,11 +141,11 @@ export function getPersons(state: AppState): Person[] {
 }
 
 export function displayStore(receipt: Receipt): string {
-  return receipt.store?.startsWith('⏳ ') ? receipt.store.slice(2) : receipt.store || '';
+  return isAwaiting(receipt) ? merchantName(receipt.store) : receipt.store || '';
 }
 
 export function isPendingReceipt(receipt: Receipt): boolean {
-  return receipt.store?.startsWith('⏳ ') || false;
+  return isAwaiting(receipt);
 }
 
 export function hkd(jpy: number, state: AppState): number {

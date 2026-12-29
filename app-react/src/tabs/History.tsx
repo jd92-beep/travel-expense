@@ -1,3 +1,7 @@
+import { ConflictDesk, type ReviewActions } from '../../../contracts/ui/ConflictDesk';
+import { getPersons, getResolvedTripCurrency } from '../lib/domain';
+import { historySubtotal } from '../../../contracts/ledger-history';
+import { PendingReview, useHistoryDesk } from '../../../contracts/ui/HistoryTools';
 import { receiptEditable } from '../../../contracts/repayment';
 import { switchTrip } from '../../../contracts/trip-selection';
 import { useMemo, useState } from 'react';
@@ -5,8 +9,8 @@ import { ChevronDown, RefreshCw, Search, X } from 'lucide-react';
 import { Reveal, Toast } from '../components/ui';
 import { activeTrip, scopedReceiptsForTrip } from '../domain/trip/normalize';
 import { hasCredentialBrokerSession } from '../lib/credentialBroker';
-import { CATEGORIES } from '../lib/constants';
-import type { AppState, CategoryId, Receipt, TripProfile } from '../lib/types';
+import { CATEGORIES, PAYMENTS } from '../lib/constants';
+import type { AppState, Receipt, SyncQueueItem } from '../lib/types';
 import { MagicCard } from '../components/ui/magic-card';
 import { ShineBorder } from '../components/ui/shine-border';
 import { GlareHover } from '../components/ui/glare-hover';
@@ -16,56 +20,33 @@ import { ReceiptPhotoModal } from '../components/ReceiptPhotoModal';
 export function History({
   currentUserId,
   state,
-  setState,
+  onCompare,
+  onResolve,
   updateState,
-  onImport,
-  onHydrate,
   onOpen,
-  onConfirmPending,
   onPull,
   cloudSyncAvailable = false,
-}: {
+}: ReviewActions<Receipt, SyncQueueItem> & {
   state: AppState;
-  setState?: React.Dispatch<React.SetStateAction<AppState>>;
   updateState?: (patch: Partial<AppState>) => void;
-  onImport: (receipts: Receipt[]) => void;
-  onHydrate?: (receipts: Receipt[], trips: TripProfile[]) => void;
   onOpen: (receipt: Receipt) => void;
   currentUserId?: string;
-  onConfirmPending: (receipt: Receipt) => void;
   onPull?: () => Promise<void>;
   cloudSyncAvailable?: boolean;
 }) {
-  const [query, setQuery] = useState('');
-  const [category, setCategory] = useState<'all' | CategoryId>('all');
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
-  const [viewPhoto, setViewPhoto] = useState<Receipt | null>(null);
+  const [photoId, setPhotoId] = useState('');
   const [isTitleDropdownOpen, setIsTitleDropdownOpen] = useState(false);
   const [isActionDropdownOpen, setIsActionDropdownOpen] = useState(false);
   
-  const trip = activeTrip(state);
-  const receipts = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return scopedReceiptsForTrip(state, trip)
-      .filter((r) => category === 'all' || r.category === category)
-      .filter((r) => !q || [r.store, r.note, r.itemsText, r.region, r.bookingRef, r.address].some((v) => String(v || '').toLowerCase().includes(q)))
-      .sort((a, b) => {
-        const dateA = a.date || '0000-00-00';
-        const dateB = b.date || '0000-00-00';
-        const dateDiff = dateB.localeCompare(dateA);
-        if (dateDiff !== 0) return dateDiff;
-        
-        const timeA = a.time || '00:00';
-        const timeB = b.time || '00:00';
-        return timeB.localeCompare(timeA);
-      });
-  }, [state.receipts, query, category, trip.id]);
-  const groups = receipts.reduce<Record<string, Receipt[]>>((acc, r) => {
-    (acc[r.date] ||= []).push(r);
-    return acc;
-  }, {});
-  const pending = scopedReceiptsForTrip(state, trip).filter((r) => r.store?.startsWith('⏳ '));
+  const trip = useMemo(() => activeTrip(state), [state]);
+  const tripReceipts = useMemo(() => scopedReceiptsForTrip(state, trip), [state, trip]);
+  const resolvedTripCurrency = getResolvedTripCurrency(state, trip);
+  const people = useMemo(() => getPersons(state), [state]);
+  const desk = useHistoryDesk(tripReceipts, state, resolvedTripCurrency, people, CATEGORIES, PAYMENTS);
+  const { groups, query, setQuery, category, setCategory, firstPending } = desk;
+  const viewPhoto = photoId && tripReceipts.find(r => r.id === photoId);
   const handleSwitchTrip = (tripId: string) => {
     if (!updateState) return;
     const selection = switchTrip(state, tripId);
@@ -84,7 +65,7 @@ export function History({
         setStatus(`${mode === 'auto' ? '已自動' : '已'}從雲端同步。`);
       }
     } catch (error) {
-      setStatus(`雲端 pull 失敗：${error instanceof Error ? error.message : String(error)}`);
+      setStatus('同步失敗，請檢查連線及登入狀態後再試。');
     } finally {
       setBusy(false);
     }
@@ -216,40 +197,38 @@ export function History({
           </div>
         </MagicCard>
       {status && <Toast tone={/失敗|未連線/i.test(status) ? 'warning' : 'success'}>{status}</Toast>}
-      {pending.length > 0 && (
-        <div className="card">
-          <div className="section-head">
-            <h2>Email 待確認</h2>
-            <span className="pill hot">{pending.length} 筆</span>
-          </div>
-          {pending.map((r) => (
-            <div className="pending-row" key={r.id}>
-              <span>{r.store.replace(/^⏳\s*/, '')}</span>
-              <button className="secondary" type="button" disabled={!receiptEditable(r, trip, currentUserId)} onClick={() => onConfirmPending(r)}>確認</button>
-            </div>
-          ))}
-        </div>
-      )}
       <div className="filters history-filters">
         <label className="search-field">
           <Search size={16} />
-          <input placeholder="搜尋店名 / 備註 / 地區" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input type="search" aria-label="搜尋紀錄" placeholder="搜尋店名 / 備註 / 地區" value={query} onChange={(e) => setQuery(e.target.value)} />
         </label>
-        <select value={category} onChange={(e) => setCategory(e.target.value as 'all' | CategoryId)}>
+        <select aria-label="篩選類別" value={category} onChange={(e) => setCategory(e.target.value)}>
           <option value="all">全部類別</option>
           {CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
       </div>
-      {Object.keys(groups).length === 0 && <p className="empty card">未有紀錄</p>}
-      {Object.entries(groups).sort((a, b) => b[0].localeCompare(a[0])).map(([date, items], groupIdx) => (
+      <div className="history-chip-rail">{desk.toggle}</div>
+      {desk.details}
+      <ConflictDesk rows={tripReceipts} queue={state.syncQueue} trip={trip} currentUserId={currentUserId}
+        onCompare={onCompare} onResolve={onResolve} onOpen={onOpen}
+        labels={{ people, categories: CATEGORIES, payments: PAYMENTS, currency: resolvedTripCurrency }} />
+      {firstPending && <PendingReview receipt={firstPending} count={desk.pending} currency={resolvedTripCurrency}
+        editable={receiptEditable(firstPending, trip, currentUserId)} onOpen={onOpen} />}
+      {!groups.length && !desk.invalidRange && (
+        <div className="empty card" role="status">
+          {tripReceipts.length ? '沒有符合搜尋或篩選條件的紀錄。' : '未有紀錄'}
+        </div>
+      )}
+      {groups.map(({ day: date, rows, size, totals }, groupIdx) => (
         <Reveal key={date} className="history-date-reveal" delay={Math.min(0.16, groupIdx * 0.018)}>
         <details className="card history-expandable-group" open>
           <summary className="section-head history-expandable-summary">
-            <h2>{date}</h2>
-            <span className="pill">{items.length} 筆</span>
+            <div><h2>{desk.flat ? desk.orderLabel : date || '未設定日期'}</h2>
+            <small className="history-date-total">{historySubtotal(totals, resolvedTripCurrency)}</small></div>
+            <span className="pill">{size} 筆</span>
           </summary>
           <div className="history-record-stack">
-            {items.map((r) => (
+            {rows.map(({ row: r, home, day }) => (
               <GlareHover
                 key={r.id}
                 className="history-record-glare"
@@ -259,17 +238,17 @@ export function History({
                 width="100%"
                 playOnce
               >
-                <ReceiptRow state={state} receipt={r} onOpen={onOpen} onViewPhoto={setViewPhoto} />
+                <ReceiptRow state={state} receipt={r} onOpen={onOpen} onViewPhoto={entry => setPhotoId(entry.id)} homeUnits={home} displayDate={desk.flat ? day || '未設定日期' : undefined} />
               </GlareHover>
             ))}
+            {size > rows.length && <p className="history-page-hint">已顯示 {rows.length} / {size} 筆，小計包括未展開的紀錄。</p>}
           </div>
         </details>
         </Reveal>
       ))}
+      {desk.more}
       </div>
-      {viewPhoto && <ReceiptPhotoModal receipt={viewPhoto} onClose={() => setViewPhoto(null)} />}
+      {viewPhoto && <ReceiptPhotoModal receipt={viewPhoto} onClose={() => setPhotoId('')} />}
     </section>
   );
 }
-
-// ReceiptPhotoModal removed - imported from shared components instead

@@ -1,3 +1,4 @@
+import { isReceiptConflict } from '../../../contracts/ledger-conflict';
 import { activeTrip } from '../domain/trip/normalize';
 import { privateEligible as canBePrivateReceipt } from '../../../contracts/repayment';
 import { perHkdForCurrency, receiptHkd } from '../../../contracts/ledger-currency';
@@ -5,7 +6,7 @@ import { useModalAccessibility } from '../../../contracts/ui/useModalAccessibili
 import { useModalOpenClass } from '../../../contracts/ui/useModalOpenClass';
 import { AllocationFields, useAllocation } from '../../../contracts/ui/AllocationFields';
 import { PaymentEditor } from '../../../contracts/ui/PaymentEditor';
-import { isRepayment } from '../../../contracts/settlement';
+import { isAwaiting, isRepayment, merchantName } from '../../../contracts/settlement';
 import { receiptEditable } from '../../../contracts/repayment';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CATEGORIES, PAYMENTS } from '../lib/constants';
@@ -42,7 +43,8 @@ export function ReceiptEditor(props: EditorProps) {
   const { state, receipt, currentUserId, onCancel, onSave, onDelete } = props;
   const trip = activeTrip(state);
   const current = receipt && state.receipts.find(r => r.id === receipt.id);
-  const readOnly = !receiptEditable(receipt, trip, currentUserId) || !receiptEditable(current, trip, currentUserId);
+  const conflicted = !!current && state.syncQueue?.some(q => q.entityId === current.id && isReceiptConflict(q));
+  const readOnly = !!conflicted || !receiptEditable(receipt, trip, currentUserId) || !receiptEditable(current, trip, currentUserId);
   if (receipt && isRepayment(receipt)) {
     const currency = receipt.currency || receipt.originalCurrency || state.tripCurrency;
     const rate = receipt.exchangeRate && receipt.exchangeRate > 0 ? receipt.exchangeRate : perHkdForCurrency(state, currency);
@@ -50,7 +52,7 @@ export function ReceiptEditor(props: EditorProps) {
       readOnly={readOnly || !current} onCancel={onCancel} onSave={patch => onSave({ ...receipt, ...patch })}
       onDelete={onDelete && current ? () => onDelete(receipt) : undefined} />;
   }
-  return <ExpenseEditor key={receipt?.id ?? 'new'} {...props} readOnly={readOnly} />;
+  return <ExpenseEditor key={receipt?.id ?? 'new'} {...props} readOnly={readOnly} conflicted={conflicted} />;
 }
 
 function ExpenseEditor({
@@ -59,12 +61,14 @@ function ExpenseEditor({
   captureIssue,
   onCancel,
   readOnly,
+  conflicted,
   onSave,
   onDelete,
   onAddToItinerary,
-}: EditorProps & { readOnly: boolean }) {
+}: EditorProps & { readOnly: boolean; conflicted?: boolean }) {
   const persons = useMemo(() => getPersons(state), [state]);
   const first = persons[0] || { id: '', name: '' };
+  const reviewing = isAwaiting(receipt);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [photoError, setPhotoError] = useState('');
   const photoRevision = useRef(0);
@@ -72,7 +76,9 @@ function ExpenseEditor({
   const mountedRef = useRef(true);
   const [viewPhoto, setViewPhoto] = useState<Receipt | null>(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-  const [draft, setDraft] = useState<Receipt>(() => receipt || {
+  const [draft, setDraft] = useState<Receipt>(() => receipt ? {
+    ...receipt, store: reviewing ? merchantName(receipt.store) : receipt.store,
+  } : {
     id: newId(),
     tripId: activeTrip(state).id,
     tripLinkSource: 'explicit',
@@ -145,10 +151,16 @@ function ExpenseEditor({
     <div ref={editorRef} className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="receipt-editor-title">
       <form
         className="modal sheet sticky-ledger-sheet"
+        onKeyDown={event => {
+          // Enter in a field is not consent to post a pending receipt.
+          if (reviewing && event.key === 'Enter' && !event.nativeEvent.isComposing && event.target instanceof HTMLInputElement) {
+            event.preventDefault();
+          }
+        }}
         onSubmit={(event) => {
           event.preventDefault();
           const total = parsedTotal;
-          if (readOnly || photoBusy) return;
+          if (readOnly || photoBusy || (reviewing && !merchantName(draft.store))) return;
           const originalAmount = validAmount(originalText);
           if (total == null || originalAmount == null) {
             alert(`金額必須係 0 至 ${MAX_RECEIPT_AMOUNT.toLocaleString()} 之間嘅有效數字`);
@@ -170,7 +182,7 @@ function ExpenseEditor({
             hkdAmount: !currencyChanged && total === receipt?.total ? receipt?.hkdAmount
               : editCurrencyCode === 'HKD' ? total : receiptHkd(total, rate),
             visibility: privacyEligible && draft.visibility === 'private' ? 'private' : undefined,
-            store: draft.store.trim() || '未命名',
+            store: reviewing ? merchantName(draft.store) : draft.store.trim() || '未命名',
             total,
             originalAmount,
             originalCurrency: draft.originalCurrency || draft.currency || state.tripCurrency,
@@ -181,16 +193,20 @@ function ExpenseEditor({
         }}
       >
         <div className="modal-head">
-          <h2 id="receipt-editor-title">{receipt ? '編輯紀錄' : '手動記一筆'}</h2>
+          <h2 id="receipt-editor-title">{reviewing ? '核對郵件收據' : receipt ? '編輯紀錄' : '手動記一筆'}</h2>
           <button type="button" className="icon-btn" aria-label="關閉記帳視窗" onClick={onCancel}>×</button>
         </div>
 
-        {readOnly && <p className="muted" role="status">只可檢視：僅建立者可編輯或刪除此紀錄。</p>}
+        {readOnly && !conflicted && <p className="muted" role="status">只可檢視：僅建立者可編輯或刪除此紀錄。</p>}
         <div className="expense-editor-scroll">
+        {conflicted && <p className="receipt-review-note field-hint" role="status">本機同雲端版本唔一致。請關閉視窗，喺紀錄頁比較兩個版本後再修改。</p>}
+        {reviewing && <p className="receipt-review-note field-hint" role="status">
+          {readOnly ? '呢筆收據尚未入帳。' : '尚未入帳。請核對店名、日期、金額、貨幣同付款人；確認後先計入開支。'}
+        </p>}
         {captureIssue && <p className="muted field-hint" role="status">{captureIssue}</p>}
         <fieldset disabled={readOnly} className="expense-editor-fields">
         <label>店名 / 項目
-          <input value={draft.store} onChange={(e) => set('store', e.target.value)} data-modal-initial-focus />
+          <input value={draft.store} required={reviewing} onChange={(e) => set('store', e.target.value)} data-modal-initial-focus />
         </label>
         <div className="form-grid">
           <label>日期
@@ -305,7 +321,7 @@ function ExpenseEditor({
           {((draft.photoThumb || draft.photoUrl) || onAddToItinerary) && (
             <div className="photo-secondary-actions">
               {(draft.photoThumb || draft.photoUrl) && <button type="button" className="danger" disabled={photoBusy} onClick={() => setDraft((d) => ({ ...d, photoThumb: '', photoUrl: '', _photoSyncedToNotion: false, notionFileUploadId: undefined, _photoBodyBlockAdded: false }))}>刪除相片</button>}
-              {onAddToItinerary && <button type="button" className="secondary" onClick={() => {
+              {!reviewing && onAddToItinerary && <button type="button" className="secondary" onClick={() => {
                 const total = parsedTotal;
                 if (total == null) {
                   alert(`金額必須係 0 至 ${MAX_RECEIPT_AMOUNT.toLocaleString()} 之間嘅有效數字`);
@@ -324,7 +340,7 @@ function ExpenseEditor({
             {receipt && onDelete && !readOnly ? <button type="button" className="danger" onClick={() => setShowDeleteConfirm(true)}>刪除</button> : null}
           </div>
           <div className="receipt-final-actions">
-            {!readOnly && <button type="submit" disabled={photoBusy} className="primary">儲存</button>}
+            {!readOnly && <button type="submit" disabled={photoBusy || (reviewing && !merchantName(draft.store))} className="primary">{reviewing ? '確認入帳' : '儲存'}</button>}
             <button type="button" className="secondary" onClick={onCancel}>取消</button>
           </div>
         </div>

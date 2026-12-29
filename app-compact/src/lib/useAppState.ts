@@ -222,7 +222,7 @@ export function useAppState(syncAvailable = false, storageScope = 'local', userE
     });
   }, [syncAvailable, storageScope, userEmail, commitState]);
 
-  const { upsertReceipt, appendReceipts, deleteReceipt } = useReceiptWrites<Receipt, SyncQueueItem, AppState>(
+  const { upsertReceipt, appendReceipts, deleteReceipt, resolveReceipt } = useReceiptWrites<Receipt, SyncQueueItem, AppState>(
     state, commitState, flushSync, {
       trip: activeTrip(state), userId, connected: syncAvailable || hasCredentialBrokerSession(state),
       stamp: (row, queued) => stampReceiptForTrip(state, { ...row, syncStatus: queued ? 'queued' : 'local' }),
@@ -248,6 +248,7 @@ export function useAppState(syncAvailable = false, storageScope = 'local', userE
     upsertReceipt,
     appendReceipts,
     deleteReceipt,
+    resolveReceipt,
     resetLocal,
     ...writer,
     readFailed,

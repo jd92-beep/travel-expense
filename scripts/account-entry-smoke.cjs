@@ -22,7 +22,7 @@ exports.accountEntry = function accountEntry(test, expect, base) {
   const button = (parent, name) => parent.getByRole('button', { name, exact: true });
   const state = page => page.evaluate(k => JSON.parse(localStorage.getItem(k) || '{}'), key);
 
-  async function harness(page, { signedIn, empty, outcome, legacy } = {}) {
+  async function harness(page, { signedIn, empty, outcome, legacy, ledger } = {}) {
     const history = { accept: [], auth: [], writes: [], errors: [], ready: true, outcome };
     let joined = false;
     const d = '2026-08-01';
@@ -98,13 +98,15 @@ exports.accountEntry = function accountEntry(test, expect, base) {
       localStorage.setItem(seed.key, JSON.stringify({
         activeTripId: trip.id, trips: [trip], persons: [{ id: 'prior-guest', name: 'Ann', emoji: 'A', color: '#123456' }],
         shareRatios: { 'prior-guest': 3 }, receipts: [], rateMode: 'fixed', autoSync: false, lastTab: 'dashboard',
+        ...seed.ledger,
       }));
-    }, { auth: authKey, session: session(), signedIn, old: oldKey, legacy, empty, first, key, d });
+    }, { auth: authKey, session: session(), signedIn, old: oldKey, legacy, empty, first, key, d, ledger });
     return history;
   }
 
   test.describe('Supabase account entry', () => {
     test.skip(process.env.VITE_SUPABASE_URL !== origin, 'Synthetic Supabase fixture only.');
+    require('./history-review-smoke.cjs').reviewConflicts(test, expect, { harness, uid, first, origin, state, base });
     test('keyboard, password visibility and sign-in errors never disclose provider diagnostics', async ({ page }, info) => {
       const log = await harness(page, { outcome: 'invalid' });
       await page.goto(base);

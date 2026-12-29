@@ -1,6 +1,7 @@
+import { isReceiptConflict } from '../../../contracts/ledger-conflict';
 import { AllocationFields, useAllocation } from '../../../contracts/ui/AllocationFields';
 import { PaymentEditor } from '../../../contracts/ui/PaymentEditor';
-import { isRepayment } from '../../../contracts/settlement';
+import { isAwaiting, isRepayment, merchantName } from '../../../contracts/settlement';
 import { receiptEditable } from '../../../contracts/repayment';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
@@ -143,7 +144,8 @@ export function ReceiptEditor(props: EditorProps) {
   const { state, receipt, currentUserId, onCancel, onSave, onDelete } = props;
   const trip = activeTrip(state);
   const current = receipt && state.receipts.find(r => r.id === receipt.id);
-  const readOnly = !receiptEditable(receipt, trip, currentUserId) || !receiptEditable(current, trip, currentUserId);
+  const conflicted = !!current && state.syncQueue?.some(q => q.entityId === current.id && isReceiptConflict(q));
+  const readOnly = !!conflicted || !receiptEditable(receipt, trip, currentUserId) || !receiptEditable(current, trip, currentUserId);
   if (receipt && isRepayment(receipt)) {
     const currency = receipt.currency || receipt.originalCurrency || state.tripCurrency;
     const rate = receipt.exchangeRate && receipt.exchangeRate > 0 ? receipt.exchangeRate : perHkdForCurrency(state, currency);
@@ -151,7 +153,7 @@ export function ReceiptEditor(props: EditorProps) {
       readOnly={readOnly || !current} onCancel={onCancel} onSave={patch => onSave({ ...receipt, ...patch })}
       onDelete={onDelete && current ? () => onDelete(receipt) : undefined} />;
   }
-  return <ExpenseEditor key={receipt?.id ?? 'new'} {...props} readOnly={readOnly} />;
+  return <ExpenseEditor key={receipt?.id ?? 'new'} {...props} readOnly={readOnly} conflicted={conflicted} />;
 }
 
 function ExpenseEditor({
@@ -164,19 +166,21 @@ function ExpenseEditor({
   onDelete,
   onAddToItinerary,
   readOnly,
+  conflicted,
   currentUserId,
-}: EditorProps & { readOnly: boolean }) {
+}: EditorProps & { readOnly: boolean; conflicted?: boolean }) {
   const persons = useMemo(() => getPersons(state), [state]);
   const first = persons[0] || { id: '', name: '' };
   const itinerary = useMemo(() => getItinerary(state), [state]);
   // Viewers on a shared trip are read-only — they can't save or delete receipts (RLS enforces
   // this server-side; this prevents a confusing failed write on the client).
   const viewerReadOnly = activeTrip(state).sharing?.role === 'viewer';
-  const foreignOwned = readOnly && !viewerReadOnly;
+  const foreignOwned = readOnly && !viewerReadOnly && !conflicted;
   const ownerLabel = receipt?.createdByLabel && receipt.createdByLabel !== 'You'
     ? receipt.createdByLabel
     : '旅伴';
   const currencyForDate = (date?: string) => receiptCurrencyForDate(state, date, itinerary);
+  const reviewing = isAwaiting(receipt);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [photoError, setPhotoError] = useState('');
   const photoRevision = useRef(0);
@@ -196,6 +200,7 @@ function ExpenseEditor({
   useModalOpenClass(true);
   const createDraft = (): Receipt => receipt ? {
     ...receipt,
+    store: reviewing ? merchantName(receipt.store) : receipt.store,
     // New OCR/manual drafts belong to the trip where they were opened; legacy rows keep their fallback.
     ...(!receipt.tripId && !state.receipts.some((r) => r.id === receipt.id)
       ? { tripId: activeTrip(state).id, tripLinkSource: 'explicit' as const } : {}),
@@ -373,9 +378,15 @@ function ExpenseEditor({
       <form
         className="modal sheet receipt-editor-sheet"
         onClick={(event) => event.stopPropagation()}
+        onKeyDown={event => {
+          // Enter in a field is not consent to post a pending receipt.
+          if (reviewing && event.key === 'Enter' && !event.nativeEvent.isComposing && event.target instanceof HTMLInputElement) {
+            event.preventDefault();
+          }
+        }}
         onSubmit={(event) => {
           event.preventDefault();
-          if (readOnly || photoBusy) return;
+          if (readOnly || photoBusy || (reviewing && !merchantName(draft.store))) return;
           const total = validateDraft();
           if (total == null) return;
           // A filled 加新品項 row the user never confirmed with ＋ still counts.
@@ -407,7 +418,7 @@ function ExpenseEditor({
           onSave({
             ...draft,
             ...allocation.result.fields,
-            store: draft.store.trim() || '未命名',
+            store: reviewing ? merchantName(draft.store) : draft.store.trim() || '未命名',
             total,
             originalAmount: keepOriginalAmount && receipt ? Number(receipt.originalAmount) : total,
             originalCurrency: nextOriginalCurrency,
@@ -442,17 +453,21 @@ function ExpenseEditor({
         }}
       >
         <div className="modal-head">
-          <h2 id="receipt-editor-title">{receipt ? (foreignOwned ? '旅伴紀錄' : '編輯紀錄') : '手動記一筆'}</h2>
+          <h2 id="receipt-editor-title">{reviewing ? '核對郵件收據' : receipt ? (foreignOwned ? '旅伴紀錄' : '編輯紀錄') : '手動記一筆'}</h2>
           <button type="button" className="icon-btn" aria-label="關閉記帳視窗" onClick={onCancel}>×</button>
         </div>
         <div className="receipt-editor-fields">
+        {conflicted && <p className="receipt-review-note field-hint" role="status">本機同雲端版本唔一致。請關閉視窗，喺紀錄頁比較兩個版本後再修改。</p>}
+        {reviewing && <p className="receipt-review-note field-hint" role="status">
+          {readOnly ? '呢筆收據尚未入帳。' : '尚未入帳。請核對店名、日期、金額、貨幣同付款人；確認後先計入開支。'}
+        </p>}
         {captureIssue && <p className="muted field-hint" role="status">{captureIssue}</p>}
         {foreignOwned && (
           <p className="muted field-hint" style={{ margin: '0 0 8px' }}>👤 呢筆由 {ownerLabel} 記錄，全團可見，僅建立者可修改或刪除。</p>
         )}
 
         <label>店名 / 項目
-          <input data-modal-initial-focus={startInCalculator && window.matchMedia('(pointer: coarse)').matches ? undefined : true} value={draft.store} onChange={(e) => set('store', e.target.value)} disabled={readOnly} />
+          <input data-modal-initial-focus={startInCalculator && window.matchMedia('(pointer: coarse)').matches ? undefined : true} value={draft.store} required={reviewing} onChange={(e) => set('store', e.target.value)} disabled={readOnly} />
         </label>
         {import.meta.env.VITE_GOOGLE_MAPS_MCP === '1' && !readOnly && currentUserId && (
           <ReceiptPlaceMatch
@@ -680,7 +695,7 @@ function ExpenseEditor({
               notionFileUploadId: undefined,
             }))}>刪除相片</button>}
             {!readOnly && <button type="button" className="secondary" disabled={photoBusy} onClick={() => photoRef.current?.click()}>加入 / 更換收據相</button>}
-            {onAddToItinerary && !readOnly && <button type="button" disabled={photoBusy} className="secondary" onClick={() => {
+            {!reviewing && onAddToItinerary && !readOnly && <button type="button" disabled={photoBusy} className="secondary" onClick={() => {
               const total = validateDraft();
               if (total == null) return;
               onAddToItinerary({ ...draft, store: draft.store.trim() || '未命名', total });
@@ -694,8 +709,8 @@ function ExpenseEditor({
             : null}
           <div className="receipt-final-actions">
             {readOnly
-              ? <span className="muted" style={{ fontSize: '12px', alignSelf: 'center' }}>{viewerReadOnly ? '只可檢視（Viewer 權限）' : `由 ${ownerLabel} 記錄 · 只有建立者可以修改或刪除`}</span>
-              : <button type="submit" disabled={photoBusy} className="primary">儲存</button>}
+              ? <span className="muted" style={{ fontSize: '12px', alignSelf: 'center' }}>{conflicted ? '版本衝突 · 只可檢視' : viewerReadOnly ? '只可檢視（Viewer 權限）' : `由 ${ownerLabel} 記錄 · 只有建立者可以修改或刪除`}</span>
+              : <button type="submit" disabled={photoBusy || (reviewing && !merchantName(draft.store))} className="primary">{reviewing ? '確認入帳' : '儲存'}</button>}
             <button type="button" className="secondary" onClick={onCancel}>取消</button>
           </div>
         </div>

@@ -339,7 +339,28 @@ test('History search, filter, pending, edit, delete, and safe pull', async ({ pa
   await expect(page.locator('.receipt-row').filter({ hasText: 'M7 Train' })).toHaveCount(0);
   await page.locator('.history-filters select').selectOption('all');
 
-  await page.getByRole('button', { name: '查看並確認', exact: true }).click();
+  const beforeReview = () => page.evaluate(() => JSON.parse(localStorage.getItem('boss-japan-tracker')).receipts.find(r => r.id === 'm7_pending'));
+  const prior = await beforeReview();
+  const startReview = page.getByRole('button', { name: '查看並確認', exact: true });
+  await startReview.click();
+  const preview = page.getByRole('dialog', { name: '核對郵件收據' });
+  await expect(preview).toContainText('尚未入帳');
+  const store = preview.getByLabel('店名 / 項目');
+  await expect(store).toHaveValue('M7 Pending');
+  await store.fill('Not yet posted');
+  await store.press('Enter');
+  await expect(preview).toBeVisible();
+  await preview.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(startReview).toBeVisible();
+  expect(await beforeReview()).toEqual(prior);
+  await startReview.click();
+  await expect(store).toHaveValue('M7 Pending');
+  await store.fill('   ');
+  await expect(preview.getByRole('button', { name: '確認入帳' })).toBeDisabled();
+  await store.fill('M7 Pending checked');
+  await preview.getByRole('button', { name: '確認入帳' }).click();
+  await expect(preview).toBeHidden();
+  await expect.poll(beforeReview).toMatchObject({ id: prior.id, sourceId: prior.sourceId, total: prior.total, store: 'M7 Pending checked' });
   await expect(page.locator('.history-pending-banner')).toBeHidden();
   await expect(page.locator('.receipt-row').filter({ hasText: 'M7 Pending' })).toHaveCount(1);
 
@@ -473,7 +494,7 @@ test('History keeps itinerary review shortcuts removed without hiding records', 
   expect(metrics.shortcutCount).toBe(0);
 });
 
-test('History offline conflict resolver reviews and resolves local/cloud receipt conflicts safely', async ({ page }) => {
+test('History cannot claim a cloud resolution or resubmit a conflict without the actual cloud version', async ({ page }) => {
   await page.route('**/secrets.local.js', async (route) => route.fulfill({
     status: 200,
     contentType: 'application/javascript',
@@ -555,30 +576,16 @@ test('History offline conflict resolver reviews and resolves local/cloud receipt
   await localConflict.getByRole('button', { name: '查看衝突' }).click();
   await expect(page.getByRole('dialog', { name: '編輯紀錄' })).toBeVisible();
   await expect(page.getByLabel('店名 / 項目')).toHaveValue('Offline Noodles');
+  await expect(page.getByLabel('店名 / 項目')).toBeDisabled();
+  await expect(page.getByRole('dialog').getByRole('button', { name: /儲存|刪除$/ })).toHaveCount(0);
   await page.getByRole('dialog', { name: '編輯紀錄' }).getByRole('button', { name: '取消' }).click();
 
-  await localConflict.getByRole('button', { name: '保留本機版本' }).click();
-  await expect(resolver).toContainText('1 筆');
-  await expect(resolver).not.toContainText('Offline Noodles');
-  const keepLocalState = await page.evaluate(() => JSON.parse(localStorage.getItem('boss-japan-tracker')));
-  const keptLocalReceipt = keepLocalState.receipts.find((receipt) => receipt.id === 'conflict_local');
-  const keptLocalQueue = keepLocalState.syncQueue.find((item) => item.id === 'queue_conflict_local');
-  expect(keptLocalReceipt.syncStatus).toBe('queued');
-  expect(keptLocalReceipt.version).toBe(9);
-  expect(keepLocalState.syncQueue.find((item) => item.id === 'unrelated_trip_conflict').status).toBe('error');
-  expect(keptLocalQueue.status).toBe('queued');
-  expect(keptLocalQueue.attempts).toBe(0);
-  expect(keptLocalQueue.error).toBeUndefined();
-  expect(keptLocalQueue.payload.providerToken).toBeUndefined();
-
-  const cloudConflict = resolver.locator('.history-conflict-item').filter({ hasText: 'Cloud Taxi' });
-  await cloudConflict.getByRole('button', { name: '保留雲端版本' }).click();
-  await expect(page.getByLabel('Offline conflict resolver')).toHaveCount(0);
-  const keepCloudState = await page.evaluate(() => JSON.parse(localStorage.getItem('boss-japan-tracker')));
-  const keptCloudReceipt = keepCloudState.receipts.find((receipt) => receipt.id === 'conflict_cloud');
-  expect(keptCloudReceipt.syncStatus).toBe('synced');
-  expect(keptCloudReceipt.updatedAt).toBeLessThan(keptCloudReceipt.createdAt);
-  expect(keepCloudState.syncQueue.some((item) => item.id === 'queue_conflict_cloud')).toBe(false);
+  await expect(resolver.getByText('請登入並同步原有旅程', { exact: false })).toHaveCount(2);
+  await expect(resolver.getByRole('button', { name: /保留本機版本|保留雲端版本/ })).toHaveCount(0);
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('boss-japan-tracker')));
+  expect(stored.syncQueue.filter(item => ['error', 'failed'].includes(item.status))).toHaveLength(3);
+  expect(stored.receipts.map(r => r.store)).toEqual(expect.arrayContaining(['Offline Noodles', 'Cloud Taxi']));
+  expect(stored.receipts.every(r => r.syncStatus !== 'synced')).toBe(true);
 });
 
 test('History attachment health surfaces large, missing, and unsynced receipt photos without overflow', async ({ page }) => {
@@ -690,3 +697,5 @@ test('History relies on the single global boot pull instead of auto-pulling agai
   expect(notionPaths.filter((path) => path.endsWith('/query'))).toHaveLength(2);
   expect(notionRequests).toBeLessThanOrEqual(3);
 });
+
+require('../../scripts/history-review-smoke.cjs').historyDesk(test, expect, APP_ORIGIN + '/travel-expense/compact/');

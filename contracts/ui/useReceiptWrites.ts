@@ -1,7 +1,6 @@
 import { useLayoutEffect, useRef, type Dispatch, type SetStateAction } from 'react';
 import { removeEntry, writeEntries, type Entry, type Ledger, type WriteOptions } from '../ledger-write';
-
-type Job = { type: string; entityId: string; status: string };
+import { resolveConflict, type ConflictJob as Job, type Resolution } from '../ledger-conflict';
 
 // Explicit button events only. A void setState() does not acknowledge that a
 // write landed. Compare-and-swap the snapshot and check the committed ledger
@@ -23,6 +22,8 @@ export function useReceiptWrites<R extends Entry, Q extends Job, S extends Ledge
     return latest.current?.receipts === patch.receipts;
   }
   return {
+    resolveReceipt: (draft: R, job: Q, remote: R, choice: Resolution) => !options.deleted(draft) && !options.deleted(remote) &&
+      commit(resolveConflict(state, options.trip, options.userId, draft, job, remote, choice)),
     upsertReceipt: (row: R, original?: R) => commit(writeEntries(state, options, [row], original)),
     appendReceipts: (rows: R[]) => commit(writeEntries(state, options, rows)),
     deleteReceipt: (row: R) => commit(removeEntry(state, options, row)),

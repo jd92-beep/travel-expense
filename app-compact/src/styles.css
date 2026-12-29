@@ -5974,10 +5974,8 @@ textarea,
       radial-gradient(circle at 16% 0%, rgba(211,154,41,.08), transparent 26%) !important;
   }
 
-  .app-shell--history .content {
-    position: relative !important;
-    z-index: 80 !important;
-  }
+  /* Keep nested review dialogs in the shell stacking context, above the trip selector. */
+  .app-shell--history .content { position: relative; }
 
   .app-shell--history .fixed-tab-bar {
     z-index: 1000 !important;

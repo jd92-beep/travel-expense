@@ -1,3 +1,4 @@
+import { isAwaiting, merchantName } from '../../../contracts/settlement';
 import { validateDays } from '../../../contracts/itinerary-input';
 import { dailyAverage, travelWindow } from '../../../contracts/ledger-budget';
 import { currencyOfTrip } from '../../../contracts/trip-currency';
@@ -148,11 +149,11 @@ export function getPersons(state: AppState): Person[] {
 }
 
 export function displayStore(receipt: Receipt): string {
-  return receipt.store?.startsWith('⏳ ') ? receipt.store.slice(2) : receipt.store || '';
+  return isAwaiting(receipt) ? merchantName(receipt.store) : receipt.store || '';
 }
 
 export function isPendingReceipt(receipt: Receipt): boolean {
-  return receipt.store?.startsWith('⏳ ') || false;
+  return isAwaiting(receipt);
 }
 
 // The local FX card may suggest a destination currency. The amount button

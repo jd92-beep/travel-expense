@@ -133,7 +133,28 @@ test('History search, filter, pending, edit, delete, and safe pull', async ({ pa
   await expect(page.locator('.receipt-row').filter({ hasText: 'M7 Train' })).toHaveCount(0);
   await page.locator('.history-filters select').selectOption('all');
 
-  await page.getByRole('button', { name: '確認', exact: true }).click();
+  const beforeReview = () => page.evaluate(() => JSON.parse(localStorage.getItem('boss-japan-tracker')).receipts.find(r => r.id === 'm7_pending'));
+  const prior = await beforeReview();
+  const startReview = page.getByRole('button', { name: '查看並確認', exact: true });
+  await startReview.click();
+  const preview = page.getByRole('dialog', { name: '核對郵件收據' });
+  await expect(preview).toContainText('尚未入帳');
+  const store = preview.getByLabel('店名 / 項目');
+  await expect(store).toHaveValue('M7 Pending');
+  await store.fill('Not yet posted');
+  await store.press('Enter');
+  await expect(preview).toBeVisible();
+  await preview.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(startReview).toBeVisible();
+  expect(await beforeReview()).toEqual(prior);
+  await startReview.click();
+  await expect(store).toHaveValue('M7 Pending');
+  await store.fill('   ');
+  await expect(preview.getByRole('button', { name: '確認入帳' })).toBeDisabled();
+  await store.fill('M7 Pending checked');
+  await preview.getByRole('button', { name: '確認入帳' }).click();
+  await expect(preview).toBeHidden();
+  await expect.poll(beforeReview).toMatchObject({ id: prior.id, sourceId: prior.sourceId, total: prior.total, store: 'M7 Pending checked' });
   await expect(page.getByText('Email 待確認')).toBeHidden();
   await expect(page.locator('.receipt-row').filter({ hasText: 'M7 Pending' })).toHaveCount(1);
 
@@ -263,3 +284,5 @@ test('History relies on the single global boot pull instead of auto-pulling agai
   expect(notionPaths.filter((path) => path.endsWith('/query'))).toHaveLength(2);
   expect(notionRequests).toBeLessThanOrEqual(3);
 });
+
+require('../../scripts/history-review-smoke.cjs').historyDesk(test, expect, APP_URL);

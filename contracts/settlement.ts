@@ -14,8 +14,17 @@ export function isRepayment(row: Kind): boolean {
   return row.recordKind === 'settlement' || row.isSettlement === true || row.category === 'settlement';
 }
 
+// Compatibility marker shared by historical imports, both editors,
+// budget projections and settlements. Only approval removes the marker.
+export function isAwaiting(row?: { store?: string } | null) {
+  return typeof row?.store === 'string' && row.store.startsWith('⏳ ');
+}
+export function merchantName(store: string) {
+  return String(store || '').trim().replace(/^(?:⏳(?:\s+|$))+/u, '').trim();
+}
+
 export function isExpenseReceipt(row: Kind & { store?: string; deletedAt?: number }): boolean {
-  return !row.deletedAt && !row.store?.startsWith('⏳ ') && !isRepayment(row);
+  return !row.deletedAt && !isAwaiting(row) && !isRepayment(row);
 }
 
 export type LedgerSettlement<P extends Person> = {

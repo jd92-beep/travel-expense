@@ -17,18 +17,17 @@ import { activeTrip, stableSpotId } from './domain/trip/normalize';
 import { applyItineraryEdit, bakeItineraryOverrides } from './lib/domain';
 import { hasCredentialBrokerSession } from './lib/credentialBroker';
 import { canUseNotionMirror } from './lib/notionAccess';
-import { mergePulledData } from './lib/syncMerge';
 import { useAppState } from './lib/useAppState';
 import { useSyncEngine } from './lib/useSyncEngine';
 import { clearCredentialSession, clearStoredState } from './lib/storage';
 import { clearIndexedState } from './storage/indexedDb';
-import type { Receipt, SyncQueueItem, TabId, TripProfile } from './lib/types';
+import type { Receipt, SyncQueueItem, TabId } from './lib/types';
 import { TAB_MANIFEST } from './lib/tabs';
 import { isBoss } from './lib/constants';
 import { AuthGate } from './security/AuthGate';
 import { HyperframeBackground } from './components/HyperframeBackground';
 import { fetchLiveCurrencySnapshot, loadCurrencySnapshot, usableSnapshot, type CurrencySnapshot } from './lib/currency';
-import { acceptSupabaseTripInvite, hasSupabaseSession, useSupabaseAuth } from './lib/supabase';
+import { acceptSupabaseTripInvite, compareSupabaseReceipt, hasSupabaseSession, useSupabaseAuth } from './lib/supabase';
 import { SupabaseGate } from './security/SupabaseGate';
 import { WelcomeGuidePopup, type WelcomeGuideResult } from './components/WelcomeGuidePopup';
 import { clearTrustedDevice } from './security/trustedDevice';
@@ -110,7 +109,7 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
   const isCloudSyncActive = hasSupabaseSession(effectiveSupabaseSession);
   const userEmail = effectiveSupabaseSession?.user?.email || null;
   const cloudAccountId = effectiveSupabaseSession?.user?.id || '';
-  const { state, setState, updateState, upsertReceipt, appendReceipts, deleteReceipt, resetLocal, pausePersistence, isHydratingScope } = useAppState(isCloudSyncActive, storageScope, userEmail, cloudAccountId);
+  const { state, setState, updateState, upsertReceipt, appendReceipts, deleteReceipt, resolveReceipt, resetLocal, pausePersistence, isHydratingScope } = useAppState(isCloudSyncActive, storageScope, userEmail, cloudAccountId);
   useEffect(() => {
     const session = supabaseAuth.session;
     if (session?.provider_token) void prepareGoogleAiSession({credentialBrokerUrl:state.credentialBrokerUrl},session).catch(() => {});
@@ -260,10 +259,6 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
   const importReceipts = (rows: Receipt[]) => isCurrentTrip() && appendReceipts(rows);
   const staleEntry = () => alert('呢筆紀錄、旅程或權限已變更，未有修改。請重新開啟最新紀錄。');
 
-  const importRemoteData = (receipts: Receipt[], trips: TripProfile[] = []) => {
-    setState((prev) => mergePulledData(prev, receipts, trips));
-  };
-
   const handleSyncRetry = () => {
     syncEngine.retryFailedItems();
     window.setTimeout(() => {
@@ -335,16 +330,15 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
               {safeTab === 'timeline' && <Timeline state={state} setState={setState} onOpen={setEditing} />}
               {safeTab === 'history' && (
                 <History
+                  key={JSON.stringify([storageScope, activeTrip(state).id, state.tripAccessRevision])}
                   currentUserId={cloudAccountId}
                   state={state}
-                  setState={setState}
+                  onResolve={resolveReceipt}
+                  onCompare={supabaseAuth.configured && effectiveSupabaseSession
+                    ? (row, signal) => compareSupabaseReceipt(effectiveSupabaseSession, state, row, signal)
+                    : undefined}
                   updateState={updateState}
                   onOpen={setEditing}
-                  onImport={importReceipts}
-                  onHydrate={importRemoteData}
-                  onConfirmPending={(receipt) => {
-                    if (!upsertReceipt({ ...receipt, store: receipt.store.replace(/^⏳\s*/, '') }, receipt)) staleEntry();
-                  }}
                   onPull={syncEngine.pull}
                   cloudSyncAvailable={isCloudSyncActive}
                 />

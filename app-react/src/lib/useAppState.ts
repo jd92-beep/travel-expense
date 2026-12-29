@@ -198,7 +198,7 @@ export function useAppState(syncAvailable = false, storageScope = 'local', userE
     });
   }, [syncAvailable, storageScope, userEmail]);
 
-  const { upsertReceipt, appendReceipts, deleteReceipt } = useReceiptWrites<Receipt, SyncQueueItem, AppState>(
+  const { upsertReceipt, appendReceipts, deleteReceipt, resolveReceipt } = useReceiptWrites<Receipt, SyncQueueItem, AppState>(
     state, setState, flushSync, {
       trip: activeTrip(state), userId, connected: syncAvailable || hasCredentialBrokerSession(state),
       stamp: (row, queued) => stampReceiptForTrip(state, { ...row, syncStatus: queued ? 'queued' : 'local' }),
@@ -221,5 +221,5 @@ export function useAppState(syncAvailable = false, storageScope = 'local', userE
     setState(withoutPublicDemoTrip({ ...DEFAULT_STATE, receipts: [] }, storageScope, userEmail));
   }, [storageScope, userEmail]);
 
-  return { state, setState, updateState, upsertReceipt, appendReceipts, deleteReceipt, resetLocal, pausePersistence, hydratedScope, isHydratingScope: hydratedScope !== storageScope };
+  return { state, setState, updateState, upsertReceipt, appendReceipts, deleteReceipt, resolveReceipt, resetLocal, pausePersistence, hydratedScope, isHydratingScope: hydratedScope !== storageScope };
 }

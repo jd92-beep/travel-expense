@@ -4,8 +4,8 @@
  import { DEFAULT_STATE, isBoss } from './lib/constants';
  import { AuthGate } from './security/AuthGate';
  import { appRatePatchFromSnapshot, fetchLiveCurrencySnapshot, loadCurrencySnapshot, usableSnapshot, type CurrencySnapshot } from './lib/currency';
--import { acceptSupabaseTripInvite, hasSupabaseSession, useSupabaseAuth } from './lib/supabase';
-+import { acceptSupabaseTripInvite, hasSupabaseSession, isNativeAndroidShell, useSupabaseAuth } from './lib/supabase';
+-import { acceptSupabaseTripInvite, compareSupabaseReceipt, hasSupabaseSession, useSupabaseAuth } from './lib/supabase';
++import { acceptSupabaseTripInvite, compareSupabaseReceipt, hasSupabaseSession, isNativeAndroidShell, useSupabaseAuth } from './lib/supabase';
  import { SupabaseGate } from './security/SupabaseGate';
  import { clearIndexedState } from './storage/indexedDb';
  import type { WelcomeGuideResult } from './components/WelcomeGuidePopup';

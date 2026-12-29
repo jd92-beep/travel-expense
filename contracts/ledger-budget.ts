@@ -49,6 +49,24 @@ export function hasLargeCost(row: { category?: string }) {
   return row.category === 'flight' || row.category === 'lodging' || row.category === 'transport';
 }
 
+/** Shared calendar bucket for summaries, search and undated imports. */
+export function ledgerDay(date?: string) {
+  return Number.isFinite(dayNumber(date)) ? date! : '';
+}
+
+// Compute one comparable amount (including a signed credit). A missing rate
+// must never masquerade as an HKD price; zero is distinct from unpriced.
+export function ledgerUnits(r: Entry, state: Rates, currency: string): number | null {
+  const source = String(r.currency || r.originalCurrency || state.tripCurrency || 'JPY').toUpperCase();
+  if (!Number.isFinite(Number(r.total))) return null;
+  if (source !== currency && (!knownRate(state, currency)
+    || !(knownRate(state, source) || Number(r.exchangeRate) > 0 || Number(r.hkdAmount)))) return null;
+  try {
+    const value = getReceiptTripAmount(r.currency ? r : { ...r, currency: source }, state, currency);
+    return minorUnits(value, currency);
+  } catch { return null; }
+}
+
 // Use integer amounts at the same boundary as settlement. Also retain actual
 // saved HKD values for breakdowns; a current FX quote is not historical cost.
 export function summarizeExpenses<T extends Entry>(receipts: T[], state: Rates, currency: string) {
@@ -62,25 +80,13 @@ export function summarizeExpenses<T extends Entry>(receipts: T[], state: Rates, 
   for (const r of receipts) {
     if (!isExpenseReceipt(r)) continue;
     count++;
-    const source = String(r.currency || r.originalCurrency || state.tripCurrency || 'JPY').toUpperCase();
-    if (!Number.isFinite(Number(r.total))) { unpriced++; continue; }
-    if (source !== currency && (!knownRate(state, currency)
-      || !(knownRate(state, source) || Number(r.exchangeRate) > 0 || Number(r.hkdAmount)))) {
-      unpriced++;
-      continue;
-    }
-    try {
-      const value = getReceiptTripAmount(r.currency ? r : { ...r, currency: source }, state, currency);
-      const units = minorUnits(value, currency);
-      if (!Number.isSafeInteger(total + units)) { unpriced++; continue; }
-      total += units;
-      members.set(r, amount(units));
-      add(totals, Number.isFinite(dayNumber(r.date)) ? r.date : '', units);
-      add(categories, r.category || '', units);
-      add(payments, r.payment || '', units);
-    } catch {
-      unpriced++;
-    }
+    const units = ledgerUnits(r, state, currency);
+    if (units == null || !Number.isSafeInteger(total + units)) { unpriced++; continue; }
+    total += units;
+    members.set(r, amount(units));
+    add(totals, ledgerDay(r.date), units);
+    add(categories, r.category || '', units);
+    add(payments, r.payment || '', units);
   }
   const major = (map: Map<string, number>) => new Map(Array.from(map, ([key, n]) => [key, amount(n)]));
   const dates = major(totals);
