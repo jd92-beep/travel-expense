@@ -291,6 +291,7 @@ export interface SyncQueueItem {
   updatedAt: number;
   payload?: {
     guideParty?: boolean;
+    party?: import('../../../contracts/ledger-people').PartyDelta;
     notionPageId?: string;
     supabaseId?: string;
     tripId?: string;

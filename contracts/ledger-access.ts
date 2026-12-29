@@ -1,3 +1,4 @@
+import { currencyOfTrip } from './trip-currency';
 // One revocation rule for both clients. Call only after an authenticated,
 // complete trip list. In particular, an offline / disabled service returning
 // [] must not be treated as a successful empty cloud ledger.
@@ -11,6 +12,8 @@ type CachedTrip = {
   budget?: number;
   currencies: string[];
   homeCurrency: string;
+  intelligence?: { primaryCurrency?: string; source?: string };
+  sharing?: { role?: string };
   itinerary?: Array<{ date: string; spots?: Array<{ id?: string; spotId?: string }> }>;
 };
 
@@ -82,7 +85,7 @@ export function pruneRevokedTrips<S extends CachedLedger>(
       tripName: active?.name || '',
       tripDateRange: { start: active?.startDate || '', end: active?.endDate || '' },
       budget: active?.budget ?? 0,
-      tripCurrency: active?.currencies?.find(code => code !== 'HKD') || active?.homeCurrency || 'HKD',
+      tripCurrency: currencyOfTrip(active, active?.homeCurrency || 'HKD'),
       customItinerary: active?.itinerary || [],
       persons: peopleByTripId[activeTripId] || defaultPeople,
       shareRatios: shareRatiosByTripId[activeTripId] || {},
@@ -98,4 +101,13 @@ export function pruneRevokedTrips<S extends CachedLedger>(
       && !(item.payload?.tripId && revoked.has(item.payload.tripId))),
   };
   return { state: next, removed: removed.map(trip => String(trip.name || '').trim()) };
+}
+
+// A successful leave RPC authorizes dropping only that ledger, even if the
+// user has already switched to another trip while waiting for the response.
+export function afterLeavingTrip<S extends CachedLedger>(state: S, trip: CachedTrip, defaults: S['persons']): S {
+  const target = state.trips?.find(t => t.id === trip.id && t.supabaseId === trip.supabaseId);
+  if (!target?.supabaseId || !target.sharing || target.sharing.role === 'owner') return state;
+  const retained = new Set(state.trips?.flatMap(t => t.supabaseId && t.supabaseId !== target.supabaseId ? [t.supabaseId] : []));
+  return pruneRevokedTrips(state, state, state, retained, defaults).state;
 }

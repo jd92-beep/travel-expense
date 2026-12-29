@@ -23,8 +23,6 @@ import { isBoss } from './lib/constants';
 import { AuthGate } from './security/AuthGate';
 import { HyperframeBackground } from './components/HyperframeBackground';
 import { fetchLiveCurrencySnapshot, loadCurrencySnapshot, usableSnapshot, type CurrencySnapshot } from './lib/currency';
-import { AnimatePresence, motion } from 'motion/react';
-import { shouldDisableHeavyEffects } from './lib/performance';
 import { acceptSupabaseTripInvite, hasSupabaseSession, useSupabaseAuth } from './lib/supabase';
 import { SupabaseGate } from './security/SupabaseGate';
 import { WelcomeGuidePopup, type WelcomeGuideResult } from './components/WelcomeGuidePopup';
@@ -116,7 +114,6 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
   const syncEngine = useSyncEngine(state, setState, effectiveSupabaseSession, setTripNotice);
   const { pull, sync } = syncEngine;
   const [tab, setTab] = useState<TabId>(() => safeTabId((typeof window !== 'undefined' && window.location.hash.slice(1)) || DEFAULT_LAUNCH_TAB));
-  const [direction, setDirection] = useState<number>(0);
   const [editing, setEditing] = useState<Receipt | null | undefined>(undefined);
   const bootSyncScheduledKey = useRef('');
   const bootSyncInitiated = useRef(false);
@@ -142,14 +139,7 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
       if (rawHash && rawHash !== next) {
         window.history.replaceState(null, '', `#${next}`);
       }
-      setTab((prev) => {
-        const currentIndex = TAB_MANIFEST.findIndex((t) => t.id === prev);
-        const nextIndex = TAB_MANIFEST.findIndex((t) => t.id === next);
-        if (currentIndex !== -1 && nextIndex !== -1 && currentIndex !== nextIndex) {
-          setDirection(nextIndex > currentIndex ? 1 : -1);
-        }
-        return next;
-      });
+      setTab(next);
       updateState({ lastTab: next });
     };
     window.addEventListener('hashchange', onHash);
@@ -236,11 +226,6 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
 
   const changeTab = (next: TabId) => {
     const normalized = safeTabId(next);
-    const currentIndex = TAB_MANIFEST.findIndex((t) => t.id === safeTab);
-    const nextIndex = TAB_MANIFEST.findIndex((t) => t.id === normalized);
-    if (currentIndex !== -1 && nextIndex !== -1 && currentIndex !== nextIndex) {
-      setDirection(nextIndex > currentIndex ? 1 : -1);
-    }
     setTab(normalized);
     updateState({ lastTab: normalized });
     const hash = `#${normalized}`;
@@ -268,23 +253,6 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
     window.setTimeout(() => {
       void syncEngine.sync();
     }, 150);
-  };
-
-  const disableHeavy = shouldDisableHeavyEffects();
-
-  const slideVariants = {
-    enter: (dir: number) => ({
-      x: disableHeavy ? 0 : (dir > 0 ? 50 : dir < 0 ? -50 : 0),
-      opacity: 0,
-    }),
-    center: {
-      x: 0,
-      opacity: 1,
-    },
-    exit: (dir: number) => ({
-      x: disableHeavy ? 0 : (dir > 0 ? -50 : dir < 0 ? 50 : 0),
-      opacity: 0,
-    }),
   };
 
   const appContent = (
@@ -323,96 +291,44 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
           <button type="button" onClick={() => setTripNotice('')}>知道了</button></div>}
         <ErrorBoundary key={safeTab}>
           <Suspense fallback={<LoadingState label="載入分頁" />}>
-            {disableHeavy ? (
-              <div className="w-full h-full">
-                {safeTab === 'dashboard' && <Dashboard state={state} setState={setState} updateState={updateState} onOpen={setEditing} onTab={changeTab} onManual={() => setEditing(null)} />}
-                {safeTab === 'scan' && (
-                  <Scan
-                    state={state}
-                    onManual={() => setEditing(null)}
-                    onDraft={setEditing}
-                    onImport={importReceipts}
-                    onPull={syncEngine.pull}
-                    cloudSyncAvailable={isCloudSyncActive}
-                    onBusyChange={setGlobalOcrBusy}
-                    batch={batch}
-                    setBatch={setBatch}
-                  />
-                )}
-                {safeTab === 'timeline' && <Timeline state={state} setState={setState} onOpen={setEditing} />}
-                {safeTab === 'history' && (
-                  <History
-                    state={state}
-                    setState={setState}
-                    updateState={updateState}
-                    onOpen={setEditing}
-                    onImport={importReceipts}
-                    onHydrate={importRemoteData}
-                    onConfirmPending={(receipt) => {
-                      const next = stampReceiptForTrip(state, { ...receipt, store: receipt.store.replace(/^⏳\s*/, ''), syncStatus: (isCloudSyncActive || canUseNotionMirror(state, false, userEmail)) ? 'queued' : 'local' });
-                      upsertReceipt(next);
-                    }}
-                    onPull={syncEngine.pull}
-                    cloudSyncAvailable={isCloudSyncActive}
-                  />
-                )}
-                {safeTab === 'weather' && <Weather state={state} />}
-                {safeTab === 'stats' && <Stats state={state} onRecord={upsertReceipt} updateState={updateState} />}
-                {safeTab === 'settings' && <Settings onReopenGuide={reopenGuide} supabaseAuth={supabaseAuth} state={state} setState={setState} updateState={updateState} onReset={resetLocal} syncState={syncEngine.engineState} onPull={syncEngine.pull} onPush={syncEngine.push} onPushSettings={syncEngine.pushSettings} cloudSyncAvailable={isCloudSyncActive} storageScope={storageScope} changeTab={changeTab} updatePassword={supabaseAuth.updatePassword} userEmail={userEmail} onSignOut={supabaseAuth.signOut} onClearDeviceData={clearSupabaseDeviceData} />}
-              </div>
-            ) : (
-              <AnimatePresence mode="wait" initial={false}>
-                <motion.div
-                  key={safeTab}
-                  custom={direction}
-                  variants={slideVariants}
-                  initial="enter"
-                  animate="center"
-                  exit="exit"
-                  transition={{
-                    x: { type: "spring", stiffness: 380, damping: 38, mass: 1 },
-                    opacity: { duration: 0.15 }
+            {/* Keep a single tree when the viewport crosses the reduced-effects
+                breakpoint. Replacing its parent remounted every in-progress form. */}
+            <div className="w-full h-full">
+              {safeTab === 'dashboard' && <Dashboard state={state} setState={setState} updateState={updateState} onOpen={setEditing} onTab={changeTab} onManual={() => setEditing(null)} />}
+              {safeTab === 'scan' && (
+                <Scan
+                  state={state}
+                  onManual={() => setEditing(null)}
+                  onDraft={setEditing}
+                  onImport={importReceipts}
+                  onPull={syncEngine.pull}
+                  cloudSyncAvailable={isCloudSyncActive}
+                  onBusyChange={setGlobalOcrBusy}
+                  batch={batch}
+                  setBatch={setBatch}
+                />
+              )}
+              {safeTab === 'timeline' && <Timeline state={state} setState={setState} onOpen={setEditing} />}
+              {safeTab === 'history' && (
+                <History
+                  state={state}
+                  setState={setState}
+                  updateState={updateState}
+                  onOpen={setEditing}
+                  onImport={importReceipts}
+                  onHydrate={importRemoteData}
+                  onConfirmPending={(receipt) => {
+                    const next = stampReceiptForTrip(state, { ...receipt, store: receipt.store.replace(/^⏳\s*/, ''), syncStatus: (isCloudSyncActive || canUseNotionMirror(state, false, userEmail)) ? 'queued' : 'local' });
+                    upsertReceipt(next);
                   }}
-                  className="w-full h-full will-change-transform"
-                  style={{ backfaceVisibility: 'hidden', transform: 'translate3d(0,0,0)' }}
-                >
-                  {safeTab === 'dashboard' && <Dashboard state={state} setState={setState} updateState={updateState} onOpen={setEditing} onTab={changeTab} onManual={() => setEditing(null)} />}
-                  {safeTab === 'scan' && (
-                    <Scan
-                      state={state}
-                      onManual={() => setEditing(null)}
-                      onDraft={setEditing}
-                      onImport={importReceipts}
-                      onPull={syncEngine.pull}
-                      cloudSyncAvailable={isCloudSyncActive}
-                      onBusyChange={setGlobalOcrBusy}
-                      batch={batch}
-                      setBatch={setBatch}
-                    />
-                  )}
-                  {safeTab === 'timeline' && <Timeline state={state} setState={setState} onOpen={setEditing} />}
-                  {safeTab === 'history' && (
-                    <History
-                      state={state}
-                      setState={setState}
-                      updateState={updateState}
-                      onOpen={setEditing}
-                      onImport={importReceipts}
-                      onHydrate={importRemoteData}
-                      onConfirmPending={(receipt) => {
-                        const next = stampReceiptForTrip(state, { ...receipt, store: receipt.store.replace(/^⏳\s*/, ''), syncStatus: (isCloudSyncActive || canUseNotionMirror(state, false, userEmail)) ? 'queued' : 'local' });
-                        upsertReceipt(next);
-                      }}
-                      onPull={syncEngine.pull}
-                      cloudSyncAvailable={isCloudSyncActive}
-                    />
-                  )}
-                  {safeTab === 'weather' && <Weather state={state} />}
-                  {safeTab === 'stats' && <Stats state={state} onRecord={upsertReceipt} updateState={updateState} />}
-                 {safeTab === 'settings' && <Settings onReopenGuide={reopenGuide} supabaseAuth={supabaseAuth} state={state} setState={setState} updateState={updateState} onReset={resetLocal} syncState={syncEngine.engineState} onPull={syncEngine.pull} onPush={syncEngine.push} onPushSettings={syncEngine.pushSettings} cloudSyncAvailable={isCloudSyncActive} storageScope={storageScope} changeTab={changeTab} updatePassword={supabaseAuth.updatePassword} userEmail={userEmail} onSignOut={supabaseAuth.signOut} onClearDeviceData={clearSupabaseDeviceData} />}
-                </motion.div>
-              </AnimatePresence>
-            )}
+                  onPull={syncEngine.pull}
+                  cloudSyncAvailable={isCloudSyncActive}
+                />
+              )}
+              {safeTab === 'weather' && <Weather state={state} />}
+              {safeTab === 'stats' && <Stats state={state} onRecord={upsertReceipt} updateState={updateState} />}
+              {safeTab === 'settings' && <Settings onReopenGuide={reopenGuide} supabaseAuth={supabaseAuth} state={state} setState={setState} updateState={updateState} onReset={resetLocal} syncState={syncEngine.engineState} onPull={syncEngine.pull} onPush={syncEngine.push} onPushSettings={syncEngine.pushSettings} cloudSyncAvailable={isCloudSyncActive} storageScope={storageScope} changeTab={changeTab} updatePassword={supabaseAuth.updatePassword} userEmail={userEmail} onSignOut={supabaseAuth.signOut} onClearDeviceData={clearSupabaseDeviceData} />}
+            </div>
           </Suspense>
           {editing !== undefined && (
         <ReceiptEditor

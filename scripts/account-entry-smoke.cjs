@@ -300,6 +300,182 @@ exports.accountEntry = function accountEntry(test, expect, base) {
       expect((await state(page)).trips || []).toHaveLength(0);
     });
 
+    test('sharing links, people and member changes are scoped, deliberate and never persisted as capabilities', async ({ page }, info) => {
+      const log = await harness(page, { signedIn: true });
+      const calls = [], partyWrites = [];
+      const guest = 'bo@example.invalid';
+      const replacement = 'bc'.repeat(32);
+      let invitation, memberRole = 'viewer', reject = false;
+      await page.addInitScript(() => {
+        localStorage.setItem('travel-expense-react:accordion:settings-trip-sharing', 'open');
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copied = text; } } });
+      });
+      await page.route(origin + '/rest/v1/**', async route => {
+        const req = route.request();
+        const table = new URL(req.url()).pathname.split('/').pop();
+        if (table === 'trip_members') return route.fulfill({ json: memberRole
+          ? [{ trip_id: first, user_id: owner, role: memberRole, status: 'active' }] : [] });
+        if (table === 'trip_member_display_names') return route.fulfill({ json: [{ user_id: owner, display_name: 'Yuki' }] });
+        if (table === 'trip_invites') return route.fulfill({ json: invitation ? [invitation] : [] });
+        if (table === 'trip_accounting_people') {
+          if (req.method() === 'POST') {
+            partyWrites.push({ rows: req.postDataJSON(), prefer: req.headers().prefer });
+            return route.fulfill({ status: 204 });
+          }
+          return route.fulfill({ json: partyWrites.flatMap(w => w.rows) });
+        }
+        if (!['create_trip_invite','revoke_trip_invite','update_trip_member_role','remove_trip_member'].includes(table)) return route.fallback();
+        const body = req.postDataJSON();
+        calls.push([table, body]);
+        if (reject) return route.fulfill({ status: 403, json: { code: '42501', message: marker } });
+        if (table === 'create_trip_invite') {
+          const rotated = !!invitation;
+          invitation = { id: second, trip_id: first, email_normalized: guest, role: body.p_role, status: 'pending',
+            created_at: '2026-12-29T00:00:00Z', expires_at: rotated ? '2099-01-02T00:00:00Z' : '2099-01-01T00:00:00Z' };
+          return route.fulfill({ json: [{ ...invitation, invite_id: second, token: rotated ? replacement : value }] });
+        }
+        if (table === 'revoke_trip_invite') invitation = undefined;
+        if (table === 'update_trip_member_role') memberRole = body.p_role;
+        if (table === 'remove_trip_member') memberRole = '';
+        return route.fulfill({ status: 204 });
+      });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(base + '#settings');
+      const panel = page.getByRole('region', { name: '管理旅程共享' });
+      await expect(panel).toContainText('Yuki');
+      const field = panel.getByLabel('旅伴電郵');
+      const create = button(panel, '建立邀請連結');
+      await field.fill(email.toUpperCase());
+      await create.click();
+      await expect(panel.getByRole('alert')).toContainText('唔可以邀請自己');
+      expect(calls).toEqual([]);
+      await field.fill('Bo@Example.invalid');
+      await panel.getByLabel(/顯示名稱/).fill('Bo');
+      const party = panel.getByLabel('同時加入分帳名單');
+      await expect(party).not.toBeChecked();
+      await party.check();
+      await create.click();
+      const copy = button(panel, '複製連結 ' + guest);
+      await expect(copy).toBeVisible();
+      expect(calls).toEqual([['create_trip_invite', { p_trip_id: first, p_email: guest, p_role: 'viewer', p_expires_days: 14 }]]);
+      await expect.poll(async () => (await state(page)).persons.map(p => p.name)).toEqual(['Ann', 'Bo']);
+      const saved = await state(page);
+      expect(saved.syncQueue.filter(q => q.payload?.party).map(q => q.payload.tripId)).toEqual(['overlap']);
+      expect(JSON.stringify(saved)).not.toContain(value);
+      expect(await page.evaluate(() => window.copied)).toBeUndefined();
+      expect(await panel.innerText()).not.toContain(value);
+      for (const width of [320, 390, 1100]) {
+        await page.setViewportSize({ width, height: 844 });
+        await expect.poll(() => panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+        expect(await panel.evaluate(node => [...node.querySelectorAll('button,select,label.sl-check')].every(el => {
+          const r = el.getBoundingClientRect(); return r.height >= 43.9 && r.width >= 43.9;
+        }))).toBe(true);
+        if (width !== 1100) await panel.screenshot({ path: info.outputPath('sharing-' + width + '.png') });
+      }
+      // Crossing the mobile/desktop breakpoint must not replace the tab tree.
+      await field.fill('not-sent@example.invalid');
+      await page.setViewportSize({ width: 390, height: 844 });
+      await copy.click();
+      await expect(field).toHaveValue('not-sent@example.invalid');
+      expect(await page.evaluate(() => window.copied.endsWith(location.pathname + '#accept-invite?token=' + '6f'.repeat(32)))).toBe(true);
+      await field.fill(guest);
+      await create.click();
+      await expect(panel.getByRole('alert')).toContainText('已有邀請');
+      await field.clear();
+      const replace = button(panel, '重建連結 ' + guest);
+      page.once('dialog', d => d.dismiss());
+      await replace.click();
+      expect(calls.length).toBe(1);
+      page.once('dialog', d => d.accept());
+      await replace.click();
+      await expect(panel.getByRole('status')).toContainText('已建立連結');
+      await copy.click();
+      expect(await page.evaluate(() => window.copied.endsWith('bc'.repeat(32)))).toBe(true);
+      await expect(panel.getByRole('status')).toContainText('已複製');
+      expect(JSON.stringify(await state(page))).not.toContain(replacement);
+      await page.reload();
+      await expect(replace).toBeVisible();
+      await expect(copy).toHaveCount(0);
+      expect(partyWrites).toHaveLength(0);
+      await button(panel, '同步全部待辦變更').click();
+      await expect.poll(async () => ((await state(page)).syncQueue || []).filter(q => q.payload?.party)).toEqual([]);
+      expect(partyWrites.map(w => w.rows.map(p => [p.trip_id, p.name, p.share_ratio]))).toEqual([
+        [[first, 'Ann', 3]], [[first, 'Bo', 3]],
+      ]);
+      expect(partyWrites[0].prefer).toContain('resolution=ignore-duplicates');
+      expect(partyWrites[1].prefer).toContain('resolution=merge-duplicates');
+      page.once('dialog', d => d.accept());
+      await button(panel, '撤回邀請 ' + guest).click();
+      await expect(replace).toHaveCount(0);
+      expect(calls.at(-1)).toEqual(['revoke_trip_invite', { p_invite_id: second }]);
+      const role = panel.getByLabel('Yuki 的權限');
+      page.once('dialog', d => d.dismiss());
+      await role.selectOption('editor');
+      await expect(role).toHaveValue('viewer');
+      page.once('dialog', d => d.accept());
+      await role.selectOption('editor');
+      await expect(role).toHaveValue('editor');
+      expect(calls.at(-1)).toEqual(['update_trip_member_role', { p_trip_id: first, p_user_id: owner, p_role: 'editor' }]);
+      reject = true;
+      page.once('dialog', d => d.accept());
+      await button(panel, '移除成員 Yuki').click();
+      await expect(panel.getByRole('alert')).toContainText('權限');
+      await expect(role).toBeVisible();
+      reject = false;
+      page.once('dialog', d => d.accept());
+      await button(panel, '移除成員 Yuki').click();
+      await expect(role).toHaveCount(0);
+      await expect(panel.getByRole('combobox')).toHaveCount(1);
+      expect(calls.at(-1)).toEqual(['remove_trip_member', { p_trip_id: first, p_user_id: owner }]);
+      expect(calls.length).toBe(6);
+      expect(await page.locator('body').innerText()).not.toContain(marker);
+      expect(log.errors).toEqual([]);
+    });
+
+    test('sharing viewers leave only after explicit confirmation and a successful RPC for that ledger', async ({ page }) => {
+      const log = await harness(page, { signedIn: true });
+      let denied = true;
+      const leaves = [];
+      await page.addInitScript(() => localStorage.setItem('travel-expense-react:accordion:settings-trip-sharing', 'open'));
+      await page.route(origin + '/rest/v1/rpc/leave_trip', async route => {
+        leaves.push(route.request().postDataJSON());
+        if (denied) return route.fulfill({ status: 403, json: { code: '42501', message: marker } });
+        log.ready = false;
+        return route.fulfill({ status: 204 });
+      });
+      await page.goto(base + link);
+      await button(page, '確認加入').click();
+      await button(page, '開啟旅程').click();
+      await expect.poll(async () => (await state(page)).activeTripId).toBe('supabase_' + second);
+      await page.evaluate(() => { window.location.hash = '#settings'; });
+      const panel = page.getByRole('region', { name: '管理旅程共享' });
+      await expect(panel).toContainText('新加坡同行');
+      await expect(panel).toContainText('只讀');
+      await expect(panel.getByLabel('旅伴電郵')).toHaveCount(0);
+      await expect(panel.getByRole('combobox')).toHaveCount(0);
+      const leave = button(panel, '退出旅程');
+      page.once('dialog', d => d.dismiss());
+      await leave.click();
+      expect(leaves).toHaveLength(0);
+      page.once('dialog', d => d.accept());
+      await leave.click();
+      await expect(panel.getByRole('alert')).toContainText('權限');
+      expect((await state(page)).trips).toHaveLength(2);
+      denied = false;
+      page.once('dialog', d => d.accept());
+      await leave.click();
+      await expect(panel).toContainText('Prior journey');
+      await expect(leave).toHaveCount(0);
+      await expect.poll(async () => (await state(page)).activeTripId).toBe('overlap');
+      const result = await state(page);
+      expect(result.trips.map(t => t.id)).toEqual(['overlap']);
+      expect(result.persons.map(p => p.name)).toEqual(['Ann']);
+      expect(result.budget).toBe(9300);
+      expect(leaves).toEqual([{ p_trip_id: second }, { p_trip_id: second }]);
+      expect(log.writes).not.toContain('trips');
+      expect(log.errors).toEqual([]);
+    });
+
     for (const rejected of [false, true]) {
       test('guide persists before a slow write and scopes ' + (rejected ? 'denied invitations' : 'party + invitations') + ' to one new trip', async ({ page }) => {
         const log = await harness(page, { empty: true, signedIn: true });

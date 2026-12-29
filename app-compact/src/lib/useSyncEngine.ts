@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, type Dispatch, type SetStateAc
 import { archiveReceipt, pullMirrorLedger, pullSettingsMeta, pushReceipt, pushSettingsMeta, pushTripPage } from './notion';
 import { canUseNotionMirror } from './notionAccess';
 import { recordClientHeartbeat } from './clientHeartbeat';
-import { archiveSupabaseReceipt, createSupabaseTripInvite, seedTripParty, createSharedTripOutboxSupabaseAdapter, hasSupabaseSession, isSupabaseConfigured, pullSupabaseData, pushSupabaseSettings, uploadReceiptPhoto, upsertSupabaseReceipt, upsertSupabaseTrip } from './supabase';
+import { archiveSupabaseReceipt, createSupabaseTripInvite, seedTripParty, createSharedTripOutboxSupabaseAdapter, hasSupabaseSession, isSupabaseConfigured, pullSupabaseData, pushSupabaseSettings, pushTripParty, uploadReceiptPhoto, upsertSupabaseReceipt, upsertSupabaseTrip } from './supabase';
 import { drainSharedTripOutbox } from './sharedTripNotionOutbox';
 import { filterSupersededTripQueue, isReceiptTombstoned, mergePulledData, rawReceiptSourceId, receiptSourceTombstoneKey } from './syncMerge';
 import { canManuallyRetry, isVersionConflictError, retryFailedChange, enqueueChange, isTransientSyncErrorMessage, settleChange, type JournalOutcome } from './changeJournal';
@@ -418,7 +418,7 @@ export function useSyncEngine(
         await deliverGuide(synced, requested, {
           state: () => isOperationCurrent(generation) ? stateRef.current : undefined,
           seed: party => seedTripParty(session, party, synced),
-          create: async draft => (await createSupabaseTripInvite(session, stateRef.current, synced, draft)).invite,
+          create: draft => createSupabaseTripInvite(session, synced, draft),
           update: merge => setState(prev => ({ ...prev, trips: prev.trips?.map(merge) })),
           notice: onGuideNotice,
         });
@@ -430,13 +430,23 @@ export function useSyncEngine(
       return;
     }
     if (item.type === 'settings') {
-      if (hasSupabaseSession(session)) await pushSupabaseSettings(session, current);
+      if (item.payload?.party) {
+        if (!hasSupabaseSession(session)) throw new Error('請先登入，分帳名單未同步。');
+        // A preceding trip create may just have attached its server ID.
+        await yieldToStateFlush();
+        if (!isOperationCurrent(generation)) return;
+        const latest = stateRef.current;
+        if (!latest.syncQueue?.some(q => q.id === item.id && q.updatedAt === item.updatedAt)) return;
+        await pushTripParty(session, latest, item);
+        return;
+      }
+      if (hasSupabaseSession(session)) await pushSupabaseSettings(session, current, false);
       if (!isOperationCurrent(generation)) return;
       if (hasNotionSync) await pushSettingsMeta(current);
       return;
     }
     if (hasNotionSync) await pushSettingsMeta(current);
-  }, [setState, onGuideNotice, applyReceiptSyncResult, applyTripSyncResult, isOperationCurrent]);
+  }, [setState, onGuideNotice, yieldToStateFlush, applyReceiptSyncResult, applyTripSyncResult, isOperationCurrent]);
 
   const push = useCallback(async (options?: SyncOptions) => {
     const generation = operationGenerationRef.current;
@@ -506,7 +516,7 @@ export function useSyncEngine(
           if (item.type === 'receipt') backfillSuspendedRef.current.delete(item.entityId);
         } catch (error) {
           if (!isOperationCurrent(generation)) return;
-          lastError = item.payload?.guideParty ? guideFailure(error) : redactError(error);
+          lastError = (item.payload?.guideParty || item.payload?.party) ? guideFailure(error) : redactError(error);
           const lowerError = lastError.toLowerCase();
           const isAuthError = lowerError.includes('session') ||
                               lastError.includes('401') ||
@@ -521,7 +531,7 @@ export function useSyncEngine(
           // else's row). Permanent for this session — retrying cannot fix it, only a fresh
           // invite can. Matches both raw Postgres wording and upsertSupabaseTrip's translation.
           const isAccessError = /row-level security|42501|permission denied|存取權/i.test(lastError);
-          if (isAccessError && tripKey) accessDeniedTrips.add(tripKey);
+          if (isAccessError && tripKey && !item.payload?.party) accessDeniedTrips.add(tripKey);
 
           const retryable = (item.payload?.guideParty ? isTransientSyncErrorMessage(lastError) : isTransientSyncError(error)) && !isAuthError && !isVersionConflict && !isAccessError;
           if (retryable) {

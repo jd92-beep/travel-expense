@@ -9,7 +9,7 @@ import { pruneRevokedTrips } from '../../../contracts/ledger-access';
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { archiveReceipt, pullMirrorLedger, pullSettingsMeta, pushReceipt, pushSettingsMeta, pushTripPage } from './notion';
 import { canUseNotionMirror } from './notionAccess';
-import { archiveSupabaseReceipt, createSupabaseTripInvite, seedTripParty, hasSupabaseSession, isSupabaseConfigured, pullSupabaseData, pushSupabaseSettings, upsertSupabaseReceipt, upsertSupabaseTrip } from './supabase';
+import { archiveSupabaseReceipt, createSupabaseTripInvite, seedTripParty, hasSupabaseSession, isSupabaseConfigured, pullSupabaseData, pushSupabaseSettings, pushTripParty, upsertSupabaseReceipt, upsertSupabaseTrip } from './supabase';
 import { filterSupersededTripQueue, mergePulledData, rawReceiptSourceId, receiptSourceTombstoneKey } from './syncMerge';
 import type { AppState, Receipt, SyncEngineState, SyncQueueItem, TripProfile } from './types';
 import type { Session } from '@supabase/supabase-js';
@@ -240,7 +240,7 @@ export function useSyncEngine(
         await deliverGuide(synced, requested, {
           state: () => aliveRef.current ? stateRef.current : undefined,
           seed: party => seedTripParty(session, party, synced),
-          create: draft => createSupabaseTripInvite(session, stateRef.current, synced, draft),
+          create: draft => createSupabaseTripInvite(session, synced, draft),
           update: merge => setState(prev => ({ ...prev, trips: prev.trips?.map(merge) })),
           notice: onGuideNotice,
         });
@@ -251,12 +251,22 @@ export function useSyncEngine(
       return;
     }
     if (item.type === 'settings') {
-      if (hasSupabaseSession(session)) await pushSupabaseSettings(session, current);
+      if (item.payload?.party) {
+        if (!hasSupabaseSession(session)) throw new Error('請先登入，分帳名單未同步。');
+        // A preceding trip create may just have attached its server ID.
+        await yieldToStateFlush();
+        if (!aliveRef.current) return;
+        const latest = stateRef.current;
+        if (!latest.syncQueue?.some(q => q.id === item.id && q.updatedAt === item.updatedAt)) return;
+        await pushTripParty(session, latest, item);
+        return;
+      }
+      if (hasSupabaseSession(session)) await pushSupabaseSettings(session, current, false);
       if (aliveRef.current && hasNotionSync) await pushSettingsMeta(current);
       return;
     }
     if (hasNotionSync) await pushSettingsMeta(current);
-  }, [setState, onGuideNotice, applyReceiptSyncResult, applyTripSyncResult]);
+  }, [setState, onGuideNotice, yieldToStateFlush, applyReceiptSyncResult, applyTripSyncResult]);
 
   const push = useCallback(async (options?: { guideTripId?: string }) => {
     if (!aliveRef.current) return;
@@ -299,7 +309,7 @@ export function useSyncEngine(
           if (!aliveRef.current) return;
           removeQueueItem(item);
         } catch (error) {
-          lastError = item.payload?.guideParty ? guideFailure(error) : redactError(error);
+          lastError = (item.payload?.guideParty || item.payload?.party) ? guideFailure(error) : redactError(error);
           const nextAttempts = item.attempts + 1;
           if (item.payload?.guideParty && isTransientSyncErrorMessage(lastError) && nextAttempts < MAX_SYNC_RETRY_ATTEMPTS) {
             markQueueItem(item, { status: 'queued', attempts: nextAttempts, error: lastError });

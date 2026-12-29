@@ -1,3 +1,4 @@
+import { withPartyEdit } from '../../../contracts/ledger-people';
 import { useCallback, useLayoutEffect, useRef, useState, type SetStateAction } from 'react';
 import { migrateAppState, stampReceiptForTrip } from '../domain/trip/normalize';
 import { DEFAULT_STATE } from './constants';
@@ -204,10 +205,16 @@ export function useAppState(syncAvailable = false, storageScope = 'local', userE
             payload: { updatedAt: now },
           })
         : prev.syncQueue;
+      const editingParty = prev.activeTripId && (!patch.activeTripId || patch.activeTripId === prev.activeTripId)
+        && (patch.persons || patch.shareRatios) && !patch.trips;
+      const merged = editingParty ? withPartyEdit({ ...prev, syncQueue: nextQueue }, prev.activeTripId!, {
+        persons: patch.persons || prev.persons, shareRatios: patch.shareRatios || prev.shareRatios,
+      }, now, syncAvailable) : { ...prev, syncQueue: nextQueue };
+      if (editingParty && prev.trips?.some(t => t.id === prev.activeTripId &&
+        (t.archived || t.sharing?.role === 'editor' || t.sharing?.role === 'viewer'))) return prev;
       return migrateScopedState({
-        ...prev,
+        ...merged,
         ...patch,
-        syncQueue: nextQueue,
         settingsUpdatedAt: settingsChanged ? now : prev.settingsUpdatedAt,
       }, storageScope, userEmail);
     });

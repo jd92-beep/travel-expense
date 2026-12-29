@@ -2,13 +2,18 @@ import { isTransientSyncErrorMessage, isVersionConflictError } from './ledger-re
 import { withTimeout } from './ledger-request';
 import type { GuideParty } from './trip-guide';
 
-type Invitation = {
+export type Invitation = {
   id: string; email: string; displayName?: string; token?: string; role: 'editor' | 'viewer';
   status: 'pending' | 'accepted' | 'expired' | 'revoked'; expiresAt: string; createdAt: string;
 };
-type Sharing = {
+export type Sharing = {
   role: 'owner' | 'admin' | 'editor' | 'viewer'; isShared: boolean; memberCount: number;
   pendingInviteCount: number; invites?: Invitation[];
+  members?: Array<{
+    userId: string; email?: string; displayName?: string; role: Sharing['role'];
+    status: 'active' | 'invited' | 'removed';
+  }>;
+  backendHealth?: { status: string };
 };
 type Trip = {
   id: string; supabaseId?: string; sharing?: Sharing; updatedAt: number; createdAt: number;

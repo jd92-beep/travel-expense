@@ -1,3 +1,8 @@
+import {
+  cleanInviteRole, cleanMemberRole, prepareSharing, type MemberRow, type InviteRow, type BackendRow,
+} from '../../../contracts/trip-members';
+import { invitationResult } from '../../../contracts/trip-invitation';
+import { pendingPartyWrite } from '../../../contracts/ledger-people';
 import { newPasswordHint, newPasswordRule, observeSession } from '../../../contracts/auth-session';
 import { currencyOfTrip } from '../../../contracts/trip-currency';
 import { resolveTripIdentities } from '../../../contracts/trip-identity';
@@ -14,7 +19,7 @@ import { canonicalizeItineraryRange, isNagoyaCanonicalRange } from '../domain/tr
 import { tripIntelligenceColumns } from '../domain/trip/context';
 import { DEFAULT_NOTION_DB, ITINERARY, normalizeAiModelSettings, parseThemePreference } from './constants';
 import type { MirrorJob, SharedTripOutboxAdapters } from './sharedTripNotionOutbox';
-import type { AppState, CategoryId, ItineraryDay, PaymentId, Person, Receipt, ReceiptTombstone, TripInviteSummary, TripMemberRole, TripMemberSummary, TripProfile, TripSharingInviteDraft, TripSharingState } from './types';
+import type { AppState, CategoryId, ItineraryDay, PaymentId, Person, Receipt, ReceiptTombstone, TripInviteSummary, TripMemberRole, TripProfile, TripSharingInviteDraft, TripSharingState } from './types';
 
 const VALID_CATEGORIES = new Set(['flight', 'transport', 'food', 'shopping', 'lodging', 'ticket', 'localtour', 'medicine', 'other']);
 const VALID_PAYMENTS = new Set(['cash', 'credit', 'paypay', 'suica']);
@@ -118,33 +123,6 @@ type SupabaseReceiptRow = {
   deleted_at: string | null;
 };
 
-type SupabaseTripMemberRow = {
-  trip_id: string;
-  user_id: string;
-  role: string;
-  status: string;
-  created_at?: string | null;
-  updated_at?: string | null;
-};
-
-type SupabaseTripInviteRow = {
-  id: string;
-  trip_id: string;
-  email_normalized: string;
-  role: string;
-  status: string;
-  expires_at: string;
-  created_at: string;
-};
-
-type SupabaseTripBackendLinkRow = {
-  trip_id: string;
-  sync_mode: string;
-  status: string;
-  last_health_at: string | null;
-  last_error: string | null;
-};
-
 type SupabaseAccountingPersonRow = {
   trip_id: string;
   person_id: string;
@@ -236,19 +214,6 @@ function isMissingItineraryContractError(error: unknown): boolean {
 
 function jsonMatches(left: unknown, right: unknown): boolean {
   return JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
-}
-
-function cleanInviteRole(value: unknown): Exclude<TripMemberRole, 'owner' | 'admin'> {
-  return value === 'editor' ? 'editor' : 'viewer';
-}
-
-function cleanMemberRole(value: unknown): TripMemberRole {
-  // Unknown/missing role must not grant write UI — default to viewer, not editor.
-  return value === 'owner' || value === 'admin' || value === 'editor' ? value : 'viewer';
-}
-
-function canManageSharing(role?: TripMemberRole): boolean {
-  return role === 'owner' || role === 'admin';
 }
 
 function publicOrigin(): string {
@@ -379,68 +344,6 @@ export function rowToSettings(row?: SupabaseProfileRow | null): Partial<AppState
     notionDeletedSourceIds: Array.isArray(payload.notionDeletedSourceIds) ? payload.notionDeletedSourceIds.filter((item): item is string => typeof item === 'string') : undefined,
     settingsUpdatedAt: Number(payload.settingsUpdatedAt) || undefined,
   });
-}
-
-function sharingForTrip(
-  row: SupabaseTripRow,
-  userId: string,
-  memberRows: SupabaseTripMemberRow[] = [],
-  inviteRows: SupabaseTripInviteRow[] = [],
-  backendRows: SupabaseTripBackendLinkRow[] = [],
-  profileNames: Map<string, string> = new Map(),
-): TripSharingState {
-  const activeMembers = memberRows.filter((member) => member.trip_id === row.id && member.status === 'active');
-  const ownMember = activeMembers.find((member) => member.user_id === userId);
-  const isOwner = row.owner_id === userId;
-  const role = isOwner ? 'owner' : cleanMemberRole(ownMember?.role);
-  const pendingInvites = inviteRows.filter((invite) => invite.trip_id === row.id && invite.status === 'pending');
-  const backend = backendRows.find((item) => item.trip_id === row.id);
-  const resolveDisplayName = (uid: string, fallback: string) => (
-    uid === userId ? 'You' : profileNames.get(uid) || fallback
-  );
-  const memberSummaries: TripMemberSummary[] = [
-    {
-      userId: row.owner_id,
-      role: 'owner',
-      status: 'active',
-      displayName: resolveDisplayName(row.owner_id, 'Trip owner'),
-    },
-    ...activeMembers
-      .filter((member) => member.user_id !== row.owner_id)
-      .map((member) => ({
-        userId: member.user_id,
-        role: cleanMemberRole(member.role),
-        status: 'active' as const,
-        displayName: resolveDisplayName(member.user_id, 'Trip member'),
-        joinedAt: member.created_at || undefined,
-        lastActiveAt: member.updated_at || undefined,
-      })),
-  ];
-  return {
-    role,
-    isShared: !isOwner || memberSummaries.length > 1 || pendingInvites.length > 0,
-    memberCount: memberSummaries.length,
-    pendingInviteCount: pendingInvites.length,
-    members: canManageSharing(role) ? memberSummaries : memberSummaries.filter((member) => member.userId === userId || member.role === 'owner'),
-    invites: canManageSharing(role)
-      ? pendingInvites.map((invite) => ({
-        id: invite.id,
-        email: invite.email_normalized,
-        role: cleanInviteRole(invite.role),
-        status: invite.status as TripInviteSummary['status'],
-        expiresAt: invite.expires_at,
-        createdAt: invite.created_at,
-      }))
-      : undefined,
-    backendHealth: backend
-      ? {
-        status: backend.status === 'active' || backend.status === 'pending' || backend.status === 'error' || backend.status === 'disabled' ? backend.status : 'error',
-        syncMode: backend.sync_mode === 'dual_write' ? 'dual_write' : undefined,
-        lastHealthAt: backend.last_health_at || undefined,
-        lastError: backend.last_error || undefined,
-      }
-      : { status: 'missing' },
-  };
 }
 
 function rowToTrip(row: SupabaseTripRow, state: AppState, sharing?: TripSharingState, resolvedId?: string): TripProfile {
@@ -851,6 +754,7 @@ async function upsertSupabaseAccountingPeople(
   state: Pick<AppState, 'persons' | 'shareRatios'>,
   trip: TripProfile,
   seedOnly = false,
+  requireTable = false,
 ): Promise<void> {
   const tripUuid = cleanUuid(trip.supabaseId);
   if (!tripUuid) return;
@@ -876,23 +780,34 @@ async function upsertSupabaseAccountingPeople(
       .upsert(rows, { onConflict: 'trip_id,person_id', ignoreDuplicates: seedOnly })
   );
   if (error) {
-    if (isMissingSharingTableError(error)) return;
+    if (!requireTable && isMissingSharingTableError(error)) return;
     throw error;
   }
-  if (seedOnly) return;
-  const activeIds = persons.map((person) => JSON.stringify(person.id)).join(',');
-  const { error: archiveError } = await withTimeout(
-    supabase
-      .from('trip_accounting_people')
-      .update({ archived: true, updated_at: nowIso })
-      .eq('trip_id', tripUuid)
-      .eq('archived', false)
-      .not('person_id', 'in', `(${activeIds})`)
-  );
-  if (archiveError && !isMissingSharingTableError(archiveError)) throw archiveError;
 }
 
-export async function pushSupabaseSettings(session: Session, state: AppState): Promise<void> {
+// A queued party edit names its own trip and the exact people changed. A
+// different active trip at delivery time is deliberately irrelevant.
+export async function pushTripParty(session: Session, state: AppState, change: import('./types').SyncQueueItem) {
+  const client = getSupabaseClient(session);
+  if (!client) throw new Error('Session unavailable');
+  const write = pendingPartyWrite(state, change);
+  const trip = state.trips?.find(t => t.id === write.trip.id);
+  const tripId = cleanUuid(trip?.supabaseId);
+  if (!trip || !tripId) throw new Error('旅程未連接雲端，分帳名單等待同步。');
+  // A legacy ledger may have only profile-based payers. Seed those too,
+  // without changing anyone already present (including archived people).
+  if (write.unchanged.length) await upsertSupabaseAccountingPeople(client,
+    { persons: write.unchanged, shareRatios: write.shareRatios }, trip, true, true);
+  if (write.persons.length) await upsertSupabaseAccountingPeople(client, write, trip, false, true);
+  for (const id of write.removed) {
+    const { error } = await withTimeout(client.from('trip_accounting_people')
+      .update({ archived: true, updated_at: new Date().toISOString() })
+      .eq('trip_id', tripId).eq('person_id', id).eq('archived', false));
+    if (error) throw error;
+  }
+}
+
+export async function pushSupabaseSettings(session: Session, state: AppState, includeActiveParty = true): Promise<void> {
   const supabase = getSupabaseClient(session);
   if (!supabase) return;
   await ensureSupabaseProfile(session);
@@ -904,7 +819,7 @@ export async function pushSupabaseSettings(session: Session, state: AppState): P
   );
   if (error) throw error;
   // Mirror party/split data to the trip-scoped table for shared-trip members.
-  await upsertSupabaseAccountingPeople(supabase, state, activeTrip(state));
+  if (includeActiveParty) await upsertSupabaseAccountingPeople(supabase, state, activeTrip(state), true);
 }
 
 async function findTripUuid(supabase: SupabaseClient, userId: string, trip: TripProfile): Promise<string> {
@@ -1495,52 +1410,30 @@ export async function pullSupabaseData(session: Session, state: AppState): Promi
   if (profileResult.error) throw profileResult.error;
   const ids = tripRows.map((row) => row.id);
   const optional = { optionalTable: isMissingSharingTableError };
-  const [receiptRows, memberRows, inviteRows, backendRows, peopleRows, profilesRaw] = await withTimeout(Promise.all([
+  const [receiptRows, memberRows, inviteRows, backendRows, peopleRows] = await withTimeout(Promise.all([
     selectScopedPages<SupabaseReceiptRow>(ids, 'receipts',
       (tripIds, from, to) => supabase.from('receipts').select('*', { count: 'exact' })
         .in('trip_id', tripIds).order('record_date', { ascending: false }).order('id').range(from, to),
       { identity: (receipt) => receipt.id }),
-    selectScopedPages<SupabaseTripMemberRow>(ids, 'trip_members',
+    selectScopedPages<MemberRow>(ids, 'trip_members',
       (tripIds, from, to) => supabase.from('trip_members').select('trip_id,user_id,role,status,created_at,updated_at', { count: 'exact' })
         .in('trip_id', tripIds).order('trip_id').order('user_id').range(from, to), optional),
-    selectScopedPages<SupabaseTripInviteRow>(ids, 'trip_invites',
+    selectScopedPages<InviteRow>(ids, 'trip_invites',
       (tripIds, from, to) => supabase.from('trip_invites').select('id,trip_id,email_normalized,role,status,expires_at,created_at', { count: 'exact' })
         .in('trip_id', tripIds).eq('status', 'pending').order('created_at').order('id').range(from, to), optional),
-    selectScopedPages<SupabaseTripBackendLinkRow>(ids, 'trip_backend_links',
-      (tripIds, from, to) => supabase.from('trip_backend_links').select('trip_id,sync_mode,status,last_health_at,last_error', { count: 'exact' })
+    selectScopedPages<BackendRow>(ids, 'trip_backend_links',
+      (tripIds, from, to) => supabase.from('trip_backend_links').select('trip_id,sync_mode,status,last_health_at', { count: 'exact' })
         .in('trip_id', tripIds).order('trip_id').range(from, to), optional),
     selectScopedPages<SupabaseAccountingPersonRow>(ids, 'trip_accounting_people',
       (tripIds, from, to) => supabase.from('trip_accounting_people').select('trip_id,person_id,name,emoji,color,share_ratio,archived', { count: 'exact' })
         .in('trip_id', tripIds).eq('archived', false).order('trip_id').order('person_id').range(from, to), optional),
-    selectScopedPages<{ id: string; display_name: string }>(tripRows.map((row) => row.owner_id), 'profiles',
-      (ownerIds, from, to) => supabase.from('profiles').select('id,display_name', { count: 'exact' })
-        .in('id', ownerIds).order('id').range(from, to)),
   ]));
-  const memberProfilesResult = await withTimeout(selectScopedPages<{ id: string; display_name: string }>(
-    memberRows.map((member) => member.user_id), 'member_profiles',
-    (userIds, from, to) => supabase.from('profiles').select('id,display_name', { count: 'exact' })
-      .in('id', userIds).order('id').range(from, to),
-  ));
-  const profileNames = new Map<string, string>();
-  for (const row of profilesRaw as { id: string; display_name: string }[]) {
-    if (row.display_name) profileNames.set(row.id, row.display_name);
-  }
-  for (const row of memberProfilesResult) {
-    if (row.display_name) profileNames.set(row.id, row.display_name);
-  }
-  // Co-member names: profiles RLS only returns the caller's own row, so fetch the rest via a
-  // security-definer RPC scoped to trips the caller can access (so members see each other's names).
-  const memberTripIds = [...new Set(memberRows.map((m) => m.trip_id))];
-  if (memberTripIds.length) {
-    try {
-      const { data: nameRows } = await withTimeout(supabase.rpc('trip_member_display_names', { p_trip_ids: memberTripIds }));
-      for (const row of (nameRows || []) as { user_id: string; display_name: string }[]) {
-        if (row.display_name) profileNames.set(row.user_id, row.display_name);
-      }
-    } catch { /* non-critical — fall back to generic member labels */ }
-  }
+  const { names: profileNames, sharingForTrip } = await prepareSharing(
+    session.user.id, memberRows, inviteRows, backendRows,
+    tripIds => supabase.rpc('trip_member_display_names', { p_trip_ids: tripIds }),
+  );
   const resolvedIds = resolveTripIdentities(tripRows, state.trips || [], session.user.id);
-  const trips = tripRows.map((row) => rowToTrip(row, state, sharingForTrip(row, session.user.id, memberRows, inviteRows, backendRows, profileNames), resolvedIds.get(row.id)));
+  const trips = tripRows.map((row) => rowToTrip(row, state, sharingForTrip(row), resolvedIds.get(row.id)));
   const tripBySupabaseId = new Map<string, TripProfile>();
   for (const trip of trips) {
     if (trip.supabaseId) tripBySupabaseId.set(trip.supabaseId, trip);
@@ -1622,15 +1515,14 @@ export function inviteLinkForToken(token: string): string {
 
 export async function createSupabaseTripInvite(
   session: Session,
-  state: AppState,
   trip: TripProfile,
   invite: TripSharingInviteDraft,
-): Promise<{ invite: TripInviteSummary; trip: TripProfile }> {
+): Promise<TripInviteSummary> {
   const supabase = getSupabaseClient(session);
-  if (!supabase) throw new Error('Supabase is not configured');
-  const syncedTrip = cleanUuid(trip.supabaseId) ? trip : await upsertSupabaseTrip(session, state, trip);
-  const tripUuid = cleanUuid(syncedTrip.supabaseId);
-  if (!tripUuid) throw new Error('Supabase trip id missing');
+  const tripUuid = cleanUuid(trip.supabaseId);
+  if (!supabase || !tripUuid || trip.archived || (trip.sharing && !['owner', 'admin'].includes(trip.sharing.role))) {
+    throw new Error('Trip admin role required');
+  }
   const { data, error } = await supabase.rpc('create_trip_invite', {
     p_trip_id: tripUuid,
     p_email: invite.email,
@@ -1638,21 +1530,7 @@ export async function createSupabaseTripInvite(
     p_expires_days: 14,
   });
   if (error) throw error;
-  const row = Array.isArray(data) ? data[0] : data;
-  if (!row?.invite_id || !row?.token) throw new Error('Invite token was not returned');
-  return {
-    trip: syncedTrip,
-    invite: {
-      id: String(row.invite_id),
-      email: String(row.email_normalized || invite.email).trim().toLowerCase(),
-      role: cleanInviteRole(row.role),
-      status: 'pending',
-      expiresAt: String(row.expires_at || ''),
-      createdAt: new Date().toISOString(),
-      token: String(row.token),
-      displayName: invite.displayName,
-    },
-  };
+  return invitationResult(data, invite);
 }
 
 export async function acceptSupabaseTripInvite(session: Session, token: string): Promise<{ tripId: string; role: TripMemberRole; status: string }> {

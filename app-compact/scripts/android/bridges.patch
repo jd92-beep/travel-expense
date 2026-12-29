@@ -78,8 +78,8 @@
      if (scanScopeRef.current !== scanScope) return;
 --- a/src/lib/supabase.ts
 +++ b/src/lib/supabase.ts
-@@ -324,16 +324,65 @@
-   return role === 'owner' || role === 'admin';
+@@ -216,16 +216,65 @@
+   return JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
  }
 
 +const ANDROID_AUTH_URL = 'https://travel-expense-compact.vercel.app/android-auth';

@@ -3,7 +3,7 @@
 export const PENDING_INVITE = 'travel-expense:pending-invite:v2';
 export const LEGACY_INVITE = 'travel-expense:pending-invite-token';
 const MAX_AGE = 30 * 60_000; // local hand-off, not the server's invitation lifetime
-const validToken = (s: unknown): s is string => typeof s === 'string' && /^[0-9a-f]{64}$/i.test(s);
+export const validToken = (s: unknown): s is string => typeof s === 'string' && /^[0-9a-f]{64}$/i.test(s);
 
 export type Handoff = { token: string; expires: number };
 export function inviteFromHash(hash: string, now: number): Handoff | null {
@@ -41,4 +41,19 @@ export function invitedTrip<T extends { id: string; supabaseId?: string; archive
   if (!id) return undefined;
   const matches = (trips || []).filter(row => !row.archived && row.supabaseId === id);
   return matches.length === 1 ? matches[0] : undefined;
+}
+
+/** A mismatched or incomplete acknowledgement is not a usable share link. */
+export function invitationResult(
+  data: unknown, expected: { email: string; role: 'viewer' | 'editor'; displayName?: string }, now = Date.now(),
+): import('./guide-delivery').Invitation {
+  const row = (Array.isArray(data) && data.length === 1 ? data[0] : data) as Record<string, unknown> | null;
+  if (!row || typeof row.invite_id !== 'string' || !row.invite_id || row.invite_id.startsWith('local_')
+    || !validToken(row.token) || typeof row.email_normalized !== 'string'
+    || row.email_normalized.trim().toLowerCase() !== expected.email || row.role !== expected.role
+    || typeof row.expires_at !== 'string' || !(Date.parse(row.expires_at) > now)) throw new Error('Invalid invitation response');
+  return {
+    id: row.invite_id, email: expected.email, displayName: expected.displayName, role: expected.role,
+    status: 'pending', expiresAt: row.expires_at, createdAt: new Date(now).toISOString(), token: row.token,
+  };
 }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import type { Session } from '@supabase/supabase-js';
 import { createTripProfile } from '../src/domain/trip/normalize';
 import { DEFAULT_STATE, MAX_SYNC_RETRY_ATTEMPTS } from '../src/lib/constants';
-import { pushSupabaseSettings, upsertSupabaseReceipt, upsertSupabaseTrip, uploadReceiptPhoto } from '../src/lib/supabase';
+import { pushSupabaseSettings, pushTripParty, upsertSupabaseReceipt, upsertSupabaseTrip, uploadReceiptPhoto } from '../src/lib/supabase';
 import { normalizeState } from '../src/lib/storage';
 import { mergePulledData } from '../src/lib/syncMerge';
 import type { Receipt } from '../src/lib/types';
@@ -10,7 +10,7 @@ import type { Receipt } from '../src/lib/types';
 const origin = 'https://compact-fixture.supabase.co';
 const uuid = (i: number) => '10000000-0000-4000-8000-' + String(i).padStart(12, '0');
 const profile = { display_name: 'Test', avatar_url: 'fixture', home_currency: 'HKD', locale: 'en' };
-type Recorded = { resource: string; method: string; body?: any; url: URL };
+type Recorded = { resource: string; method: string; body?: any; url: URL; prefer?: string };
 const originalFetch = globalThis.fetch;
 let seq = 0;
 let cases = 0;
@@ -33,7 +33,7 @@ try {
         assert.equal(url.origin, origin);
         const resource = url.pathname.split('/').pop()!;
         const body = req.method !== 'GET' && req.headers.get('content-type')?.includes('application/json') ? await req.json() : undefined;
-        requests.push({ method: req.method, resource, body, url });
+        requests.push({ method: req.method, resource, body, url, prefer: req.headers.get('prefer') || '' });
         if (resource === 'profiles' && req.method === 'GET') return Response.json([{ id: userId, ...profile }]);
         if (resource === 'upsert_shared_trip_receipt') {
           return Response.json({ ...body.p_receipt, id: uuid(seq + 9_000), trip_id: body.p_trip_id, owner_id: userId });
@@ -49,15 +49,38 @@ try {
       assert.equal(requests.filter(r => r.resource === 'profiles' && r.method === 'GET').length, 1);
       const partyWrites = requests.filter(r => r.resource === 'trip_accounting_people');
       const canWriteParty = role === 'owner' || role === 'admin';
-      assert.equal(partyWrites.length, canWriteParty ? size * 2 : 0);
+      assert.equal(partyWrites.length, canWriteParty ? size : 0);
+      assert.ok(partyWrites.every(write => write.method === 'POST'), 'A settings refresh must not archive other people');
       for (const write of partyWrites) {
-        if (write.method === 'POST') {
-          assert.deepEqual(write.body.map((p: any) => [p.trip_id,p.person_id,p.share_ratio]), persons.map(p => [trip.supabaseId,p.id,ratios[p.id]]));
-        } else {
-          assert.equal(write.method, 'PATCH');
-          assert.equal(write.url.searchParams.get('trip_id'), 'eq.' + trip.supabaseId);
-          assert.equal(write.body.archived, true);
+        assert.deepEqual(write.body.map((p: any) => [p.trip_id,p.person_id,p.share_ratio]), persons.map(p => [trip.supabaseId,p.id,ratios[p.id]]));
+      }
+      const change = { type: 'settings', op: 'upsert', id: 'party', entityId: 'party:' + trip.id,
+        status: 'queued', attempts: 0, createdAt: 1, updatedAt: 1 } as const;
+      const switched = { ...state, activeTripId: 'elsewhere', persons: [{...persons[0], name: 'Unrelated'}],
+        peopleByTripId: { [trip.id]: persons }, shareRatiosByTripId: { [trip.id]: ratios } };
+      const delivery = () => pushTripParty(session, switched, { ...change, payload: { tripId: trip.id,
+        party: { changed: ['p0'], removed: ['retired', 'p0'] } } });
+      const start = requests.length;
+      if (canWriteParty) {
+        await delivery();
+        const sent = requests.slice(start);
+        if (size > 1) {
+          const seeded = sent.shift()!;
+          assert.match(seeded.prefer!, /resolution=ignore-duplicates/);
+          assert.deepEqual(seeded.body.map((p: any) => p.person_id), persons.slice(1).map(p => p.id));
         }
+        assert.equal(sent.length, 2);
+        assert.match(sent[0].prefer!, /resolution=merge-duplicates/);
+        assert.equal(sent[0].body.length, 1);
+        assert.equal(sent[0].body[0].name, persons[0].name);
+        assert.equal(sent[0].body[0].trip_id, trip.supabaseId);
+        assert.equal(sent[1].method, 'PATCH');
+        assert.equal(sent[1].url.searchParams.get('trip_id'), 'eq.' + trip.supabaseId);
+        assert.equal(sent[1].url.searchParams.get('person_id'), 'eq.retired');
+        assert.equal(sent[1].body.archived, true);
+      } else {
+        await assert.rejects(delivery, /存取權/);
+        assert.equal(requests.length, start);
       }
       assert.ok(requests.filter(r => r.method === 'PATCH' && r.resource === 'profiles').every(r => r.body.app_settings.activeTripId === trip.id));
       cases += 2;

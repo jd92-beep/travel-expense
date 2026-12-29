@@ -1,0 +1,55 @@
+.share-ledger {
+  --sl-ink: var(--journey-ink, var(--theme-text, #173746));
+  --sl-paper: var(--journey-surface, var(--theme-surface, white));
+  --sl-soft: var(--journey-tint, var(--theme-bg, #f2f6f7));
+  --sl-edge: var(--journey-rule, var(--theme-border, #cbd7db));
+  --sl-accent: var(--journey-accent, #105965);
+  color: var(--sl-ink); display: grid; grid-template-columns: minmax(0,1fr); gap: 1rem;
+  width: 100%; line-height: 1.5; overflow-wrap: anywhere; font-size: .9375rem; text-align: start;
+}
+.share-ledger * { min-width: 0; }
+.share-ledger :is(h3, p) { font-size: inherit; margin: 0; color: inherit; line-height: inherit; }
+.share-ledger h3 { font-size: 1rem; letter-spacing: .01em; font-weight: 760; }
+.share-ledger :is(span, p, small) { font-size: .875rem; }
+.share-ledger :is(section, .sl-card, .sl-inviter, .sl-fields, .sl-info, .sl-current > div, label) {
+  display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); margin: 0;
+}
+.share-ledger :is(.sl-info, .sl-current > div, label) { gap: 3px; }
+.share-ledger :is(.sl-current, .sl-buttons, .sl-member, .sl-check) {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px;
+}
+.share-ledger .sl-current > div { flex: 1 1 8rem; }
+.share-ledger .sl-current b { font-size: 1.0625rem; }
+.share-ledger :is(.sl-card, .sl-inviter, .sl-note) {
+  padding: clamp(10px, 3vw, 15px); border: 1px solid var(--sl-edge); border-radius: 16px;
+}
+.share-ledger .sl-inviter, .share-ledger .sl-note { background: var(--sl-soft); }
+.share-ledger .sl-note { border-inline-start: 4px solid var(--sl-accent); scroll-margin-block: 100px; }
+.share-ledger .sl-note[role=alert] { border-inline-start-color: var(--theme-status-danger, #bb2d40); }
+.share-ledger label { font-size: .875rem; font-weight: 650; color: inherit; }
+.share-ledger .sl-fields { grid-template-columns: repeat(auto-fit,minmax(min(100%, 7.8rem),1fr)); }
+.share-ledger .sl-inviter label.sl-check { display: flex; flex-direction: row; gap: 9px; justify-content: flex-start; min-height: 44px; }
+.share-ledger :is(input, select, button) {
+  font: inherit; font-size: 1rem; border: 1px solid var(--sl-edge); border-radius: 11px;
+  min-height: 46px; width: 100%; max-width: 100%; color: var(--sl-ink);
+  padding: 9px 10px; background: var(--sl-paper); margin: 0;
+}
+.share-ledger :is(input, select, button):focus-visible { outline: 2px solid var(--sl-ink); outline-offset: 2px; }
+.share-ledger input[type=checkbox] { min-height: 0; height: 20px; width: 20px; accent-color: var(--sl-accent); }
+.share-ledger button {
+  width: auto; font-size: .875rem; line-height: 1.35; font-weight: 650; cursor: pointer;
+  white-space: normal; padding: 9px 11px; box-shadow: none;
+}
+.share-ledger .sl-buttons > * { flex: 1 1 auto; width: auto; }
+.share-ledger button.sl-primary {
+  color: var(--journey-on-accent, white); background: var(--sl-accent); font-size: 1rem; border-color: transparent;
+}
+.share-ledger button.sl-danger {
+  border-color: color-mix(in srgb, var(--theme-status-danger, #bd2940) 60%, var(--sl-edge));
+  color: color-mix(in srgb, var(--theme-status-danger, #bd2940) 40%, var(--sl-ink));
+}
+.share-ledger button:disabled { opacity: .62; cursor: default; }
+.share-ledger button:enabled:active { filter: brightness(.9); }
+.share-ledger .sl-member { padding-top: 9px; border-top: 1px solid var(--sl-edge); }
+.share-ledger .sl-member b { flex: 1 1 6.5rem; }
+.share-ledger .sl-member .sl-buttons { margin-inline-start: auto; }
