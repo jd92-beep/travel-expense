@@ -51,6 +51,9 @@ for (const [n,provider] of providers.entries()) {
   storage.setItem(otherKey,JSON.stringify(seal));
   const otherProject = sessionFor(owner,'oauth','login-a','https://another.invalid/auth/v1');
   storage.setItem(aiSessionScope(otherProject)!.prefix+provider,JSON.stringify(seal));
+  clearAccountAiData({ ...session, user: another.user });
+  assert.ok(storage.getItem(otherKey));
+  assert.ok(client().hasPersonalKey(session,provider));
   clearAccountAiData(sessionFor(owner,'password'));
   assert.equal(client().hasPersonalKey(session,provider),false);
   assert.ok(storage.getItem(otherKey));

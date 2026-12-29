@@ -2,7 +2,7 @@ import { deliverGuide, guideFailure, mergePushedTrip } from '../../../contracts/
 import { useGuideDispatch } from '../../../contracts/ui/useGuideDispatch';
 import { mergeAccountingSnapshots } from '../../../contracts/ledger-people';
 import { mergeMirrorRows } from '../../../contracts/ledger-mirror';
-import { pruneRevokedTrips } from '../../../contracts/ledger-access';
+import { afterObsoletePull, pruneRevokedTrips } from '../../../contracts/ledger-access';
 import { useCallback, useEffect, useMemo, useRef, type Dispatch, type SetStateAction } from 'react';
 import { archiveReceipt, pullMirrorLedger, pullSettingsMeta, pushReceipt, pushSettingsMeta, pushTripPage } from './notion';
 import { canUseNotionMirror } from './notionAccess';
@@ -147,7 +147,9 @@ export function useSyncEngine(
     aliveRef.current && generation === operationGenerationRef.current, []);
 
   useEffect(() => {
-    void recordClientHeartbeat(supabaseSession);
+    let cancelled = false;
+    void recordClientHeartbeat(supabaseSession, () => cancelled);
+    return () => { cancelled = true; };
   }, [supabaseSession?.user?.id, supabaseSession?.access_token]);
 
   useEffect(() => {
@@ -682,6 +684,8 @@ export function useSyncEngine(
           if (!isOperationCurrent(generation)) return current;
           let purgedTripCount = 0;
           let purgedTripNames: string[] = [];
+          const stale = afterObsoletePull(current, requested);
+          if (stale) return stale;
           const mergedBase = mergePulledData(current, receipts, trips, supabaseData.tombstones);
           let finalState = mergedBase;
           if (settings) {

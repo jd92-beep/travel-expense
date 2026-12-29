@@ -219,7 +219,7 @@ test('Supabase clear-device sign out removes scoped local snapshots', async ({ p
   await expect(page.getByText('device-clear@example.com').first()).toBeVisible();
   await page.getByRole('button', { name: '清除此裝置資料並登出 Supabase' }).click();
   await expect(page.getByRole('dialog', { name: '清除此裝置資料' })).toBeVisible();
-  await expect(page.getByText(/雲端 Supabase \/ Notion 資料不會刪除/)).toBeVisible();
+  await expect(page.getByText(/雲端同 Notion 資料會保留，下次登入可再同步/)).toBeVisible();
   const confirmClear = page.getByRole('button', { name: '確認清除並登出' }).click();
   await logoutStarted;
   expect(logoutScope).toBe('local');

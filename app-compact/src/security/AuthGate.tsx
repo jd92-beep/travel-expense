@@ -9,7 +9,7 @@ import {
   requestBrokerSessionChallenge,
   unlockCredentialBroker,
 } from '../lib/credentialBroker';
-import { clearDeviceTrust, hasDeviceTrust, loadDeviceTrustMeta, setDeviceTrust } from './deviceTrust';
+import { clearDeviceTrust, FLAG_ONLY_SESSION, hasDeviceTrust, loadDeviceTrustMeta, setDeviceTrust } from './deviceTrust';
 import {
   clearTrustedDevice,
   createTrustedDeviceRegistration,
@@ -19,7 +19,6 @@ import {
 } from './trustedDevice';
 import { EntryPage } from './EntryPage';
 
-const FLAG_ONLY_SESSION = 'travel-expense-react:device-trust:flag-only:v1';
 
 function shouldAutoFocusUnlockInput(): boolean {
   if (typeof window === 'undefined') return false;

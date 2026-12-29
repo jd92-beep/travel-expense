@@ -1,3 +1,4 @@
+import { deleteConfirmedAccount, ExitIssue } from '../../../contracts/account-exit';
 import {
   cleanInviteRole, cleanMemberRole, prepareSharing, type MemberRow, type InviteRow, type BackendRow,
 } from '../../../contracts/trip-members';
@@ -610,10 +611,16 @@ export function useSupabaseAuth() {
   }, [supabase]);
 
   const signOut = useCallback(async () => {
-    if (!supabase) return;
+    if (!supabase || !session) throw new ExitIssue('identity');
+    const active = await supabase.auth.getSession();
+    if (active.error || (active.data.session && active.data.session.user.id !== session.user.id)) throw new ExitIssue('identity');
+    if (!active.data.session) {
+      setSession(prev => prev?.user.id === session.user.id ? null : prev);
+      return;
+    }
     const { error: signOutError } = await supabase.auth.signOut({ scope: 'local' });
     if (signOutError) throw signOutError;
-  }, [supabase]);
+  }, [session, supabase]);
 
   const signInWithGoogle = useCallback(async () => {
     if (!supabase) throw new Error('Supabase is not configured');
@@ -626,13 +633,16 @@ export function useSupabaseAuth() {
     if (signInError) throw signInError;
   }, [supabase]);
 
-  const deleteUserAccount = useCallback(async () => {
+  const deleteUserAccount = useCallback(async (confirmation: string, current: () => boolean) => {
     const dataClient = session ? getSupabaseClient(session) : null;
-    if (!dataClient) throw new Error('Supabase session unavailable');
-    const { error: rpcError } = await dataClient.rpc('delete_own_user_account');
-    if (rpcError) throw rpcError;
-    await signOut();
-  }, [session, signOut]);
+    if (!supabase || !dataClient || !session) throw new ExitIssue('identity');
+    await deleteConfirmedAccount(session.user, confirmation, {
+      active: current,
+      verify: () => supabase.auth.getUser(session.access_token),
+      session: () => supabase.auth.getSession(),
+      remove: signal => dataClient.rpc('delete_own_user_account').abortSignal(signal),
+    });
+  }, [session, supabase]);
 
   return {
     configured,

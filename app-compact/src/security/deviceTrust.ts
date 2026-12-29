@@ -1,4 +1,7 @@
+import { removeDeviceEntry } from '../../../contracts/device-clearance';
+
 const TRUST_KEY = 'travel-expense-react:device-trust:v1';
+export const FLAG_ONLY_SESSION = 'travel-expense-react:device-trust:flag-only:v1';
 
 type DeviceTrustMeta = {
   ok?: boolean;
@@ -37,10 +40,10 @@ export function setDeviceTrust(deviceId?: string | null): void {
   }
 }
 
-export function clearDeviceTrust(): void {
-  try {
-    localStorage.removeItem(TRUST_KEY);
-  } catch {
-    // Best effort only.
+export function clearDeviceTrust(strict = false): void {
+  removeDeviceEntry(TRUST_KEY, strict);
+  if (strict) {
+    sessionStorage.removeItem(FLAG_ONLY_SESSION);
+    if (sessionStorage.getItem(FLAG_ONLY_SESSION) !== null) throw new Error('Device clearance incomplete');
   }
 }

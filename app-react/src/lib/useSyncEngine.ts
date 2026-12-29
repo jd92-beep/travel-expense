@@ -5,7 +5,7 @@ import { mergeAccountingSnapshots } from '../../../contracts/ledger-people';
 import { mergeMirrorRows } from '../../../contracts/ledger-mirror';
 import { DEFAULT_STATE, MAX_SYNC_RETRY_ATTEMPTS } from './constants';
 import { isVersionConflictError, isTransientSyncErrorMessage } from '../../../contracts/ledger-recovery';
-import { pruneRevokedTrips } from '../../../contracts/ledger-access';
+import { afterObsoletePull, pruneRevokedTrips } from '../../../contracts/ledger-access';
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { archiveReceipt, pullMirrorLedger, pullSettingsMeta, pushReceipt, pushSettingsMeta, pushTripPage } from './notion';
 import { canUseNotionMirror } from './notionAccess';
@@ -394,6 +394,8 @@ export function useSyncEngine(
       );
       if (aliveRef.current) {
         setState((current) => {
+          const stale = afterObsoletePull(current, requested);
+          if (stale) return stale;
           const mergedBase = mergePulledData(current, receipts, trips, supabaseData.tombstones);
           let finalState = mergedBase;
           if (settings) {

@@ -1,3 +1,6 @@
+import { clearAccountSidecars, clearDeviceCopies, removeDeviceEntry } from '../../contracts/device-clearance';
+import { type ExitAction } from '../../contracts/account-exit';
+import { useAccountExit, type StartExit } from '../../contracts/ui/useAccountExit';
 import { TripInvitation, useInviteInbox } from '../../contracts/ui/TripInvitation';
 import { insertTrip, switchTrip } from '../../contracts/trip-selection';
 import { insertGuide, prepareGuide } from '../../contracts/trip-guide';
@@ -79,6 +82,28 @@ export function App() {
     if (supabaseAuth.configured && !supabaseAuth.loading && !supabaseAuth.session) clearCredentialSession();
   }, [supabaseAuth.configured, supabaseAuth.loading, supabaseAuth.session]);
   const cached = useMemo(() => supabaseAuth.configured ? null : storedSupabaseSession(), [supabaseAuth.configured]);
+  const exit = useAccountExit({
+    account: supabaseAuth.session?.user.id,
+    deleteAccount: supabaseAuth.deleteUserAccount,
+    signOut: supabaseAuth.signOut,
+    clear: async sameAccount => {
+      const session = supabaseAuth.session;
+      if (!session?.user.id) throw new Error('Missing account');
+      const scope = 'supabase:' + session.user.id;
+      await clearDeviceCopies([
+        () => clearStoredState(scope),
+        () => clearAccountSidecars(session.user.id, sameAccount),
+        () => clearIndexedState(scope),
+        () => clearAccountAiData(session),
+        ...(sameAccount ? [
+          () => inbox.dismiss(), () => clearCredentialSession(true),
+          () => clearDeviceTrust(true), () => clearTrustedDevice(true),
+          () => removeDeviceEntry('boss-japan-tracker:theme:v1'),
+        ] : []),
+      ]);
+    },
+  });
+  if (exit.screen) return exit.screen;
   // Don't mount a ledger, sync engine, background services or editors behind
   // the sign-in screen. Only an SDK-confirmed account owns a configured app.
   if (supabaseAuth.configured && (supabaseAuth.loading || !hasSupabaseSession(supabaseAuth.session))) {
@@ -87,11 +112,12 @@ export function App() {
   }
   const effectiveSupabaseSession = supabaseAuth.session || cached;
   const storageScope = hasSupabaseSession(effectiveSupabaseSession) ? `supabase:${effectiveSupabaseSession.user.id}` : 'local';
-  return <AccountApp key={storageScope} storageScope={storageScope} supabaseAuth={supabaseAuth}
+  return <AccountApp startExit={exit.start} key={storageScope} storageScope={storageScope} supabaseAuth={supabaseAuth}
     inbox={inbox} effectiveSupabaseSession={effectiveSupabaseSession} />;
 }
 
-function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSession }: {
+function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSession, startExit }: {
+  startExit: StartExit;
   storageScope: string;
   supabaseAuth: ReturnType<typeof useSupabaseAuth>;
   inbox: ReturnType<typeof useInviteInbox>;
@@ -210,30 +236,8 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
     // A new task starts at its heading, not at the previous tab's deep scroll position.
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
   }, [safeTab]);
-  const clearSupabaseDeviceData = async () => {
-    setClearingDevice(true);
-    try {
-      inbox.dismiss();
-      if (effectiveSupabaseSession) clearAccountAiData(effectiveSupabaseSession);
-      clearStoredState(storageScope);
-      await clearIndexedState(storageScope);
-      clearCredentialSession();
-      await clearDeviceTrust();
-      await clearTrustedDevice();
-      try { localStorage.removeItem('boss-japan-tracker:theme:v1'); } catch { /* explicit device clear stays best-effort */ }
-    } catch (error) {
-      setClearingDevice(false);
-      throw error;
-    }
-  };
-  const signOut = async () => {
-    try { await supabaseAuth.signOut(); }
-    catch (error) {
-      // The account remains in use if sign-out failed. Do not lose future edits.
-      setClearingDevice(false);
-      throw error;
-    }
-  };
+  const exitAccount: ExitAction = (kind, confirmation) =>
+    startExit(kind, confirmation, () => setClearingDevice(true));
 
   useEffect(() => {
     const onLocationChange = () => {
@@ -502,7 +506,7 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
               )}
               {safeTab === 'weather' && <Weather state={state} />}
               {safeTab === 'stats' && <Stats state={state} onRecord={upsertReceipt} setState={setState} updateState={updateState} onTab={changeTab} onReturnToItinerary={canReturnToItinerary ? returnToItinerary : undefined} />}
-              {safeTab === 'settings' && <Settings supabaseAuth={supabaseAuth} initialSection={settingsSection} onSectionOpened={() => setSettingsSection('')} state={state} setState={setState} updateState={updateState} onReset={resetLocal} syncState={syncEngine.engineState} onPull={syncEngine.pull} onPush={syncEngine.push} onRetryFailed={handleSyncRetry} cloudSyncAvailable={isCloudSyncActive} storageScope={storageScope} supabaseAccountId={effectiveSupabaseSession?.user?.id || ''} supabaseSessionExpiresAt={(effectiveSupabaseSession?.expires_at || 0) * 1000} changeTab={changeTab} updatePassword={supabaseAuth.updatePassword} userEmail={userEmail} onSignOut={signOut} onClearDeviceData={clearSupabaseDeviceData} onReopenGuide={handleReopenGuide} onOpenPlannerView={(view) => { setPlannerView(view); changeTab('timeline'); }} />}
+              {safeTab === 'settings' && <Settings supabaseAuth={supabaseAuth} initialSection={settingsSection} onSectionOpened={() => setSettingsSection('')} state={state} setState={setState} updateState={updateState} onReset={resetLocal} syncState={syncEngine.engineState} onPull={syncEngine.pull} onPush={syncEngine.push} onRetryFailed={handleSyncRetry} cloudSyncAvailable={isCloudSyncActive} storageScope={storageScope} supabaseAccountId={effectiveSupabaseSession?.user?.id || ''} supabaseSessionExpiresAt={(effectiveSupabaseSession?.expires_at || 0) * 1000} changeTab={changeTab} updatePassword={supabaseAuth.updatePassword} userEmail={userEmail} onSignOut={supabaseAuth.signOut} onExit={exitAccount} onReopenGuide={handleReopenGuide} onOpenPlannerView={(view) => { setPlannerView(view); changeTab('timeline'); }} />}
             </ErrorBoundary>
           </div>
         </Suspense>

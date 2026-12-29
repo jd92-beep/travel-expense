@@ -60,9 +60,8 @@ export function reconcileChecklist(saved: unknown, packing: PackingSuggestion[] 
   return { items, seen: [...seen], omitted };
 }
 
-export function checklistStorageKey(scope: string, tripId: string) {
-  return `travel-ledger:checklist:v1:${encodeURIComponent(scope)}:${encodeURIComponent(tripId)}`;
-}
+// @ts-expect-error TS5097: also consumed by Node's strip-types test runner.
+export { checklistStorageKey } from '../../../contracts/device-keys.ts';
 
 export function parseChecklist(input: unknown): ChecklistItem[] {
   if (!input || typeof input !== 'object' || !('version' in input) || input.version !== 1 || !('items' in input) || !Array.isArray(input.items)) throw new Error('清單格式不正確，請選擇由本 app 匯出的 JSON。');

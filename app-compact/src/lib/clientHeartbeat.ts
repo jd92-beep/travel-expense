@@ -1,6 +1,8 @@
 import type { Session } from '@supabase/supabase-js';
 import { APP_SCHEMA_VERSION, APP_VERSION } from './constants';
 import { getSupabaseClient } from './supabase';
+import { heartbeatPrefix } from '../../../contracts/device-keys';
+import { exitStage } from '../../../contracts/device-clearance';
 
 export const CLIENT_CONTRACT_VERSION = 4;
 
@@ -35,12 +37,12 @@ async function sha256(value: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-export async function recordClientHeartbeat(session: Session | null | undefined): Promise<void> {
+export async function recordClientHeartbeat(session: Session | null | undefined, cancelled?: () => boolean): Promise<void> {
   if (!session?.user?.id || typeof window === 'undefined' || !crypto?.subtle) return;
   // A cold-boot hint can hold a JWT that expired while idle; wait for the refreshed session.
   if (session.expires_at && session.expires_at * 1000 <= Date.now()) return;
   const surface = appSurface();
-  const sentKey = `travel-expense:heartbeat:${session.user.id}:${surface}:v${CLIENT_CONTRACT_VERSION}`;
+  const sentKey = heartbeatPrefix(session.user.id) + surface + ':v' + CLIENT_CONTRACT_VERSION;
   try {
     const lastSent = Number(localStorage.getItem(sentKey) || 0);
     if (Date.now() - lastSent < HEARTBEAT_INTERVAL_MS) return;
@@ -48,6 +50,7 @@ export async function recordClientHeartbeat(session: Session | null | undefined)
     const supabase = getSupabaseClient(session);
     if (!supabase) return;
     const sessionIdHash = await sha256(`${session.user.id}:${installationId()}`);
+    if (cancelled?.() || exitStage(session.user.id)) return;
     const { error } = await supabase.from('app_usage_events').insert({
       user_id: session.user.id,
       session_id_hash: sessionIdHash,
@@ -62,7 +65,7 @@ export async function recordClientHeartbeat(session: Session | null | undefined)
       app_build: APP_VERSION,
       user_agent: navigator.userAgent.slice(0, 160),
     });
-    if (!error) localStorage.setItem(sentKey, String(Date.now()));
+    if (!error && !cancelled?.() && !exitStage(session.user.id)) localStorage.setItem(sentKey, String(Date.now()));
   } catch {
     // Advisory telemetry must never block login, sync, or offline use.
   }

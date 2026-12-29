@@ -1,3 +1,4 @@
+import type { ExitAction } from '../../../contracts/account-exit';
 import { Cloud, LogOut, NotebookText, Plane, RotateCcw, Server, ShieldCheck, Sparkles } from 'lucide-react';
 import type { Dispatch, SetStateAction } from 'react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -57,11 +58,11 @@ export function Settings({
   updatePassword,
   userEmail = null,
   onSignOut,
-  onClearDeviceData,
+  onExit,
   onReopenGuide,
   onOpenPlannerView,
 }: {
-  supabaseAuth: Pick<ReturnType<typeof useSupabaseAuth>, 'session' | 'deleteUserAccount'>;
+  supabaseAuth: Pick<ReturnType<typeof useSupabaseAuth>, 'session'>;
   state: AppState;
   setState: Dispatch<SetStateAction<AppState>>;
   updateState: (patch: Partial<AppState>) => void;
@@ -79,7 +80,7 @@ export function Settings({
   updatePassword?: (password: string) => Promise<void>;
   userEmail?: string | null;
   onSignOut?: () => Promise<void> | void;
-  onClearDeviceData?: () => Promise<void> | void;
+  onExit?: ExitAction;
   onReopenGuide?: () => void;
   onOpenPlannerView?: (view: PlannerView) => void;
 }) {
@@ -147,7 +148,7 @@ export function Settings({
     try {
       await onSignOut();
     } catch (err) {
-      setStatus(`登出失敗：${redactedError(err)}`);
+      setStatus('登出失敗。請檢查網絡，再試一次。');
     } finally {
       setBusy('');
     }
@@ -447,9 +448,7 @@ export function Settings({
         updatePassword={updatePassword}
         onSignOut={onSignOut}
         onSignOutClick={handleSupabaseSignOut}
-        onClearDeviceData={onClearDeviceData}
-        onReset={onReset}
-        deleteUserAccount={supabaseAuth.deleteUserAccount}
+        onExit={onExit}
       />
       <ThemeSection ctx={ctx} />
       <CredentialsSection

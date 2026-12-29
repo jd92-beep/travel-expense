@@ -27,10 +27,19 @@ export function aiSessionScope(session: Session | null) {
 }
 export function clearAccountAiData(session: Session) {
   // Device erasure also works when this account most recently signed in with email.
-  try {
-    const prefix = devicePrefix(sessionClaims(session).iss,session.user.id);
-    for (const key of Object.keys(localStorage)) if (key.startsWith(prefix)) localStorage.removeItem(key);
-  } catch { /* No verified device namespace to erase. */ }
+  let claims;
+  try { claims = sessionClaims(session); }
+  catch { return; }
+  if (claims?.sub !== session.user.id || typeof claims.iss !== 'string' || !claims.iss) return;
+  const prefix = devicePrefix(claims.iss, session.user.id);
+  let incomplete = false;
+  for (const key of Object.keys(localStorage)) if (key.startsWith(prefix)) {
+    try {
+      localStorage.removeItem(key);
+      if (localStorage.getItem(key) !== null) incomplete = true;
+    } catch { incomplete = true; }
+  }
+  if (incomplete) throw new Error('Device clearance incomplete');
 }
 function envelopeFrom(value: unknown): Envelope {
   const e = value as Envelope | null;

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { afterLeavingTrip } from '../../contracts/ledger-access';
+import { afterLeavingTrip, afterObsoletePull, tripAccessRevision } from '../../contracts/ledger-access';
 import { canCopyInvite, changeMembership, pendingOnTrip, removeInvitation, sharingError, storeInvitation } from '../../contracts/trip-sharing';
 import { mergeAccountingSnapshots, partyForTrip, pendingPartyWrite, withPartyEdit } from '../../contracts/ledger-people';
 import { mergeInviteDrafts, type Sharing } from '../../contracts/guide-delivery';
@@ -113,6 +113,12 @@ const prior = { ...lost, activeTripId: 'a', persons: [a] };
 const switched = afterLeavingTrip(prior, viewer, []);
 assert.equal(switched.activeTripId, other.id);
 assert.deepEqual(switched.persons, [b]);
+assert.equal(tripAccessRevision(switched), 1);
+const fetching = { ...prior, globalSyncStatus: 'pulling' };
+const discarded = afterObsoletePull({ ...switched, globalSyncStatus: 'pulling' }, fetching);
+assert.equal(discarded?.globalSyncStatus, 'idle');
+assert.equal(discarded?.trips.some(t => t.id === viewer.id), false);
+assert.equal(afterObsoletePull(switched, switched), undefined);
 assert.equal(afterLeavingTrip(lost, { ...viewer, supabaseId: 'reused' }, []), lost);
 
 for (const role of ['unknown', 'owner', 'viewer', 'editor','admin']) {

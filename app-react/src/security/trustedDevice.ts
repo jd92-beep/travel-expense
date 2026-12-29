@@ -1,3 +1,4 @@
+import { clearDeviceCopies, clearTrustKey, removeDeviceEntry } from '../../../contracts/device-clearance';
 import type { TrustedBrokerDevice } from '../lib/credentialBroker';
 
 const TRUSTED_DEVICE_META_KEY = 'travel-expense-react:trusted-broker-device:v1';
@@ -64,20 +65,6 @@ async function getPrivateKey(): Promise<CryptoKey | null> {
   }
 }
 
-async function clearPrivateKey(): Promise<void> {
-  try {
-    const db = await openTrustDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(TRUST_STORE, 'readwrite');
-      tx.objectStore(TRUST_STORE).delete(TRUST_PRIVATE_KEY);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error || new Error('Trusted device key clear failed'));
-    }).finally(() => db.close());
-  } catch {
-    // Best effort.
-  }
-}
-
 export function loadTrustedDevice(): TrustedBrokerDevice | null {
   try {
     const raw = localStorage.getItem(TRUSTED_DEVICE_META_KEY);
@@ -133,7 +120,13 @@ export async function signTrustedDeviceChallenge(deviceId: string, challenge: st
   return bytesToB64Url(signature);
 }
 
-export async function clearTrustedDevice(): Promise<void> {
-  localStorage.removeItem(TRUSTED_DEVICE_META_KEY);
-  await clearPrivateKey();
+export async function clearTrustedDevice(strict = false): Promise<void> {
+  try {
+    await clearDeviceCopies([
+      () => removeDeviceEntry(TRUSTED_DEVICE_META_KEY),
+      () => clearTrustKey(openTrustDb, TRUST_STORE, TRUST_PRIVATE_KEY),
+    ]);
+  } catch (error) {
+    if (strict) throw error;
+  }
 }

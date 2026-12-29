@@ -248,7 +248,7 @@
 +    }
    }, [supabase]);
 
-   const deleteUserAccount = useCallback(async () => {
+   const deleteUserAccount = useCallback(async (confirmation: string, current: () => boolean) => {
 --- a/src/lib/domain.ts
 +++ b/src/lib/domain.ts
 @@ -3,6 +3,7 @@

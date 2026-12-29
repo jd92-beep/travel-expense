@@ -73,6 +73,10 @@ exports.accountEntry = function accountEntry(test, expect, base) {
       if (table === 'trips') {
         if (!empty) data.push(trip(first, uid, 'Prior journey', 9300, 'JPY'));
         if (visible) data.push(trip(second, owner, '新加坡同行', 172.89, 'SGD'));
+        if (visible && history.holdVisible) {
+          history.held = true;
+          await history.holdVisible;
+        }
       }
       if (visible && table === 'trip_members') data = [{ trip_id: second, user_id: uid, role: 'viewer', status: 'active' }];
       if (visible && table === 'trip_accounting_people') data = [
@@ -300,6 +304,179 @@ exports.accountEntry = function accountEntry(test, expect, base) {
       expect((await state(page)).trips || []).toHaveLength(0);
     });
 
+    async function openAccount(page) {
+      await page.goto(base + '#settings');
+      const panel = page.getByRole('button', { name: /雲端帳號與密碼設定/ });
+      await expect(panel).toBeVisible();
+      if (await panel.getAttribute('aria-expanded') !== 'true') await panel.click();
+      await expect(button(page, '永久刪除帳戶')).toBeVisible();
+    }
+
+    test('account exit checks identity and server confirmation before changing any copy', async ({ page }, info) => {
+      const log = await harness(page, { signedIn: true });
+      const diagnostics = [], mirrors = [], deletes = [];
+      let changed = true, outcome = 409;
+      page.on('console', msg => { if (msg.text().includes(marker)) diagnostics.push(msg.type()); });
+      page.on('request', req => {
+        if (/notion/i.test(req.url()) && /PATCH|DELETE|PUT/.test(req.method())) mirrors.push(req.method());
+      });
+      await page.route(origin + '/auth/v1/user', async route => {
+        return route.fulfill({ json: { ...session().user, id: changed ? second : uid } });
+      });
+      await page.route(origin + '/rest/v1/rpc/delete_own_user_account', async route => {
+        deletes.push(route.request().method());
+        return route.fulfill({ status: outcome, json: { code: '23503', message: marker } });
+      });
+      await page.setViewportSize({ width: 390, height: 820 });
+      await openAccount(page);
+      await button(page, '永久刪除帳戶').click();
+      const dialog = page.getByRole('dialog', { name: '永久刪除帳戶' });
+      const confirm = button(dialog, '確認永久刪除帳戶');
+      const field = dialog.getByRole('textbox');
+      await expect(dialog).toContainText('Notion 副本同已匯出檔案唔會自動刪除');
+      await expect(dialog).toContainText('私人開支唔會轉交');
+      await expect(confirm).toBeDisabled();
+      await field.fill('wrong@example.invalid');
+      await expect(confirm).toBeDisabled();
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+      await button(page, '永久刪除帳戶').click();
+      await expect(field).toHaveValue('');
+      await dialog.screenshot({ path: info.outputPath('delete-account.png') });
+      await page.setViewportSize({ width: 320, height: 475 });
+      await field.fill(email.toUpperCase());
+      await expect(confirm).toBeEnabled();
+      expect(await dialog.evaluate(n => n.scrollWidth <= n.clientWidth + 1)).toBe(true);
+      expect((await confirm.boundingBox()).height).toBeGreaterThanOrEqual(44);
+      await confirm.click();
+      await expect(dialog.getByRole('alert')).toContainText('核對');
+      await expect(field).toHaveValue('');
+      expect(deletes).toEqual([]);
+      changed = false;
+      await field.fill(email);
+      await confirm.click();
+      await expect(dialog.getByRole('alert')).toContainText('本機帳本已保留');
+      await expect(confirm).toBeDisabled();
+      expect(deletes).toEqual(['POST']);
+      outcome = 503;
+      await field.fill(email);
+      await confirm.click();
+      await expect(dialog.getByRole('alert')).toContainText('未能確認雲端結果');
+      await expect(confirm).toBeDisabled();
+      await expect(field).toBeDisabled();
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+      expect(deletes).toEqual(['POST', 'POST']);
+      expect(mirrors).toEqual([]);
+      expect(log.auth.filter(([path]) => path === 'logout')).toEqual([]);
+      expect((await state(page)).trips.map(t => t.id)).toEqual(['overlap']);
+      expect(JSON.stringify(await state(page))).not.toContain(marker);
+      expect(await page.locator('body').innerText()).not.toContain(marker);
+      expect(diagnostics).toEqual([]);
+      expect(log.errors).toEqual([]);
+    });
+
+    test('account exit pauses another open ledger without letting a marker authorize deletion', async ({ page }) => {
+      const log = await harness(page, { signedIn: true });
+      const next = await page.context().newPage();
+      const other = await harness(next, { signedIn: true });
+      const prefix = 'travel-expense:finish-device-exit:v1:';
+      try {
+        await openAccount(page);
+        await openAccount(next);
+        await page.evaluate(k => localStorage.setItem(k, 'clear'), prefix + second);
+        await expect(button(next, '永久刪除帳戶')).toBeVisible();
+        await page.evaluate(k => localStorage.setItem(k, 'clear'), prefix + uid);
+        await expect(next.getByRole('heading', { name: '另一個分頁正處理登出' })).toBeVisible();
+        await expect(next.locator('nav')).toHaveCount(0);
+        expect((await state(next)).trips.map(t => t.id)).toEqual(['overlap']);
+        await page.evaluate(k => localStorage.removeItem(k), key);
+        await next.evaluate(() => {
+          window.location.hash = '#history';
+          window.dispatchEvent(new Event('pagehide'));
+        });
+        await expect(next.locator('nav')).toHaveCount(0);
+        expect(await page.evaluate(k => localStorage.getItem(k), key)).toBeNull();
+        for (const activity of [log, other]) {
+          expect(activity.writes).not.toContain('delete_own_user_account');
+          expect(activity.auth.filter(([path]) => path === 'logout')).toEqual([]);
+          expect(activity.errors).toEqual([]);
+        }
+      } finally { await next.close(); }
+    });
+
+    test('account exit retries only the interrupted stage, never deleting twice or wiping another account', async ({ page }, info) => {
+      const log = await harness(page, { signedIn: true });
+      const events = [];
+      let resume;
+      const delayed = new Promise(resolve => { resume = resolve; });
+      await page.route(origin + '/rest/v1/rpc/delete_own_user_account', async route => {
+        events.push('delete');
+        await delayed;
+        await route.fulfill({ status: 204 });
+      });
+      await page.route(origin + '/auth/v1/logout*', async route => {
+        events.push('logout:' + new URL(route.request().url()).searchParams.get('scope'));
+        if (events.length === 2) return route.fulfill({ status: 400, json: { message: marker } });
+        return route.fulfill({ status: 204 });
+      });
+      const otherKey = key.replace(uid, owner);
+      const listKey = id => 'travel-ledger:checklist:v1:' + encodeURIComponent('supabase:' + id) + ':orphan-trip';
+      const sidecars = { list: listKey(uid), peer: listKey(owner), beat: 'travel-expense:heartbeat:' + uid + ':android:v4' };
+      await page.addInitScript(({ key, otherKey }) => {
+        localStorage.setItem(otherKey, 'do-not-erase');
+        const remove = Storage.prototype.removeItem;
+        Storage.prototype.removeItem = function (name) {
+          if (name === key && window.refuseClear) return;
+          return remove.call(this, name);
+        };
+      }, { key, otherKey });
+      await openAccount(page);
+      expect(await page.evaluate(s => {
+        for (const k of Object.values(s)) localStorage.setItem(k, 'private-sidecar');
+        return Object.values(s).every(k => localStorage.getItem(k) === 'private-sidecar');
+      }, sidecars)).toBe(true);
+      await button(page, '永久刪除帳戶').click();
+      const dialog = page.getByRole('dialog', { name: '永久刪除帳戶' });
+      await dialog.getByRole('textbox').fill(email);
+      const confirm = button(dialog, '確認永久刪除帳戶');
+      await page.evaluate(() => { window.refuseClear = true; });
+      try {
+        await confirm.evaluate(el => { el.click(); el.click(); });
+        await expect.poll(() => events.length).toBe(1);
+        await page.keyboard.press('Escape');
+        await expect(dialog).toBeVisible();
+        await expect(button(dialog, '處理中…')).toBeDisabled();
+        await expect(button(dialog, '關閉')).toBeDisabled();
+        expect((await state(page)).trips.map(t => t.id)).toEqual(['overlap']);
+      } finally { resume(); }
+      await expect(page.getByRole('alert')).toContainText('未能確認清除');
+      await expect(page.getByText('雲端已確認刪除帳戶。')).toBeVisible();
+      expect(events).toEqual(['delete']);
+      await page.evaluate(() => { window.refuseClear = false; });
+      await button(page, '重試清除並登出').click();
+      await expect(page.getByRole('alert')).toContainText('登出未完成');
+      await expect(page.locator('nav')).toHaveCount(0);
+      expect(events).toEqual(['delete', 'logout:local']);
+      expect(await page.evaluate(k => localStorage.getItem(k), key)).toBeNull();
+      await page.reload();
+      await expect(page.getByRole('alert')).toContainText('登出未完成');
+      await page.screenshot({ path: info.outputPath('exit-retry.png') });
+      await page.evaluate(() => { window.location.hash = '#history'; window.dispatchEvent(new Event('pagehide')); });
+      await expect(page.locator('nav')).toHaveCount(0);
+      expect(await page.evaluate(k => localStorage.getItem(k), key)).toBeNull();
+      await button(page, '重試登出').click();
+      await expect(page.getByText('旅程雲端登入')).toBeVisible();
+      await page.reload();
+      await expect(page.getByText('旅程雲端登入')).toBeVisible();
+      expect(await page.evaluate(k => localStorage.getItem(k), otherKey)).toBe('do-not-erase');
+      expect(await page.evaluate(k => localStorage.getItem(k), key)).toBeNull();
+      expect(await page.evaluate(s => [s.list, s.beat, s.peer].map(k => localStorage.getItem(k)), sidecars))
+        .toEqual([null, null, 'private-sidecar']);
+      expect(events).toEqual(['delete', 'logout:local', 'logout:local']);
+      expect(log.errors).toEqual([]);
+    });
+
     test('sharing links, people and member changes are scoped, deliberate and never persisted as capabilities', async ({ page }, info) => {
       const log = await harness(page, { signedIn: true });
       const calls = [], partyWrites = [];
@@ -445,6 +622,11 @@ exports.accountEntry = function accountEntry(test, expect, base) {
       });
       await page.goto(base + link);
       await button(page, '確認加入').click();
+      // Freeze the trip list selected before the leave RPC, but return it
+      // only after the client has removed the departed member's copy.
+      await expect(button(page, '開啟旅程')).toBeVisible();
+      let resolveList;
+      log.holdVisible = new Promise(resolve => { resolveList = resolve; });
       await button(page, '開啟旅程').click();
       await expect.poll(async () => (await state(page)).activeTripId).toBe('supabase_' + second);
       await page.evaluate(() => { window.location.hash = '#settings'; });
@@ -461,16 +643,34 @@ exports.accountEntry = function accountEntry(test, expect, base) {
       await leave.click();
       await expect(panel.getByRole('alert')).toContainText('權限');
       expect((await state(page)).trips).toHaveLength(2);
+      await expect.poll(() => log.held).toBe(true);
       denied = false;
       page.once('dialog', d => d.accept());
       await leave.click();
       await expect(panel).toContainText('Prior journey');
       await expect(leave).toHaveCount(0);
       await expect.poll(async () => (await state(page)).activeTripId).toBe('overlap');
+      await page.evaluate(({ key, second }) => {
+        const write = Storage.prototype.setItem;
+        window.restoredDepartedTrip = false;
+        Storage.prototype.setItem = function (name, raw) {
+          if (name === key && JSON.parse(raw).trips?.some(t => t.supabaseId === second)) {
+            window.restoredDepartedTrip = true;
+          }
+          return write.call(this, name, raw);
+        };
+      }, { key, second });
+      resolveList();
+      await expect.poll(async () => (await state(page)).globalSyncStatus).not.toBe('pulling');
+      expect(await page.evaluate(() => window.restoredDepartedTrip)).toBe(false);
       const result = await state(page);
       expect(result.trips.map(t => t.id)).toEqual(['overlap']);
       expect(result.persons.map(p => p.name)).toEqual(['Ann']);
       expect(result.budget).toBe(9300);
+      expect(result.tripAccessRevision).toBeGreaterThan(0);
+      await page.reload();
+      await expect(panel).toContainText('Prior journey');
+      await expect.poll(async () => (await state(page)).trips.map(t => t.id)).toEqual(['overlap']);
       expect(leaves).toEqual([{ p_trip_id: second }, { p_trip_id: second }]);
       expect(log.writes).not.toContain('trips');
       expect(log.errors).toEqual([]);

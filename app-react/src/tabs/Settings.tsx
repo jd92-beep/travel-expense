@@ -1,3 +1,6 @@
+import { clearTrust } from '../../../contracts/device-clearance';
+import { AccountActions } from '../../../contracts/ui/AccountActions';
+import type { ExitAction } from '../../../contracts/account-exit';
 import { TripSharing } from '../../../contracts/ui/TripSharing';
 import { sharingLabel } from '../../../contracts/trip-sharing';
 import { afterLeavingTrip } from '../../../contracts/ledger-access';
@@ -52,8 +55,6 @@ import {
   pushTripPage,
   testNotion,
   type ReactMappingDiagnostics,
-  archiveReceipt,
-  notionFetch,
 } from '../lib/notion';
 import { canUseNotionMirror, configuredNotionDatabaseId, hasUserScopedNotionDatabase, notionMirrorGuardMessage } from '../lib/notionAccess';
 import { receiptSourceTombstoneKey } from '../lib/syncMerge';
@@ -99,10 +100,10 @@ export function Settings({
   updatePassword,
   userEmail = null,
   onSignOut,
-  onClearDeviceData,
+  onExit,
   onReopenGuide,
 }: {
-  supabaseAuth: Pick<ReturnType<typeof useSupabaseAuth>, 'session' | 'deleteUserAccount'>;
+  supabaseAuth: Pick<ReturnType<typeof useSupabaseAuth>, 'session'>;
   state: AppState;
   setState: Dispatch<SetStateAction<AppState>>;
   updateState: (patch: Partial<AppState>) => void;
@@ -117,7 +118,7 @@ export function Settings({
   updatePassword?: (password: string) => Promise<void>;
   userEmail?: string | null;
   onSignOut?: () => Promise<void> | void;
-  onClearDeviceData?: () => Promise<void> | void;
+  onExit?: ExitAction;
   onReopenGuide: () => void;
 }) {
   const persons = getPersons(state);
@@ -147,9 +148,6 @@ export function Settings({
   const [schemaDiag, setSchemaDiag] = useState<Array<{ name: string; type: string; mapped: string | null }> | null>(null);
   const [mappingDiag, setMappingDiag] = useState<ReactMappingDiagnostics | null>(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-  const [showClearDeviceConfirm, setShowClearDeviceConfirm] = useState(false);
-  const [deleteConfirmEmailInput, setDeleteConfirmEmailInput] = useState('');
-  const [showDeleteAccountConfirm, setShowDeleteAccountConfirm] = useState(false);
   const sharingSession = supabaseAuth.session;
 
   const handleSupabaseSignOut = async () => {
@@ -159,67 +157,7 @@ export function Settings({
     try {
       await onSignOut();
     } catch (err) {
-      setStatus(`登出失敗：${redactedError(err)}`);
-    } finally {
-      setBusy('');
-    }
-  };
-
-  const handleClearDeviceAndSignOut = async () => {
-    if (!onClearDeviceData || !onSignOut) return;
-    setBusy('清除裝置資料');
-    setStatus('');
-    try {
-      await onClearDeviceData();
-      await onSignOut();
-      setShowClearDeviceConfirm(false);
-    } catch (err) {
-      setStatus(`清除裝置資料失敗：${redactedError(err)}`);
-    } finally {
-      setBusy('');
-    }
-  };
-
-  const handleDeleteAccount = async () => {
-    if (!onClearDeviceData || !onReset) return;
-    setBusy('永久刪除帳戶');
-    setStatus('');
-    try {
-      // 1. Notion best-effort 歸檔
-      const privateTrips = (state.trips || []).filter(
-        t => t.supabaseId && t.sharing?.role === 'owner' && !t.sharing?.isShared
-      );
-      for (const trip of privateTrips) {
-        if (trip.notionPageId) {
-          const notionState = { ...state, activeTripId: trip.id };
-          // Archive trip page
-          await notionFetch(notionState, `/pages/${trip.notionPageId}`, {
-            method: 'PATCH',
-            body: JSON.stringify({ archived: true })
-          }).catch((e: any) => console.warn('[Notion] archive trip failed:', e));
-          
-          // Archive receipts
-          const receipts = state.receipts.filter(r => r.tripId === trip.id && r.notionPageId);
-          for (const receipt of receipts) {
-            await archiveReceipt(state, receipt).catch((e: any) => console.warn('[Notion] archive receipt failed:', e));
-          }
-        }
-      }
-
-      // 2. 呼叫 Supabase 註銷 RPC (會同時 trigger signOut)
-      await supabaseAuth.deleteUserAccount();
-
-      // 3. 清理本地所有資料
-      await onClearDeviceData();
-      
-      // 4. 重設 app 狀態為 blank state
-      await onReset();
-      setShowDeleteAccountConfirm(false);
-      setDeleteConfirmEmailInput('');
-      setStatus('帳戶及私有資料已永久刪除 💨');
-    } catch (err) {
-      console.error(err);
-      setStatus(err instanceof Error ? err.message : '刪除帳戶失敗，請重試');
+      setStatus('登出失敗。請檢查網絡，再試一次。');
     } finally {
       setBusy('');
     }
@@ -1772,19 +1710,11 @@ export function Settings({
                   <LogOut size={18} /> 登出
                 </button>
               )}
-              {onClearDeviceData && onSignOut && (
-                <button className="danger" type="button" disabled={!!busy} onClick={() => setShowClearDeviceConfirm(true)} aria-label="清除此裝置資料並登出 Supabase">
-                  <Trash2 size={18} /> 清除此裝置資料
-                </button>
-              )}
-              {onClearDeviceData && onSignOut && (
-                <button className="danger" type="button" disabled={!!busy} style={{ background: '#dc2626', color: 'white' }} onClick={() => setShowDeleteAccountConfirm(true)} aria-label="永久刪除帳戶">
-                  <UserMinus size={18} /> 永久刪除帳戶
-                </button>
-              )}
             </div>
           </GlassCard>
           <PasswordUpdate update={updatePassword} busy={!!busy} setBusy={setBusy} icons={{ Eye: ShowPassword, EyeOff: HidePassword }} />
+          {onExit && <AccountActions state={state} email={userEmail || null} busy={!!busy} onExit={onExit}
+            deviceIcon={<Trash2 size={18} />} accountIcon={<UserMinus size={18} />} />}
         </AccordionCard>
       )}
 
@@ -1824,7 +1754,15 @@ export function Settings({
       )}
         <div className="action-row wrap">
           <button className="danger" type="button" onClick={() => { clearCredentialSession(); updateState({ credentialSession: '', credentialSessionExpiresAt: 0 }); }}><KeyRound size={18} /> 清除 broker session</button>
-          <button className="danger" type="button" onClick={() => { clearDeviceTrust(); void clearTrustedDevice(); setStatus('已清除此裝置信任，下次開 app 會重新鎖定。'); }}><ShieldCheck size={18} /> 清除裝置信任</button>
+          <button className="danger" type="button" disabled={!!busy} onClick={async () => {
+          setBusy('清除裝置信任');
+          const cleared = await clearTrust([
+            () => clearDeviceTrust(true), () => clearTrustedDevice(true), () => clearCredentialSession(true),
+          ]);
+          updateState({ credentialSession: '', credentialSessionExpiresAt: 0 });
+          setStatus(cleared ? '已清除此裝置信任，下次開 app 會重新鎖定。' : '未能確認清除裝置信任。請重試，完成前唔好交畀其他人使用。');
+          setBusy('');
+        }}><ShieldCheck size={18} /> 清除裝置信任</button>
           <button className="danger" type="button" disabled={!!busy} onClick={async () => {
             if (!window.confirm('確定清除 React 本地紀錄？')) return;
             setBusy('清除資料');
@@ -1892,91 +1830,6 @@ export function Settings({
             <span>網絡狀態代理：{stressLatency ? '延遲 (5s) ⏳' : '正常 ⚡'} · {stressFault ? '伺服器故障模擬中 (500) ⚠️' : '連線正常 ✅'}</span>
           </div>
         </AccordionCard>
-      )}
-
-      {showClearDeviceConfirm && (
-        <div
-          className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label="清除此裝置資料"
-          style={{ placeItems: 'center', zIndex: 9999, padding: '20px 20px max(110px, env(safe-area-inset-bottom))' }}
-        >
-          <div className="modal settings-clear-device-modal">
-            <div className="settings-warning-icon">
-              <AlertTriangle size={30} />
-            </div>
-            <h2>清除此裝置資料？</h2>
-            <p>
-              會清除此帳號喺本機嘅快取資料、裝置信任同 IndexedDB snapshot，然後登出 Supabase。
-            </p>
-            <p className="muted">
-              雲端 Supabase / Notion 資料不會刪除；下次登入會重新由雲端同步。
-            </p>
-            <div className="modal-actions">
-              <button className="secondary" type="button" disabled={!!busy} onClick={() => setShowClearDeviceConfirm(false)}>
-                取消
-              </button>
-              <button className="danger" type="button" disabled={!!busy} onClick={() => void handleClearDeviceAndSignOut()}>
-                <Trash2 size={18} /> 確認清除並登出
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {showDeleteAccountConfirm && (
-        <div
-          className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label="永久刪除帳戶"
-          style={{ placeItems: 'center', zIndex: 9999, padding: '20px 20px max(110px, env(safe-area-inset-bottom))' }}
-        >
-          <div className="modal settings-clear-device-modal">
-            <div className="settings-warning-icon" style={{ color: '#dc2626' }}>
-              <AlertTriangle size={30} />
-            </div>
-            <h2>⚠️ 永久刪除帳戶及資料？</h2>
-            <p style={{ color: '#dc2626', fontWeight: 600 }}>
-              呢個操作係絕對無得撤銷嘅！
-            </p>
-            <p>
-              如果確認，你嘅 Supabase 帳號、所有個人設定、未共享嘅私有旅程以及相關消費紀錄都會被徹底刪除。
-            </p>
-            <p className="muted" style={{ fontSize: '12px' }}>
-              💡 對於同其他人共享緊嘅旅程，相關嘅 Supabase 同 Notion 數據將會被保留，等其他成員仲可以繼續存取 shared trip 資訊。
-            </p>
-            <div style={{ marginTop: '12px', width: '100%' }}>
-              <label style={{ display: 'grid', gap: '4px', fontSize: '12px', fontWeight: 800, color: '#374151', textAlign: 'left' }}>
-                請輸入你嘅 Email 帳號以確認刪除:
-                <input
-                  type="text"
-                  value={deleteConfirmEmailInput}
-                  onChange={(e) => setDeleteConfirmEmailInput(e.target.value)}
-                  placeholder={userEmail || ''}
-                  style={{ width: '100%', padding: '9px 12px', border: '1px solid rgba(220, 38, 38, 0.3)', borderRadius: '8px', fontSize: '13px', outline: 'none', background: 'white' }}
-                />
-              </label>
-            </div>
-            <div className="modal-actions">
-              <button className="secondary" type="button" disabled={!!busy} onClick={() => {
-                setShowDeleteAccountConfirm(false);
-                setDeleteConfirmEmailInput('');
-              }}>
-                取消
-              </button>
-              <button
-                className="danger"
-                type="button"
-                disabled={!!busy || deleteConfirmEmailInput.trim().toLowerCase() !== (userEmail || '').trim().toLowerCase()}
-                onClick={() => void handleDeleteAccount()}
-              >
-                <Trash2 size={18} /> 確認永久刪除帳戶
-              </button>
-            </div>
-          </div>
-        </div>
       )}
 
       {showDeleteConfirm && (() => {

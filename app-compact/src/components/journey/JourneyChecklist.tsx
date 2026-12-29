@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type ChangeEvent, type FormEvent } f
 import { Check, Download, Pencil, Plus, Trash2, Upload, Undo2, Luggage } from 'lucide-react';
 import { AI_CHECKLIST_GROUP, CHECKLIST_GROUPS, CHECKLIST_LIMIT, checklistStorageKey, reconcileChecklist, downloadJourneyFile, mergeChecklist, parseChecklist, type ChecklistGroup, type ChecklistItem } from '../../lib/journeyTools';
 import type { PackingSuggestion } from '../../lib/types';
+import { snapshotBlocked } from '../../../../contracts/device-clearance';
 
 function readChecklist(key: string, packing: PackingSuggestion[]) {
   try {
@@ -40,6 +41,7 @@ export function JourneyChecklist({ scope, tripId, tripName, packing }: { scope: 
 
   function save(next: ChecklistItem[]) {
     if (initial.unreadable) return false;
+    if (snapshotBlocked(scope)) { setError('正在登出，未有寫入清單。'); return false; }
     if (next.length > CHECKLIST_LIMIT) { setError(`清單最多 ${CHECKLIST_LIMIT} 項。`); return false; }
     try {
       localStorage.setItem(storageKey, JSON.stringify({ version: 1, items: next, seen: initial.seen }));

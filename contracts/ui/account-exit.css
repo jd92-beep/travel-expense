@@ -1,0 +1,35 @@
+.account-actions {
+  display: grid; gap: 8px; grid-template-columns: minmax(0,1fr);
+  color: var(--journey-ink, var(--theme-text, #183a47));
+}
+.account-actions h3 { margin: 6px 0 0; color: inherit; font-size: .9375rem; }
+.account-actions > button {
+  display: flex; align-items: center; gap: 13px; min-height: 56px; padding: 11px 14px;
+  border: 1px solid var(--journey-rule, var(--theme-border, #cbd5d8));
+  background: var(--journey-surface, var(--theme-surface, white)); color: inherit;
+  border-radius: 13px; text-align: start; font-size: .9375rem; font-weight: 650; cursor: pointer;
+}
+.account-actions > button svg { flex: none; }
+.account-actions > button:last-of-type svg { color: var(--theme-status-danger, #bd2940); }
+.account-actions > button small { display: block; color: inherit; font-size: .8125rem; font-weight: 450; margin-top: 2px; }
+.account-actions > button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+dialog.account-exit .tf-body {
+  display: flex; flex-direction: column; overflow-wrap: anywhere; gap: 12px; text-align: start;
+}
+dialog.account-exit .tf-body > * { flex: none; }
+dialog.account-exit .tf-body :is(p, label) { color: inherit; margin: 0; font-size: .9375rem; line-height: 1.55; }
+.account-exit .exit-context { padding: 12px; background: var(--tf-soft); border-radius: 12px; display: grid; gap: 3px; }
+.account-exit .exit-context span, .account-exit label span { font-size: .875rem; }
+.account-exit .exit-warning { border-inline-start: 3px solid var(--theme-status-danger, #bd2940); padding-inline-start: 12px; }
+.account-exit .tf-body label { display: grid; gap: 6px; font-weight: 650; }
+.account-exit .tf-body input { width: 100%; min-width: 0; min-height: 48px; font-size: 1rem; scroll-margin-block: 12px; }
+dialog.account-exit .tf-actions { grid-template-columns: minmax(4rem, 1fr) minmax(0,1.8fr); }
+dialog.account-exit button.exit-delete { background: #a22437; color: white; border-color: #a22437; }
+.exit-progress {
+  min-height: 100vh; min-height: 100dvh; padding: 26px; display: grid; place-items: center; color: #143949; background: #f4f9f8;
+}
+.exit-progress section { display: grid; max-width: 25rem; gap: 16px; }
+.exit-progress :is(h1,p) { margin: 0; line-height: 1.5; font-size: 1rem; color: inherit; }
+.exit-progress h1 { font-size: 1.375rem; }
+.exit-progress button { color: white; background: #105965; min-height: 48px; border-radius: 12px; border: 0; font-size: 1rem; cursor: pointer; }
+.exit-progress button + button { color: #143949; background: transparent; border: 1px solid currentColor; }

@@ -18,6 +18,7 @@ type CachedTrip = {
 };
 
 type CachedLedger = {
+  tripAccessRevision?: number;
   activeTripId?: string;
   trips?: CachedTrip[];
   receipts: Array<{ id: string; tripId?: string; store: string }>;
@@ -31,6 +32,31 @@ type CachedLedger = {
   notionDeletedSourceIds?: string[];
   syncQueue?: Array<{ type: string; entityId: string; payload?: { tripId?: string } }>;
 };
+
+// A list fetched before a successful leave can be internally complete and
+// still be stale. Never feed that response (including its profile, Notion
+// side and accounting rows) to a later revision of this account's ledger.
+// Do not persist a denylist: a fresh invitation may legitimately restore access.
+export function tripAccessRevision(state: { tripAccessRevision?: number }) {
+  const n = state.tripAccessRevision;
+  return n && Number.isSafeInteger(n) && n > 0 ? n : 0;
+}
+
+export function afterObsoletePull<S extends {
+  tripAccessRevision?: number; globalSyncStatus?: string;
+  syncQueue?: Array<{ status: string; error?: string }>;
+}>(current: S, requested: S): S | undefined {
+  if (tripAccessRevision(current) === tripAccessRevision(requested)) return;
+  if (current.globalSyncStatus !== 'pulling') return current;
+  const queue = current.syncQueue || [];
+  const failed = queue.find(q => q.status === 'error' || q.status === 'failed');
+  const pending = queue.some(q => q.status === 'queued' || q.status === 'syncing');
+  return {
+    ...current,
+    globalSyncStatus: failed ? 'error' : pending ? 'queued' : 'idle',
+    syncError: failed?.error || '',
+  };
+}
 
 export function pruneRevokedTrips<S extends CachedLedger>(
   state: S,
@@ -70,6 +96,7 @@ export function pruneRevokedTrips<S extends CachedLedger>(
     (day.spots || []).flatMap((spot, i) => [spot.spotId, spot.id, day.date + '_' + i]))));
   const next = {
     ...state,
+    tripAccessRevision: tripAccessRevision(current) + 1,
     activeTripId,
     trips: remaining.map(trip => ({ ...trip, active: trip.id === activeTripId && !trip.archived })),
     receipts, peopleByTripId, shareRatiosByTripId,

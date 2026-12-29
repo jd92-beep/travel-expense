@@ -1,3 +1,4 @@
+import { clearTrust } from '../../../../contracts/device-clearance';
 import { AlertTriangle, Cloud, Copy, Download, KeyRound, RotateCcw, Server, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { AccordionCard } from '../../components/AccordionCard';
@@ -200,7 +201,15 @@ export function DataSection({ ctx, session, syncState, storageScope, brokerReady
         <button className="secondary" type="button" onClick={previewTripShareExport}><Copy size={18} /> Preview trip share</button>
         <button className="secondary" type="button" onClick={previewDiagnosticsExport}><ShieldCheck size={18} /> Preview diagnostics</button>
         <button className="danger" type="button" onClick={() => { clearCredentialSession(); updateState({ credentialSession: '', credentialSessionExpiresAt: 0 }); }}><KeyRound size={18} /> 清除 broker session</button>
-        <button className="danger" type="button" onClick={() => { clearDeviceTrust(); void clearTrustedDevice(); clearCredentialSession(); updateState({ credentialSession: '', credentialSessionExpiresAt: 0 }); setStatus('已移除裝置信任，下次開啟需解鎖。'); }}><ShieldCheck size={18} /> 清除裝置信任</button>
+        <button className="danger" type="button" disabled={!!busy} onClick={async () => {
+          setBusy('清除裝置信任');
+          const cleared = await clearTrust([
+            () => clearDeviceTrust(true), () => clearTrustedDevice(true), () => clearCredentialSession(true),
+          ]);
+          updateState({ credentialSession: '', credentialSessionExpiresAt: 0 });
+          setStatus(cleared ? '已移除裝置信任，下次開啟需解鎖。' : '未能確認清除裝置信任。請重試，完成前唔好交畀其他人使用。');
+          setBusy('');
+        }}><ShieldCheck size={18} /> 清除裝置信任</button>
       </div>)}
       {showStressPanel && tripSharePreview && (
         <div className="settings-trip-share-preview" role="region" aria-label="Private trip-share preview">

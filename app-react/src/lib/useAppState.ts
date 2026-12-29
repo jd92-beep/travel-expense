@@ -1,10 +1,11 @@
+import { tripAccessRevision } from '../../../contracts/ledger-access';
 import { withPartyEdit } from '../../../contracts/ledger-people';
 import { restorePendingChanges } from '../../../contracts/ledger-recovery';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { migrateAppState, stampReceiptForTrip } from '../domain/trip/normalize';
 import { DEFAULT_STATE, isBoss, MAX_SYNC_RETRY_ATTEMPTS } from './constants';
 import { hasCredentialBrokerSession } from './credentialBroker';
-import { clearStoredCredentials, clearStoredState, hasStoredState, loadState, saveState } from './storage';
+import { clearStoredCredentials, hasStoredState, loadState, saveState } from './storage';
 import { clearIndexedState, loadIndexedState } from '../storage/indexedDb';
 import { clearDeviceTrust } from '../security/deviceTrust';
 import { clearTrustedDevice } from '../security/trustedDevice';
@@ -63,9 +64,13 @@ function shouldQueueSettings(patch: Partial<AppState>) {
 }
 
 function stateFreshness(state: Partial<AppState>): number {
-  const receiptFreshness = Array.isArray(state.receipts)
-    ? Math.max(0, ...state.receipts.map((receipt) => Number(receipt.updatedAt || receipt.createdAt || 0)))
-    : 0;
+  let receiptFreshness = 0;
+  if (Array.isArray(state.receipts)) {
+    for (const receipt of state.receipts) {
+      const stamp = Number(receipt.updatedAt || receipt.createdAt || 0);
+      if (Number.isFinite(stamp) && stamp > receiptFreshness) receiptFreshness = stamp;
+    }
+  }
   return Math.max(
     Number(state.settingsUpdatedAt || 0),
     Number(state.lastSyncedAt || 0),
@@ -133,7 +138,10 @@ export function useAppState(syncAvailable = false, storageScope = 'local', userE
         // Never roll back a user edit or a completed pull while IDB was opening.
         const changedLedger = prev.receipts !== filteredState.receipts || prev.trips !== filteredState.trips
           || prev.syncQueue !== filteredState.syncQueue || prev.settingsUpdatedAt !== filteredState.settingsUpdatedAt;
-        const indexedWins = !changedLedger && (!hasPrimarySnapshot || stateFreshness(indexed) > stateFreshness(prev));
+        // A high timestamp on an old expense must not undo a confirmed leave.
+        const accessDelta = tripAccessRevision(indexed) - tripAccessRevision(prev);
+        const indexedWins = !changedLedger && (!hasPrimarySnapshot || accessDelta > 0
+          || (accessDelta === 0 && stateFreshness(indexed) > stateFreshness(prev)));
         if (indexedWins) {
           console.log('[useAppState] Hydrated newer state from IndexedDB');
           return restoreQueue(migrateScopedState({ ...prev, ...indexed }, storageScope, userEmail));
@@ -161,10 +169,8 @@ export function useAppState(syncAvailable = false, storageScope = 'local', userE
     }
   }, [state, storageScope, hydratedScope]);
 
-  const clearPersistedScope = useCallback(async (scope = storageScope) => {
-    disabledPersistenceScopesRef.current.add(scope);
-    clearStoredState(scope);
-    await clearIndexedState(scope);
+  const pausePersistence = useCallback(() => {
+    disabledPersistenceScopesRef.current.add(storageScope);
   }, [storageScope]);
 
   const updateState = useCallback((patch: Partial<AppState>) => {
@@ -266,5 +272,5 @@ export function useAppState(syncAvailable = false, storageScope = 'local', userE
     setState(withoutPublicDemoTrip({ ...DEFAULT_STATE, receipts: [] }, storageScope, userEmail));
   }, [storageScope, userEmail]);
 
-  return { state, setState, updateState, upsertReceipt, deleteReceipt, resetLocal, clearPersistedScope, hydratedScope, isHydratingScope: hydratedScope !== storageScope };
+  return { state, setState, updateState, upsertReceipt, deleteReceipt, resetLocal, pausePersistence, hydratedScope, isHydratingScope: hydratedScope !== storageScope };
 }

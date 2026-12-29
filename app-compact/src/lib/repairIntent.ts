@@ -1,4 +1,4 @@
-const REPAIR_RECEIPT_INTENT_KEY = 'travel-expense-compact:repair-receipt-id';
+import { REPAIR_RECEIPT_INTENT_KEY } from '../../../contracts/device-keys';
 
 export function saveReceiptRepairIntent(receiptId: string): void {
   if (typeof window === 'undefined' || !receiptId) return;

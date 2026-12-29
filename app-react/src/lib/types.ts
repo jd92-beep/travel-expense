@@ -312,6 +312,8 @@ export interface SyncEngineState {
 }
 
 export interface AppState {
+  /** Account-local invalidation of in-flight reads after leaving a trip. */
+  tripAccessRevision?: number;
   schemaVersion: number;
   receipts: Receipt[];
   budget: number;

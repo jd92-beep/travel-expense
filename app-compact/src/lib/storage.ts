@@ -1,3 +1,4 @@
+import { removeDeviceEntry, snapshotBlocked } from '../../../contracts/device-clearance';
 import { portableLedger } from '../../../contracts/portable-ledger';
 import { ALLOWED_CREDENTIAL_BROKER_URLS, DEFAULT_CREDENTIAL_BROKER_URL, DEFAULT_NOTION_DB, DEFAULT_STATE, STORAGE_KEY, normalizeAiModelSettings } from './constants';
 import { restoreJournal } from './changeJournal';
@@ -114,6 +115,7 @@ export function loadStoredSnapshot(scope?: string): unknown | null {
 }
 
 export function saveStoredSnapshot(state: AppState, scope?: string): void {
+  if (snapshotBlocked(scope)) return;
   saveCredentials(state);
   const safeState = stripSensitiveState(state);
   if (!safeLocalStorageSet(scopedStateKey(scope), JSON.stringify(safeState))) {
@@ -132,11 +134,7 @@ export function loadState(scope?: string): AppState {
 }
 
 export function clearStoredState(scope?: string): void {
-  try {
-    localStorage.removeItem(scopedStateKey(scope));
-  } catch {
-    // Best effort only.
-  }
+  removeDeviceEntry(scopedStateKey(scope));
 }
 
 export function stripPortableBackupState(state: AppState): Partial<AppState> {
@@ -202,8 +200,8 @@ export function saveCredentialSession(session: AppCredentials): void {
   localStorage.setItem(BROKER_SESSION_KEY, JSON.stringify({ credentialSession: token, credentialSessionExpiresAt: exp }));
 }
 
-export function clearCredentialSession(): void {
-  localStorage.removeItem(BROKER_SESSION_KEY);
+export function clearCredentialSession(strict = false): void {
+  removeDeviceEntry(BROKER_SESSION_KEY, strict);
 }
 
 export function clearStoredCredentials(): void {

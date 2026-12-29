@@ -1,3 +1,5 @@
+import { removeDeviceEntry } from '../../../contracts/device-clearance';
+
 const TRUST_KEY = 'travel-expense-react:device-trust:v1';
 
 export function hasDeviceTrust(): boolean {
@@ -16,7 +18,6 @@ export function setDeviceTrust(): void {
   localStorage.setItem(TRUST_KEY, JSON.stringify({ ok: true, exp }));
 }
 
-export function clearDeviceTrust(): void {
-  localStorage.removeItem(TRUST_KEY);
+export function clearDeviceTrust(strict = false): void {
+  removeDeviceEntry(TRUST_KEY, strict);
 }
-

@@ -13,11 +13,12 @@ interface FlowProps {
   stepKey?: string | number;
   className?: string;
   closeLabel?: string;
+  locked?: boolean;
 }
 
 // Native top layer: sibling tabs, dock and sync toasts stay inert, even in a
 // transformed/animated parent. Only the central pane scrolls on a short screen.
-export function TripFlow({ title, eyebrow, icon, progress, children, actions, onDismiss, stepKey, className, closeLabel }: FlowProps) {
+export function TripFlow({ title, eyebrow, icon, progress, children, actions, onDismiss, stepKey, className, closeLabel, locked }: FlowProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -34,9 +35,9 @@ export function TripFlow({ title, eyebrow, icon, progress, children, actions, on
   }, [stepKey]);
 
   return <dialog ref={dialog} className={'trip-flow ' + (className || '')} aria-labelledby={titleId} aria-modal="true"
-    onCancel={event => { event.preventDefault(); onDismiss(); }}
+    onCancel={event => { event.preventDefault(); if (!locked) onDismiss(); }}
     onClick={event => {
-      if (event.target !== event.currentTarget) return;
+      if (locked || event.target !== event.currentTarget) return;
       const box = event.currentTarget.getBoundingClientRect();
       if (event.clientX < box.left || event.clientX >= box.right || event.clientY < box.top || event.clientY >= box.bottom) onDismiss();
     }}>
@@ -46,7 +47,7 @@ export function TripFlow({ title, eyebrow, icon, progress, children, actions, on
         {eyebrow && <div className="tf-eyebrow">{eyebrow}</div>}
         <h2 id={titleId} ref={heading} tabIndex={-1}>{title}</h2>
       </div>
-      <button type="button" className="tf-close" aria-label={closeLabel || '關閉'} onClick={onDismiss}>
+      <button type="button" className="tf-close" disabled={locked} aria-label={closeLabel || '關閉'} onClick={onDismiss}>
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
       </button>
     </div>

@@ -1,3 +1,4 @@
+import { removeDeviceEntry, snapshotBlocked } from '../../../contracts/device-clearance';
 import { portableLedger } from '../../../contracts/portable-ledger';
 import { stripSensitiveState } from '../../../contracts/ledger-snapshot';
 export { stripSensitiveState };
@@ -112,14 +113,11 @@ export function hasStoredState(scope?: string): boolean {
 }
 
 export function clearStoredState(scope?: string): void {
-  try {
-    localStorage.removeItem(scopedStateKey(scope));
-  } catch {
-    // Best effort only.
-  }
+  removeDeviceEntry(scopedStateKey(scope));
 }
 
 export function saveState(state: AppState, scope?: string): void {
+  if (snapshotBlocked(scope)) return;
   saveCredentials(state);
   const safeState = stripSensitiveState(state);
   safeLocalStorageSet(scopedStateKey(scope), JSON.stringify(safeState));
@@ -188,8 +186,8 @@ export function saveCredentialSession(session: AppCredentials): void {
   localStorage.setItem(BROKER_SESSION_KEY, JSON.stringify({ credentialSession: token, credentialSessionExpiresAt: exp }));
 }
 
-export function clearCredentialSession(): void {
-  localStorage.removeItem(BROKER_SESSION_KEY);
+export function clearCredentialSession(strict = false): void {
+  removeDeviceEntry(BROKER_SESSION_KEY, strict);
 }
 
 export function clearStoredCredentials(): void {
