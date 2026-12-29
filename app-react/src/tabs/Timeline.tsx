@@ -8,7 +8,7 @@ import { categoryById, dayLooseReceipts, fmt, getItinerary, getScheduleSpots, hk
 import { useTripDay } from '../../../contracts/ui/useTripDay';
 import type { AppState, ItinerarySpot, Receipt } from '../lib/types';
 import { ReceiptRow } from './Dashboard';
-import { ReceiptPhotoModal } from '../components/ReceiptPhotoModal';
+import { ReceiptPhotoModal, usePhotoSelection } from '../components/ReceiptPhotoModal';
 import { VisualIcon } from '../components/VisualIcon';
 import { categoryIconId } from '../lib/iconManifest';
 import travelAiAtlas from '../assets/atmosphere/travel-ai-atlas.webp';
@@ -21,11 +21,11 @@ export function Timeline({ state, setState, onOpen }: { state: AppState; setStat
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [editing, setEditing] = useState<{ date: string; idx: number; original: ItinerarySpot } | null>(null);
   const [dayReceipts, setDayReceipts] = useState<string | null>(null);
-  const [viewPhoto, setViewPhoto] = useState<Receipt | null>(null);
   const itinerary = getItinerary(state);
   const tripWindow = timelineTripWindow(itinerary);
   const activeDay = dayReceipts ? itinerary.find((day) => day.date === dayReceipts) : null;
   const looseReceipts = activeDay ? dayLooseReceipts(state, activeDay) : [];
+  const { viewPhoto, setViewPhoto } = usePhotoSelection(looseReceipts);
   const hasOpenModal = Boolean(editing || activeDay || viewPhoto);
   const editingOverrideKey = editing
     ? editing.original.spotId || editing.original.id || `${editing.date}_${editing.idx}`

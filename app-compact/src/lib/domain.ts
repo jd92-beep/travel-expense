@@ -350,37 +350,7 @@ export function safeExternalUrl(value: unknown, fallback = ''): string {
   return fallback;
 }
 
-export function safePhotoUrl(value: unknown, fallback = '', _depth = 0): string {
-  let raw = String(value || '').trim();
-  if (!raw) {
-    return fallback && _depth < 2 ? safePhotoUrl(fallback, '', _depth + 1) : '';
-  }
-
-  // 1. Cleanup duplicate/nested data URL prefixes (e.g. data:image/jpeg;base64,data:image/jpeg;base64,...)
-  raw = raw.replace(/^(?:data:image\/(?:png|jpe?g|webp|gif);base64,)+data:image\//i, 'data:image/');
-
-  // 2. If it is a pure base64 string (no data: or http prefix, fits base64 characters), wrap it automatically
-  if (/^[a-z0-9+/=\s]{30,}$/i.test(raw) && !raw.startsWith('data:') && !raw.startsWith('http')) {
-    raw = `data:image/jpeg;base64,${raw}`;
-  }
-
-  // 3. Relax length limit to 5MB and trim whitespace/newlines before validating format
-  const cleanRaw = raw.replace(/[\r\n\s]/g, '');
-  if (cleanRaw.length <= 5_000_000 && /^data:image\/(?:png|jpe?g|webp|gif);base64,[a-z0-9+/=]+$/i.test(cleanRaw)) {
-    return cleanRaw;
-  }
-
-  try {
-    const url = new URL(raw, window.location.origin);
-    if (url.protocol === 'https:') {
-      return url.href;
-    }
-  } catch {
-    return fallback && _depth < 2 ? safePhotoUrl(fallback, '', _depth + 1) : '';
-  }
-
-  return fallback && _depth < 2 ? safePhotoUrl(fallback, '', _depth + 1) : '';
-}
+export { safePhotoUrl } from '../../../contracts/receipt-view';
 
 // Round a (near) zero-sum float array to integers that STILL sum to the same rounded total,
 // via largest-remainder on the fractional parts. Used to make settlement transfers exact.

@@ -21,7 +21,7 @@ try {
     if (url.startsWith('data:')) return oldFetch(input, init);
     if (url.includes('/rest/v1/receipt_photos')) {
       assert.equal(new Headers(init?.headers).get('authorization'), ['Bearer', session.access_token].join(' '));
-      return new Response(JSON.stringify({ storage_path: 'account-a/receipt.png' }), { headers: { 'Content-Type': 'application/json' } });
+      return new Response(JSON.stringify({ receipt_id: '22222222-2222-4222-8222-222222222222', owner_id: 'account-a', storage_bucket: 'receipt-photos', storage_path: 'account-a/receipt.png' }), { headers: { 'Content-Type': 'application/json' } });
     }
     if (url.includes('/storage/v1/object/sign/') && !url.includes('fixture-signature')) {
       assert.equal(new Headers(init?.headers).get('authorization'), ['Bearer', session.access_token].join(' '));
@@ -44,8 +44,15 @@ try {
   assert.deepEqual(cloud?.bytes, png);
   assert.equal(calls.some((url) => url.includes('/expired')), false, 'renewed original wins over stale URL');
 
+  const cached = 'data:image/png;base64,' + Buffer.from(png).toString('base64');
+  const local = { id: 'replacement', supabaseId: '22222222-2222-4222-8222-222222222222', _photoSyncedToSupabase: false };
+  const beforeLocal = calls.length;
+  assert.equal((await module.loadReceiptExportPhoto(session as never, { ...local, photoThumb: cached } as never, signal))?.source, 'thumbnail');
+  assert.equal(await module.loadReceiptExportPhoto(session as never, local as never, signal), null);
+  assert.ok(calls.slice(beforeLocal).every(url => url.startsWith('data:')), 'never fetch a replaced photo');
   denied = true;
-  const thumb = await module.loadReceiptExportPhoto(session as never, { id: 'r2', supabasePhotoPath: 'account-a/receipt.png', photoThumb: `data:image/png;base64,${Buffer.from(png).toString('base64')}` } as never, signal);
+  const thumb = await module.loadReceiptExportPhoto(session as never, { id: 'r2', supabaseId: local.supabaseId, supabasePhotoPath: 'account-a/receipt.png', photoThumb: cached,
+    photoUrl: 'https://export-fixture.supabase.co/storage/v1/object/sign/receipt-photos/account-a/receipt.png?token=fixture-signature' } as never, signal);
   assert.equal(thumb?.source, 'thumbnail', 'permission denial must use only a locally held thumbnail');
   assert.deepEqual(thumb?.bytes, png);
   await assert.rejects(module.loadReceiptExportPhoto(null, { id: 'r3', photoUrl: 'https://export-fixture.example/oversized' } as never, signal), /unavailable/);

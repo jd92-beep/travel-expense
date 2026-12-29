@@ -9,12 +9,12 @@ import { flushSync } from 'react-dom';
 import { CATEGORIES, PAYMENTS } from '../lib/constants';
 import { parseItemsText, serializeLineItems } from '../lib/receiptItems';
 import { currencyPrefix, formatReceiptAmount, perHkdForCurrency, receiptHkd, receiptForeign, SUPPORTED_CURRENCIES } from '../lib/currency';
-import { canBePrivateReceipt, getItinerary, getPersons, receiptCurrencyForDate, safePhotoUrl, receiptTimeZone, todayForReceipts } from '../lib/domain';
+import { canBePrivateReceipt, getItinerary, getPersons, receiptCurrencyForDate, receiptTimeZone, todayForReceipts } from '../lib/domain';
 import { activeTrip } from '../domain/trip/normalize';
 import type { AppState, CategoryId, PaymentId, Receipt, ReceiptLineItem, SplitMode } from '../lib/types';
 import { prepareAttachment } from '../../../contracts/receipt-image';
 import { AmountCalculator, CalculatorButton } from './AmountCalculator';
-import { ReceiptPhotoModal } from './ReceiptPhotoModal';
+import { ReceiptPhotoModal, ReceiptThumbnail } from './ReceiptPhotoModal';
 import { ReceiptPlaceMatch } from './ReceiptPlaceMatch';
 import { SegmentedControl } from './ui';
 import { formatRate, knownLiveRate, settingsFixedRate } from '../lib/rateMode';
@@ -187,10 +187,10 @@ function ExpenseEditor({
   const photoRevision = useRef(0);
   const photoRef = useRef<HTMLInputElement | null>(null);
   const mountedRef = useRef(true);
-  const [viewPhoto, setViewPhoto] = useState<Receipt | null>(null);
+  const [viewPhoto, setViewPhoto] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [calculatingFirst, setCalculatingFirst] = useState(startInCalculator && !readOnly);
-  const editorRef = useModalAccessibility(!calculatingFirst && !viewPhoto && !showDeleteConfirm, onCancel);
+  const editorRef = useModalAccessibility(!calculatingFirst && !showDeleteConfirm, onCancel);
   const deleteRef = useModalAccessibility(showDeleteConfirm, () => setShowDeleteConfirm(false));
   const dateRef = useRef<HTMLInputElement>(null);
   const amountRef = useRef<HTMLInputElement>(null);
@@ -673,18 +673,9 @@ function ExpenseEditor({
         {photoError && <p role="alert">{photoError}</p>}
         {photoBusy && <p role="status">整理收據相片中…</p>}
         <div className="photo-tools">
-          {(draft.photoThumb || draft.photoUrl) && (
-            <button className="photo-thumb" type="button" onClick={() => setViewPhoto(draft)}>
-              <img
-                src={safePhotoUrl(draft.photoUrl, draft.photoThumb)}
-                alt="收據相片"
-                onError={(e) => {
-                  const thumbSrc = safePhotoUrl(draft.photoThumb);
-                  if (thumbSrc && e.currentTarget.src !== thumbSrc) {
-                    e.currentTarget.src = thumbSrc;
-                  }
-                }}
-              />
+          {(draft.photoThumb || draft.photoUrl || draft.supabasePhotoPath) && (
+            <button className="photo-thumb" type="button" aria-label="查看收據相片" aria-haspopup="dialog" onClick={() => setViewPhoto(true)}>
+              <ReceiptThumbnail receipt={draft} />
             </button>
           )}
           <div className="photo-tool-buttons">
@@ -748,7 +739,7 @@ function ExpenseEditor({
         </div>
       )}
       {viewPhoto && (
-        <ReceiptPhotoModal receipt={viewPhoto} onClose={() => setViewPhoto(null)} />
+        <ReceiptPhotoModal receipt={draft} onClose={() => setViewPhoto(false)} />
       )}
     </div>
   );

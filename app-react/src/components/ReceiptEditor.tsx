@@ -12,10 +12,10 @@ import { receiptEditable } from '../../../contracts/repayment';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CATEGORIES, PAYMENTS } from '../lib/constants';
 import { SUPPORTED_CURRENCIES } from '../lib/currency';
-import { getPersons, safePhotoUrl, receiptTimeZone, todayForReceipts } from '../lib/domain';
+import { getPersons, receiptTimeZone, todayForReceipts } from '../lib/domain';
 import { prepareAttachment } from '../../../contracts/receipt-image';
 import type { AppState, CategoryId, PaymentId, Receipt, SplitMode } from '../lib/types';
-import { ReceiptPhotoModal } from './ReceiptPhotoModal';
+import { ReceiptPhotoModal, ReceiptThumbnail } from './ReceiptPhotoModal';
 
 const newId = () => `manual_${Date.now()}_${Math.random().toString(16).slice(2)}`;
 const MAX_RECEIPT_AMOUNT = 1_000_000_000;
@@ -75,7 +75,7 @@ function ExpenseEditor({
   const photoRevision = useRef(0);
   const photoRef = useRef<HTMLInputElement | null>(null);
   const mountedRef = useRef(true);
-  const [viewPhoto, setViewPhoto] = useState<Receipt | null>(null);
+  const [viewPhoto, setViewPhoto] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [draft, setDraft] = useState<Receipt>(() => receipt ? {
     ...receipt, store: reviewing ? merchantName(receipt.store) : receipt.store,
@@ -102,7 +102,7 @@ function ExpenseEditor({
 
   const [totalInput, setTotalInput] = useState(() => receipt?.total == null ? '' : String(receipt.total));
   const [originalInput, setOriginalInput] = useState<string | null>(null);
-  const editorRef = useModalAccessibility(!viewPhoto && !showDeleteConfirm, onCancel);
+  const editorRef = useModalAccessibility(!showDeleteConfirm, onCancel);
   const deleteRef = useModalAccessibility(showDeleteConfirm, () => setShowDeleteConfirm(false));
   useModalOpenClass(true);
   const parsedTotal = validAmount(totalInput);
@@ -307,19 +307,9 @@ function ExpenseEditor({
         {photoError && <p role="alert">{photoError}</p>}
         {photoBusy && <p role="status">整理收據相片中…</p>}
         <div className="photo-tools">
-          {(draft.photoThumb || draft.photoUrl) && (
-            <button className="photo-thumb" type="button" onClick={() => setViewPhoto(draft)}>
-              <img 
-                src={safePhotoUrl(draft.photoUrl, draft.photoThumb)} 
-                alt="receipt" 
-                onError={(e) => {
-                  const thumbSrc = safePhotoUrl(draft.photoThumb);
-                  if (thumbSrc && e.currentTarget.src !== thumbSrc) {
-                    console.log('[ReceiptEditor] photoUrl failed, fallback to photoThumb');
-                    e.currentTarget.src = thumbSrc;
-                  }
-                }}
-              />
+          {(draft.photoThumb || draft.photoUrl || draft.supabasePhotoPath) && (
+            <button className="photo-thumb" type="button" aria-label="查看收據相片" aria-haspopup="dialog" onClick={() => setViewPhoto(true)}>
+              <ReceiptThumbnail receipt={draft} />
             </button>
           )}
           <button type="button" className="secondary" disabled={photoBusy} onClick={() => photoRef.current?.click()}>加入 / 更換收據相</button>
@@ -376,7 +366,7 @@ function ExpenseEditor({
         </div>
       )}
       {viewPhoto && (
-        <ReceiptPhotoModal receipt={viewPhoto} onClose={() => setViewPhoto(null)} />
+        <ReceiptPhotoModal receipt={draft} onClose={() => setViewPhoto(false)} />
       )}
     </div>
   );

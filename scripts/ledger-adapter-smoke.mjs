@@ -208,6 +208,40 @@ for (const client of clients) {
     assert.equal(archived.archived, true);
     assert.equal(patches, 2);
     assert.ok(compare);
+    // Exercise the real scoped client and Storage SDK, not an injected
+    // browser stub. Only the authenticated lookup and signing requests
+    // receive account headers. The image response must not receive them.
+    const { readReceiptPhoto } = await load('lib/supabase');
+    const path = user.id + '/' + uuid(3) + '-receipt.jpg';
+    const photo = { ...base, ownerId: user.id, supabaseId: uuid(3), supabasePhotoPath: path };
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6ZKAAAAAASUVORK5CYII=', 'base64');
+    let checked = 0;
+    globalThis.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const url = new URL(request.url);
+      assert.equal(url.origin, origin);
+      checked++;
+      if (url.pathname.endsWith('/receipt_photos')) {
+        assert.equal(request.headers.get('authorization'), ['Bearer', session.access_token].join(' '));
+        assert.equal(url.searchParams.get('receipt_id'), 'eq.' + photo.supabaseId);
+        return Response.json([{ receipt_id: photo.supabaseId, owner_id: user.id, storage_bucket: 'receipt-photos', storage_path: path }]);
+      }
+      assert.equal(url.pathname, '/storage/v1/object/sign/receipt-photos/' + path);
+      if (request.method === 'POST') {
+        assert.equal(request.headers.get('authorization'), ['Bearer', session.access_token].join(' '));
+        assert.equal((await request.json()).expiresIn, 60);
+        return Response.json({ signedURL: '/object/sign/receipt-photos/' + path + '?token=short-fixture' });
+      }
+      assert.equal(request.method, 'GET');
+      assert.equal(request.headers.get('authorization'), null);
+      assert.equal(request.credentials, 'omit');
+      assert.equal(request.cache, 'no-store');
+      assert.equal(request.referrerPolicy, 'no-referrer');
+      assert.equal(request.redirect, 'error');
+      return new Response(png);
+    };
+    assert.deepEqual(Buffer.from(await readReceiptPhoto(session, photo, new AbortController().signal)), png);
+    assert.equal(checked, 3);
     await mirrorIdentityScenarios(await load('lib/notion'), state, broker);
     await mirrorDocumentScenarios(await load('lib/notion'), state, broker);
     console.log(client + ': archive CAS, receipt RPC, verified mirror targets, scoped documents and personal mirror adapters passed; no live connections');

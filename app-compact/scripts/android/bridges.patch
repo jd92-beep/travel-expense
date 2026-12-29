@@ -4,8 +4,8 @@
  import { DEFAULT_STATE, isBoss } from './lib/constants';
  import { AuthGate } from './security/AuthGate';
  import { useRateBootstrap } from '../../contracts/ui/useRateBootstrap';
--import { acceptSupabaseTripInvite, compareSupabaseReceipt, hasSupabaseSession, useSupabaseAuth } from './lib/supabase';
-+import { acceptSupabaseTripInvite, compareSupabaseReceipt, hasSupabaseSession, isNativeAndroidShell, useSupabaseAuth } from './lib/supabase';
+-import { acceptSupabaseTripInvite, compareSupabaseReceipt, hasSupabaseSession, readReceiptPhoto, useSupabaseAuth } from './lib/supabase';
++import { acceptSupabaseTripInvite, compareSupabaseReceipt, hasSupabaseSession, isNativeAndroidShell, readReceiptPhoto, useSupabaseAuth } from './lib/supabase';
  import { SupabaseGate } from './security/SupabaseGate';
  import { clearIndexedState } from './storage/indexedDb';
  import type { WelcomeGuideResult } from './components/WelcomeGuidePopup';
@@ -20,7 +20,7 @@
 +  const unsaved = useRef(false);
 +  unsaved.current = saveProblem === 'failed';
 +  nativeBack.current = () => {
-+    const dialog = document.querySelector<HTMLDialogElement>('dialog.amount-calc-layer[open]') || document.querySelector<HTMLDialogElement>('dialog.trip-invitation[open], dialog.trip-flow[open]');
++    const dialog = document.querySelector<HTMLDialogElement>('dialog.receipt-viewer[open], dialog.amount-calc-layer[open]') || document.querySelector<HTMLDialogElement>('dialog.trip-invitation[open], dialog.trip-flow[open]');
 +    if (dialog) { dialog.dispatchEvent(new Event('cancel', { cancelable: true })); return true; }
 +    const sheets = Array.from(document.querySelectorAll<HTMLElement>('.modal-backdrop, .planner-tools-backdrop'))
 +      .filter(node => node.getClientRects().length > 0);

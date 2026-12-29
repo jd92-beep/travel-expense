@@ -15,7 +15,7 @@ import { MagicCard } from '../components/ui/magic-card';
 import { ShineBorder } from '../components/ui/shine-border';
 import { GlareHover } from '../components/ui/glare-hover';
 import { ReceiptRow } from './Dashboard';
-import { ReceiptPhotoModal } from '../components/ReceiptPhotoModal';
+import { ReceiptPhotoModal, usePhotoSelection } from '../components/ReceiptPhotoModal';
 
 export function History({
   currentUserId,
@@ -36,7 +36,6 @@ export function History({
 }) {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
-  const [photoId, setPhotoId] = useState('');
   const [isTitleDropdownOpen, setIsTitleDropdownOpen] = useState(false);
   const [isActionDropdownOpen, setIsActionDropdownOpen] = useState(false);
   
@@ -46,7 +45,7 @@ export function History({
   const people = useMemo(() => getPersons(state), [state]);
   const desk = useHistoryDesk(tripReceipts, state, resolvedTripCurrency, people, CATEGORIES, PAYMENTS, trip);
   const { groups, query, setQuery, category, setCategory, firstPending } = desk;
-  const viewPhoto = photoId && tripReceipts.find(r => r.id === photoId);
+  const { viewPhoto, setViewPhoto } = usePhotoSelection(tripReceipts);
   const handleSwitchTrip = (tripId: string) => {
     if (!updateState) return;
     const selection = switchTrip(state, tripId);
@@ -238,7 +237,7 @@ export function History({
                 width="100%"
                 playOnce
               >
-                <ReceiptRow state={state} receipt={r} onOpen={onOpen} onViewPhoto={entry => setPhotoId(entry.id)} homeUnits={home} displayDate={desk.flat ? day || '未設定日期' : undefined} />
+                <ReceiptRow state={state} receipt={r} onOpen={onOpen} onViewPhoto={setViewPhoto} homeUnits={home} displayDate={desk.flat ? day || '未設定日期' : undefined} />
               </GlareHover>
             ))}
             {size > rows.length && <p className="history-page-hint">已顯示 {rows.length} / {size} 筆，小計包括未展開的紀錄。</p>}
@@ -248,7 +247,7 @@ export function History({
       ))}
       {desk.more}
       </div>
-      {viewPhoto && <ReceiptPhotoModal receipt={viewPhoto} onClose={() => setPhotoId('')} />}
+      {viewPhoto && <ReceiptPhotoModal receipt={viewPhoto} onClose={() => setViewPhoto(null)} />}
     </section>
   );
 }

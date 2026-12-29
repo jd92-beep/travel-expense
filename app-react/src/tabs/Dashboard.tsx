@@ -22,7 +22,7 @@ import {
   MoreHorizontal,
   Camera
 } from 'lucide-react';
-import { ReceiptPhotoModal } from '../components/ReceiptPhotoModal';
+import { ReceiptPhotoModal, usePhotoSelection } from '../components/ReceiptPhotoModal';
 import { VisualIcon } from '../components/VisualIcon';
 import { GlassCard, Reveal } from '../components/ui';
 import { AnimatedCircularProgressBar } from '../components/ui/animated-circular-progress-bar';
@@ -115,7 +115,6 @@ export function Dashboard({
   onManual: () => void 
 }) {
   const [sheet, setSheet] = useState<{ kind: 'day-receipts' } | { kind: 'spot'; spot: ItinerarySpot } | null>(null);
-  const [viewPhoto, setViewPhoto] = useState<Receipt | null>(null);
   const [isBudgetSettingsOpen, setIsBudgetSettingsOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   
@@ -130,6 +129,7 @@ export function Dashboard({
   const trip = activeTrip(state);
   const itinerary = useMemo(() => getItinerary(state), [state]);
   const tripReceipts = useMemo(() => scopedReceiptsForTrip(state, trip), [state, trip]);
+  const { viewPhoto, setViewPhoto } = usePhotoSelection(tripReceipts);
   const today = useTripDay(receiptTimeZone(state, itinerary));
 
   const resolvedTripCurrency = getResolvedTripCurrency(state, trip);
@@ -415,7 +415,7 @@ export function Dashboard({
         {/* 消費列表 */}
         <div className="flex flex-col gap-3">
           {recentReceipts.length ? recentReceipts.slice(0, 3).map((r) => {
-            const photoSrc = safePhotoUrl(r.photoUrl, r.photoThumb);
+            const hasPhoto = r.supabasePhotoPath || safePhotoUrl(r.photoUrl, r.photoThumb);
             return (
               <div 
                 key={r.id} 
@@ -429,7 +429,7 @@ export function Dashboard({
                       <span className="truncate flex items-center gap-1 min-w-0 flex-1">
                         <span className="truncate">{isRepayment(r) ? "還款 · " : isPendingReceipt(r) ? "待確認 · " : ""}{displayStore(r)}</span>
                       </span>
-                      {photoSrc && (
+                      {hasPhoto && (
                         <button 
                           type="button" 
                           className="flex-shrink-0 flex items-center text-[#D94132]"
@@ -709,7 +709,7 @@ export function ReceiptRow({
   const beneficiary = !isRepayment(receipt) && receipt.splitMode === 'private' && receipt.beneficiaryId && receipt.beneficiaryId !== receipt.personId
     ? persons.find((p) => p.id === receipt.beneficiaryId)
     : null;
-  const photoSrc = safePhotoUrl(receipt.photoUrl, receipt.photoThumb);
+  const hasPhoto = receipt.supabasePhotoPath || safePhotoUrl(receipt.photoUrl, receipt.photoThumb);
   const mapLabel = receipt.address || receipt.regionSnapshot || receipt.region || displayStore(receipt);
   const mapHref = (receipt.mapUrl || receipt.address)
     ? safeExternalUrl(receipt.mapUrl, mapsUrl(displayStore(receipt), receipt.address || receipt.regionSnapshot || receipt.region))
@@ -739,12 +739,12 @@ export function ReceiptRow({
                 </small>
               </button>
             </span>
-            {photoSrc && (
+            {hasPhoto && onViewPhoto && (
               <button 
                 type="button" 
                 className="flex-shrink-0 flex items-center text-[#D94132]"
                 aria-label={'查看 ' + displayStore(receipt) + ' 收據相片'}
-                onClick={(e) => { e.preventDefault(); e.stopPropagation(); onViewPhoto ? onViewPhoto(receipt) : window.open(photoSrc, '_blank', 'noopener,noreferrer'); }} 
+                onClick={(e) => { e.preventDefault(); e.stopPropagation(); onViewPhoto(receipt); }}
                 style={{ cursor: 'pointer', background: 'none', border: 'none', minWidth: 40, minHeight: 40, justifyContent: 'center', padding: 0 }}
               >
                 <Camera size={14} className="w-4 h-4 text-[#D94132]" aria-hidden="true" />

@@ -307,6 +307,7 @@ test('photo preview closes back to the editor and read-only records keep disable
   await expect(page.locator('img[alt="Receipt"]')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.locator('img[alt="Receipt"]')).toHaveCount(0);
+  await expect(editor.locator('.photo-thumb')).toBeFocused();
   await expect(editor).toBeVisible();
   await editor.getByRole('button', { name: '取消', exact: true }).focus();
   await page.keyboard.press('Tab');

@@ -1,3 +1,4 @@
+import { PhotoSession } from '../../contracts/ui/PhotoSession';
 import { useCaptureQueue } from '../../contracts/ui/useCaptureQueue';
 import { clearAccountSidecars, clearScopeSidecars, clearDeviceCopies, removeDeviceEntry } from '../../contracts/device-clearance';
 import { type ExitAction } from '../../contracts/account-exit';
@@ -27,7 +28,7 @@ import { TAB_MANIFEST, tabDirection } from './lib/tabs';
 import { DEFAULT_STATE, isBoss } from './lib/constants';
 import { AuthGate } from './security/AuthGate';
 import { useRateBootstrap } from '../../contracts/ui/useRateBootstrap';
-import { acceptSupabaseTripInvite, compareSupabaseReceipt, hasSupabaseSession, useSupabaseAuth } from './lib/supabase';
+import { acceptSupabaseTripInvite, compareSupabaseReceipt, hasSupabaseSession, readReceiptPhoto, useSupabaseAuth } from './lib/supabase';
 import { SupabaseGate } from './security/SupabaseGate';
 import { clearIndexedState } from './storage/indexedDb';
 import type { WelcomeGuideResult } from './components/WelcomeGuidePopup';
@@ -113,8 +114,10 @@ export function App() {
       ? clearAccountSidecars(effectiveSupabaseSession.user.id, true) : clearScopeSidecars(storageScope),
     () => effectiveSupabaseSession && clearAccountAiData(effectiveSupabaseSession),
   ])}>
-    {beginReset => <AccountApp startExit={exit.start} beginReset={beginReset} storageScope={storageScope} supabaseAuth={supabaseAuth}
-      inbox={inbox} effectiveSupabaseSession={effectiveSupabaseSession} />}
+    {beginReset => <PhotoSession session={supabaseAuth.session} read={readReceiptPhoto}>
+      <AccountApp startExit={exit.start} beginReset={beginReset} storageScope={storageScope} supabaseAuth={supabaseAuth}
+        inbox={inbox} effectiveSupabaseSession={effectiveSupabaseSession} />
+    </PhotoSession>}
   </DeviceResetGate>;
 }
 

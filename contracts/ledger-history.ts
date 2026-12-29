@@ -7,7 +7,7 @@ export type HistoryRow = SettlementLine & Parameters<typeof ledgerUnits>[0] & {
   time?: string; createdAt?: number; region?: string; regionSnapshot?: string;
   note?: string; bookingRef?: string; address?: string; itemsText?: string; lineItems?: { desc: string }[];
   originalAmount?: number; payment?: string; createdByLabel?: string;
-  syncStatus?: string; photoThumb?: string; photoUrl?: string;
+  syncStatus?: string; photoThumb?: string; photoUrl?: string; supabasePhotoPath?: string;
 };
 export type HistoryFilter = {
   from: string; to: string; payer: string; payment: string; currency: string;
@@ -134,7 +134,7 @@ export function selectHistory<R extends HistoryRow>(
     if (kind === 'repaid' && !isRepayment(r)) return false;
     if (kind === 'refunds' && (!isExpenseReceipt(r) || r.total >= 0)) return false;
     if (kind === 'private' && r.visibility !== 'private') return false;
-    if (kind === 'photo' && !r.photoThumb && !r.photoUrl) return false;
+    if (kind === 'photo' && !r.photoThumb && !r.photoUrl && !r.supabasePhotoPath) return false;
     if (kind === 'failed' && !index.failed.has(r.id) && r.syncStatus !== 'failed' && r.syncStatus !== 'error' && r.ledgerSyncStatus !== 'conflict') return false;
     return tokens.every(t => index.search(item).includes(t));
   });

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Stage a native Compact build from the Git index. No keys, installs or network."""
 import argparse
+import io
 import json
 import os
 from pathlib import Path
@@ -15,8 +16,8 @@ SHELL = '2fad581130b219727311ddece253cdb786a560f4'
 MODULES = ('android', 'app', 'browser', 'camera', 'core', 'filesystem', 'share', 'cli', 'synapse')
 
 
-def git(*args):
-    return subprocess.check_output(['git', *args], cwd=ROOT)
+def git(*args, input_data=None):
+    return subprocess.check_output(['git', *args], cwd=ROOT, input=input_data)
 
 
 def replace_once(path, old, new):
@@ -24,6 +25,46 @@ def replace_once(path, old, new):
     if text.count(old) != 1:
         raise ValueError(f'Expected one {old!r} in {path.name}')
     path.write_text(text.replace(old, new, 1))
+
+
+def stage_template(stage_dir):
+    """Copy only pinned native blobs, in one batch and without filters."""
+    rows = git('ls-tree', '-rz', SHELL, '--', 'app-compact/android',
+               'app-compact/capacitor.config.ts').split(b'\0')
+    entries = []
+    for row in rows:
+        if not row:
+            continue
+        header, raw = row.split(b'\t', 1)
+        mode, kind, oid = header.split()
+        name = Path(os.fsdecode(raw))
+        if (mode not in (b'100644', b'100755') or kind != b'blob' or '..' in name.parts
+                or not (name.parts[:2] == ('app-compact', 'android')
+                        or name.as_posix() == 'app-compact/capacitor.config.ts')):
+            raise ValueError('Unexpected entry in pinned native shell')
+        entries.append((oid, name, mode))
+    if not entries:
+        raise ValueError('Missing pinned native shell')
+
+    # Never delimit binary bodies by a newline or rely on the working tree.
+    source = io.BytesIO(git('cat-file', '--batch', input_data=b''.join(
+        oid + b'\n' for oid, _, _ in entries)))
+    for oid, name, mode in entries:
+        parts = source.readline().split()
+        if len(parts) != 3 or parts[:2] != [oid, b'blob'] or not parts[2].isdigit():
+            raise ValueError('Unexpected pinned blob header')
+        size = int(parts[2])
+        data = source.read(size)
+        if len(data) != size or source.read(1) != b'\n':
+            raise ValueError('Incomplete pinned blob')
+        dest = stage_dir / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with dest.open('xb') as f:
+            f.write(data)
+        if mode == b'100755':
+            dest.chmod(0o755)
+    if source.read(1):
+        raise ValueError('Unexpected data after native shell')
 
 
 def stage(modules):
@@ -46,12 +87,7 @@ def stage(modules):
     subprocess.run(['git', 'checkout-index', '--prefix=' + str(stage_dir) + '/', '-z', '--stdin'],
                    input=files, cwd=ROOT, check=True)
     # Reuse the reviewed native template, never its stale web sources.
-    for name in git('ls-tree', '-r', '--name-only', SHELL, 'app-compact/android',
-                    'app-compact/capacitor.config.ts').decode().splitlines():
-        dest = stage_dir / name
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(git('show', SHELL + ':' + name))
-    (app / 'android/gradlew').chmod(0o755)
+    stage_template(stage_dir)
     for patch in ('android-webview-insets.patch', 'android/bridges.patch'):
         subprocess.run(['git', 'apply', '--no-index', '--whitespace=error', str(app / 'scripts' / patch)],
                        cwd=app, check=True)

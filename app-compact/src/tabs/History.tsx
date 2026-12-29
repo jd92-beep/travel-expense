@@ -11,7 +11,7 @@ import { activeTrip, scopedReceiptsForTrip } from '../domain/trip/normalize';
 import { CATEGORIES, PAYMENTS } from '../lib/constants';
 import { takeReceiptRepairIntent } from '../lib/repairIntent';
 import type { AppState, CategoryId, Receipt, SyncQueueItem } from '../lib/types';
-import { ReceiptPhotoModal } from '../components/ReceiptPhotoModal';
+import { ReceiptPhotoModal, usePhotoSelection, ReceiptThumbnail } from '../components/ReceiptPhotoModal';
 import { VisualIcon } from '../components/VisualIcon';
 import { categoryById, displayStore, getPersons, isPendingReceipt, safePhotoUrl, getResolvedTripCurrency } from '../lib/domain';
 import { isRepayment } from '../../../contracts/settlement';
@@ -66,7 +66,6 @@ export function History({
   onFlushPersist?: () => void;
 }) {
   const [status, setStatus] = useState('');
-  const [photoId, setPhotoId] = useState('');
 
   const trip = useMemo(() => activeTrip(state), [state]);
   const resolvedTripCurrency = getResolvedTripCurrency(state, trip);
@@ -78,7 +77,7 @@ export function History({
   const people = useMemo(() => getPersons(state), [state]);
   const desk = useHistoryDesk(tripReceipts, state, resolvedTripCurrency, people, CATEGORIES, PAYMENTS, trip);
   const { groups, query, setQuery, category, setCategory, firstPending } = desk;
-  const viewPhoto = photoId && tripReceipts.find(r => r.id === photoId);
+  const { viewPhoto, setViewPhoto } = usePhotoSelection(tripReceipts);
   useEffect(() => {
     const repairReceiptId = takeReceiptRepairIntent();
     if (!repairReceiptId) return;
@@ -167,7 +166,7 @@ export function History({
               const detail = repayment
                 ? ['還款', payerText + ' → ' + (people.find(p => p.id === r.beneficiaryId)?.name || '待核對')]
                 : [cat.name, r.region || r.regionSnapshot, payerText];
-              const photoSrc = safePhotoUrl(r.photoUrl, r.photoThumb);
+              const photoSrc = r.supabasePhotoPath || safePhotoUrl(r.photoUrl, r.photoThumb);
               const healthMarkers = receiptHealthMarkers(r, desk.failed.get(r.id), sourceIdCounts, photoSrc);
               return (
                 <div
@@ -203,14 +202,15 @@ export function History({
                       <button
                         type="button"
                         className="history-photo-thumb"
+                        aria-haspopup="dialog"
                         onClick={(e) => {
                           e.preventDefault();
                           e.stopPropagation();
-                          setPhotoId(r.id);
+                          setViewPhoto(r);
                         }}
                         aria-label={`查看 ${displayStore(r)} 收據相片`}
                       >
-                        <img src={photoSrc} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" />
+                        <ReceiptThumbnail receipt={r} />
                       </button>
                     ) : (
                       <Camera size={24} />
@@ -236,7 +236,7 @@ export function History({
       })}
       {desk.more}
       </div>
-      {viewPhoto && <ReceiptPhotoModal receipt={viewPhoto} onClose={() => setPhotoId('')} />}
+      {viewPhoto && <ReceiptPhotoModal receipt={viewPhoto} onClose={() => setViewPhoto(null)} />}
     </section>
   );
 }

@@ -1,3 +1,4 @@
+import { readPrivatePhoto } from '../../../contracts/private-photo';
 import { connectedDatabase, personalDatabase } from '../../../contracts/ledger-mirror';
 import { readRateSettings } from '../../../contracts/rate-settings';
 import { archiveConflict, checkArchiveChange, tripWriteConditions } from '../../../contracts/trip-lifecycle';
@@ -485,6 +486,17 @@ export function getSupabaseClient(session?: Session): SupabaseClient | null {
     },
   });
   return client;
+}
+
+export async function readReceiptPhoto(session: Session, receipt: Receipt, signal: AbortSignal) {
+  const client = getSupabaseClient(session);
+  if (!client || !session.access_token) throw new Error('Photo sign-in required');
+  return readPrivatePhoto({
+    origin: resolvedDataOrigin(),
+    lookup: (id, abort) => client.from('receipt_photos').select('receipt_id,owner_id,storage_bucket,storage_path')
+      .eq('receipt_id', id).abortSignal(abort).maybeSingle(),
+    sign: (path, seconds) => client.storage.from('receipt-photos').createSignedUrl(path, seconds),
+  }, receipt, signal);
 }
 
 export function hasSupabaseSession(session?: Session | null): session is Session {

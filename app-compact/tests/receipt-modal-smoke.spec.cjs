@@ -54,7 +54,7 @@ test('Click camera icon in record tab and display receipt image modal', async ({
   await expect(page.getByRole('dialog', { name: '編輯紀錄' })).toHaveCount(0);
 
   // 驗證 Modal 浮現，並且圖片能夠正常加載出來！
-  const modalImg = page.locator('.modal-backdrop img');
+  const modalImg = page.locator('dialog.receipt-viewer img');
   await expect(modalImg).toBeVisible();
 
   // 驗證圖片的 src 屬性確實是我們處理過嘅 base64 (帶有正確的 PNG 前綴)
@@ -62,3 +62,5 @@ test('Click camera icon in record tab and display receipt image modal', async ({
   expect(src).toContain('data:image/png;base64,');
 
 });
+
+require('../../scripts/receipt-viewer-smoke.cjs')(test, expect, `${process.env.COMPACT_TEST_ORIGIN}/travel-expense/compact/`, sampleBase64);
