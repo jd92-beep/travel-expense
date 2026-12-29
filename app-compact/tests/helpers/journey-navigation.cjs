@@ -4,25 +4,22 @@ async function openTab(page, name) {
   const nav = page.getByRole('navigation', { name: '主要分頁', exact: true });
   await expect(nav).toBeVisible();
   const direct = nav.getByRole('button', { name, exact: true });
-  if (await direct.count()) await direct.click();
-  else {
-    await nav.getByRole('button', { name: '更多', exact: true }).click();
-    await page.getByRole('dialog', { name: '更多旅程工具' }).getByRole('button', { name: new RegExp(`^${name}`) }).click();
-  }
+  await expect(direct).toHaveCount(1);
+  await direct.click();
 }
 async function expectCurrentTab(page, tab) {
   await expect(page.locator('.journey-shell')).toHaveAttribute('data-active-tab', tab);
 }
 async function openTripTools(page) {
-  const direct = page.locator('.journey-topbar').getByRole('button', { name: '旅程工具', exact: true });
-  if (await direct.isVisible()) {
-    await direct.click();
-  } else {
-    await page.getByRole('button', { name: '更多', exact: true }).click();
-    await page.getByRole('dialog', { name: '更多旅程工具' }).getByRole('button', { name: '旅程工具', exact: true }).click();
+  await openTab(page, '設定');
+  await expectCurrentTab(page, 'settings');
+  const toggle = page.locator('[aria-controls="settings-trip-tools-panel"]');
+  await expect(toggle).toBeVisible();
+  if ((await toggle.getAttribute('aria-expanded')) !== 'true') {
+    await toggle.click();
   }
-  const sheet = page.getByRole('dialog', { name: '旅程工具面板' });
-  await expect(sheet).toBeVisible();
-  return sheet;
+  const panel = page.locator('#settings-trip-tools-panel');
+  await expect(panel).toBeVisible();
+  return panel;
 }
 module.exports = { openTab, expectCurrentTab, openTripTools };

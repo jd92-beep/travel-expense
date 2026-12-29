@@ -68,11 +68,12 @@ function runTx<T>(db: IDBDatabase, mode: IDBTransactionMode, exec: (store: IDBOb
 }
 
 export async function loadIndexedState(scope?: string): Promise<Partial<AppState> | null> {
-  if (!('indexedDB' in window)) return null;
+  if (!window.indexedDB) return null;
   const db = await openDb();
   try {
     const result = await runTx<unknown>(db, 'readonly', (store) => store.get(scopedSnapshotKey(scope)));
-    return (result && typeof result === 'object' ? result : null) as Partial<AppState> | null;
+    if (result != null && (typeof result !== 'object' || Array.isArray(result))) throw new Error('Invalid IndexedDB snapshot');
+    return (result ?? null) as Partial<AppState> | null;
   } finally {
     db.close();
   }
@@ -84,7 +85,7 @@ export async function loadIndexedState(scope?: string): Promise<Partial<AppState
 let writeChain: Promise<unknown> = Promise.resolve();
 
 async function saveIndexedStateUnqueued(state: AppState, scope?: string): Promise<void> {
-  if (!('indexedDB' in window)) return;
+  if (!window.indexedDB) throw new Error('IndexedDB unavailable');
   const db = await openDb();
   try {
     const safe = stripSensitiveState(state);

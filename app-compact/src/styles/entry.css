@@ -1,92 +1,431 @@
-/* The entry is a printed travel card. Its paper, ink and cut follow the current theme. */
+/* Vibrant, direct before-login surface that adapts cleanly to all 27 themes. */
 html:root[data-app-theme][data-color-scheme] .entry-screen {
-  min-height: 100svh; display: grid; align-content: center; justify-items: center;
-  padding: max(32px,env(safe-area-inset-top)) max(24px,env(safe-area-inset-right)) max(32px,env(safe-area-inset-bottom)) max(24px,env(safe-area-inset-left));
-  background: var(--journey-ground) !important; color: var(--journey-ink);
+  min-height: 100svh;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  padding: max(24px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
+  background:
+    radial-gradient(circle at 12% 14%, color-mix(in srgb, var(--theme-accent) 16%, transparent), transparent 46%),
+    radial-gradient(circle at 88% 85%, color-mix(in srgb, var(--theme-chart-1) 14%, transparent), transparent 48%),
+    var(--journey-ground) !important;
+  color: var(--journey-ink);
 }
+
 html:root[data-app-theme][data-color-scheme] .entry-sheet {
   --login-field: var(--theme-surface);
-  display: grid; grid-template-columns: minmax(0, .98fr) minmax(0, 1fr); width: min(900px,100%); min-height: 430px;
-  margin: 0; padding: 0; gap: 0; overflow: hidden;
-  border: var(--st-card-border, 1px solid var(--theme-border)); border-radius: var(--st-card-radius, 16px);
-  box-shadow: 0 12px 42px -22px color-mix(in srgb,var(--theme-text) 30%,transparent) !important;
-  background: var(--theme-card); animation: none; text-align: left;
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  width: min(940px, 100%);
+  min-height: 470px;
+  margin: 0;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  border: var(--st-card-border, 1.5px solid color-mix(in srgb, var(--theme-accent) 24%, var(--theme-border)));
+  border-radius: var(--st-card-radius, 22px);
+  box-shadow: 0 24px 60px -24px color-mix(in srgb, var(--theme-text) 32%, transparent) !important;
+  background: var(--theme-card);
+  animation: none;
+  text-align: left;
 }
-.entry-cover {
-  --cover-ink: color-mix(in srgb,var(--theme-accent) 38%,var(--theme-text));
-  position: relative; isolation: isolate; margin: 0; padding: 44px; min-width: 0;
-  display: grid; align-content: center; justify-items: center; gap: 22px; overflow: hidden;
-  background-color: color-mix(in srgb,var(--theme-accent) 11%,var(--theme-surface));
-  background-image: repeating-linear-gradient(0deg,transparent 0 5px,color-mix(in srgb,var(--theme-accent) 4%,transparent) 5px 6px);
-}
-.entry-print {
-  position: relative; width: min(100%, 306px); aspect-ratio: 1.2; padding: 12px;
-  background: var(--theme-card); border: 1px solid var(--theme-border);
-  box-shadow: 0 3px 5px #0002,0 16px 20px -14px #0006; transform: rotate(-5deg);
-}
-.entry-print::before {
-  content: ''; position: absolute; z-index: -1; inset: 4px -5px -4px 3px; transform: rotate(8deg);
-  background: var(--theme-card); box-shadow: inset 0 0 0 1px var(--theme-border);
-}
-.entry-landscape { position: relative; display: block; height: 100%; overflow: hidden; }
-.entry-print img { display: block; height: 100%; width: 100%; object-fit: cover; object-position: 42% center; }
-.entry-seal {
-  position: absolute; bottom: -9px; right: -8px; width: 53px; height: 53px; display: grid; place-items: center;
-  color: var(--cover-ink); background: var(--theme-card); border: 3px double currentColor; border-radius: 50%;
-  transform: rotate(14deg); box-shadow: 0 1px 3px #0002;
-}
-.entry-seal svg { width: 24px; height: 24px; stroke-width: 1.5; }
-.entry-cover figcaption { font: 600 13px/1.4 var(--trip-font-display); color: var(--cover-ink); letter-spacing: .08em; }
-html[data-color-scheme='dark'] .entry-print img { filter: brightness(.78) saturate(.8); }
-html[data-app-style='pixel_quest'] .entry-print, html[data-app-style='harbor_blueprint'] .entry-print,
-html[data-app-style='cyberpunk_hud'] .entry-print { transform: none; border: 2px solid var(--theme-accent); }
-html:is([data-app-style='pixel_quest'],[data-app-style='harbor_blueprint'],[data-app-style='cyberpunk_hud']) .entry-cover {
-  background-image: linear-gradient(90deg,var(--theme-border) 1px,transparent 1px),linear-gradient(var(--theme-border) 1px,transparent 1px); background-size: 24px 24px;
-}
-.entry-content { background-color: var(--theme-card); display: grid; align-content: center; gap: 24px; min-width: 0; padding: clamp(28px,4vw,50px); }
-.entry-content .compact-login-brand { display: inline-flex; gap: 8px; font: 650 15px/1.2 var(--trip-font-body); }
-.entry-content .compact-login-brand-mark { width: 28px; height: 28px; border-radius: 8px; box-shadow: none; }
-.entry-content .compact-login-brand-mark svg { width: 28px; height: 28px; color: var(--theme-accent); }
-html:root[data-app-theme] .entry-content h1 { font-family: var(--trip-font-display); font-size: clamp(28px,3.2vw,40px); letter-spacing: -.035em; line-height: 1.22; }
-.entry-content .compact-login-head p { line-height: 1.65; }
-.entry-content .compact-login-form { gap: 10px; }
-.entry-content :is(.compact-login-primary,.compact-login-google) { min-height: 46px; box-shadow: none; border-radius: var(--st-btn-radius,9px); }
-.entry-content .compact-login-form input { min-height: 46px; font-size: 16px; }
-.entry-content .entry-password { position: relative; }
-.entry-content .entry-password input { padding-right: 50px; }
-.entry-password button { position: absolute; right: 1px; top: 1px; bottom: 1px; width: 44px; padding: 0; display: grid; place-items: center; color: var(--theme-muted); background: transparent; border: 0; border-radius: 7px; }
-.entry-content .lock-error { margin: 0; overflow-wrap: anywhere; }
-.entry-content .compact-login-privacy { margin: 0; }
-@media (max-width: 650px) {
-  html:root[data-app-theme][data-color-scheme] .entry-screen { padding-inline: max(16px, env(safe-area-inset-left), env(safe-area-inset-right)); }
-  html:root[data-app-theme][data-color-scheme] .entry-sheet { width: min(440px,100%); grid-template-columns: minmax(0,1fr); }
-  .entry-cover { padding: 16px 28px 20px; height: 140px; align-content: center; }
-  .entry-print { width: 175px; aspect-ratio: 1.85; padding: 6px; }
-  .entry-seal { width: 34px; height: 34px; right: -6px; bottom: -5px; }
-  .entry-seal svg { width: 17px; height: 17px; }
-  .entry-cover figcaption { position: absolute; bottom: 6px; right: 10px; font-size: 11px; }
-  .entry-content { padding: 24px; gap: 18px; }
-  .entry-content .compact-login-brand-mark, .entry-content .compact-login-brand-mark svg { width: 24px; height: 24px; }
-}
-@media (max-height: 520px) and (max-width: 650px) { .entry-cover { display: none; } html:root[data-app-theme][data-color-scheme] .entry-sheet { min-height: 0; } }
-.entry-content > .compact-login-google { width: 100%; border: 1px solid var(--theme-accent); font-weight: 700; }
-.entry-content > .compact-login-divider { margin-block: -6px; }
 
-/* Changing the email sign-in method must not move the selector under a tapping
-   finger. Anchor the sheet against the tallest form; keep short viewports scrollable. */
+.entry-hero {
+  position: relative;
+  isolation: isolate;
+  margin: 0;
+  min-width: 0;
+  min-height: 100%;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--theme-accent) 18%, var(--theme-surface));
+}
+
+.entry-hero-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+html[data-color-scheme='dark'] .entry-hero-img {
+  filter: brightness(.9) saturate(1.06);
+}
+
+.entry-hero-scrim {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    to top,
+    rgba(10, 16, 28, .72) 0%,
+    rgba(10, 16, 28, .24) 38%,
+    transparent 70%
+  );
+}
+
+.entry-hero-bar {
+  position: absolute;
+  inset: auto 14px 14px 14px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(15, 23, 36, .58);
+  backdrop-filter: blur(12px) saturate(1.2);
+  -webkit-backdrop-filter: blur(12px) saturate(1.2);
+  border: 1px solid rgba(255, 255, 255, .22);
+  color: #FFFFFF;
+}
+
+.entry-hero-meta {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.entry-hero-meta figcaption {
+  font: 700 14px/1.25 var(--trip-font-display);
+  color: #FFFFFF;
+  letter-spacing: .03em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.entry-hero-motif {
+  font-size: 11px;
+  line-height: 1.3;
+  color: rgba(255, 255, 255, .86);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.entry-theme-trigger {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, .36);
+  background: rgba(255, 255, 255, .18);
+  color: #FFFFFF;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.entry-theme-trigger:hover {
+  background: rgba(255, 255, 255, .28);
+}
+
+.entry-theme-picker {
+  position: absolute;
+  inset: 12px;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--theme-card) 96%, transparent);
+  color: var(--theme-text);
+  border: 1px solid var(--theme-border);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, .28);
+  backdrop-filter: blur(14px);
+  overflow: hidden;
+}
+
+.entry-theme-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--theme-border);
+  font-size: 13px;
+}
+
+.entry-theme-close {
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  background: var(--theme-surface);
+  color: var(--theme-text);
+  cursor: pointer;
+}
+
+.entry-theme-picker-body {
+  padding: 10px 12px 12px;
+  overflow-y: auto;
+  display: grid;
+  gap: 10px;
+}
+
+.entry-theme-group {
+  display: grid;
+  gap: 6px;
+}
+
+.entry-theme-group-title {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--theme-muted);
+  letter-spacing: .04em;
+}
+
+.entry-theme-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.entry-theme-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 5px 8px;
+  border: 1px solid var(--theme-border);
+  border-radius: 10px;
+  background: var(--theme-surface);
+  color: var(--theme-text);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.entry-theme-chip.is-selected {
+  border-color: var(--theme-accent);
+  background: color-mix(in srgb, var(--theme-accent) 14%, var(--theme-surface));
+}
+
+.entry-theme-swatches {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.entry-theme-swatches i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid rgba(128, 128, 128, .35);
+  margin-left: -3px;
+}
+
+.entry-theme-swatches i:first-child {
+  margin-left: 0;
+}
+
+.entry-theme-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.entry-content {
+  background-color: var(--theme-card);
+  display: grid;
+  align-content: center;
+  gap: 20px;
+  min-width: 0;
+  padding: clamp(24px, 3.8vw, 46px);
+}
+
+.entry-content .compact-login-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font: 700 15px/1.2 var(--trip-font-body);
+}
+
+.entry-content .compact-login-brand-mark {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  box-shadow: none;
+}
+
+.entry-content .compact-login-brand-mark svg {
+  width: 28px;
+  height: 28px;
+  color: var(--theme-accent);
+}
+
+html:root[data-app-theme] .entry-content h1 {
+  font-family: var(--trip-font-display);
+  font-size: clamp(26px, 3vw, 36px);
+  letter-spacing: -.03em;
+  line-height: 1.2;
+}
+
+.entry-content .compact-login-head p {
+  line-height: 1.55;
+  margin-top: 4px;
+}
+
+.entry-content .compact-login-form {
+  gap: 10px;
+}
+
+.entry-content :is(.compact-login-primary, .compact-login-google) {
+  min-height: 46px;
+  box-shadow: none;
+  border-radius: var(--st-btn-radius, 10px);
+}
+
+html:root[data-app-theme][data-color-scheme] .entry-content .compact-login-primary:disabled {
+  background: color-mix(in srgb, var(--theme-accent) 32%, var(--theme-surface)) !important;
+  border-color: color-mix(in srgb, var(--theme-accent) 44%, var(--theme-border)) !important;
+  color: color-mix(in srgb, var(--theme-text) 82%, var(--theme-muted)) !important;
+  opacity: 1 !important;
+}
+
+html:root[data-app-theme][data-color-scheme] .entry-content .compact-login-form input {
+  min-height: 46px;
+  font-size: 16px;
+  background: var(--theme-surface) !important;
+  color: var(--theme-text) !important;
+  border: 1px solid var(--theme-border) !important;
+}
+
+.entry-content .entry-password {
+  position: relative;
+}
+
+.entry-content .entry-password input {
+  padding-right: 50px;
+}
+
+.entry-password button {
+  position: absolute;
+  right: 1px;
+  top: 1px;
+  bottom: 1px;
+  width: 44px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  color: var(--theme-muted);
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+}
+
+.entry-content .lock-error {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.entry-content .compact-login-privacy {
+  margin: 0;
+}
+
+.entry-content > .compact-login-google {
+  width: 100%;
+  border: 1.5px solid var(--theme-accent);
+  font-weight: 700;
+}
+
+.entry-content > .compact-login-divider {
+  margin-block: -4px;
+}
+
+@media (max-width: 719px) {
+  html:root[data-app-theme][data-color-scheme] .entry-screen {
+    padding: max(14px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+  }
+  html:root[data-app-theme][data-color-scheme] .entry-sheet {
+    width: min(440px, 100%);
+    min-height: 0;
+    grid-template-columns: minmax(0, 1fr);
+    overflow: visible;
+  }
+  .entry-hero {
+    min-height: 0;
+    height: clamp(144px, 23svh, 204px);
+    border-radius: calc(var(--st-card-radius, 22px) - 2px) calc(var(--st-card-radius, 22px) - 2px) 0 0;
+  }
+  .entry-hero-bar {
+    inset: auto 10px 10px 10px;
+    padding: 8px 10px;
+    border-radius: 12px;
+  }
+  .entry-hero-motif {
+    display: none;
+  }
+  .entry-theme-picker {
+    position: fixed;
+    inset: max(16px, env(safe-area-inset-top)) 14px max(16px, env(safe-area-inset-bottom)) 14px;
+    z-index: 9000;
+    max-width: 440px;
+    margin: auto;
+    max-height: min(76svh, 540px);
+  }
+  .entry-content {
+    padding: 20px;
+    gap: 15px;
+    border-radius: 0 0 calc(var(--st-card-radius, 22px) - 2px) calc(var(--st-card-radius, 22px) - 2px);
+  }
+  .entry-content .compact-login-brand-mark,
+  .entry-content .compact-login-brand-mark svg {
+    width: 24px;
+    height: 24px;
+  }
+}
+
+@media (max-width: 650px) and (max-height: 680px) {
+  .entry-hero {
+    height: 112px;
+  }
+  .entry-content {
+    padding: 16px;
+    gap: 12px;
+  }
+}
+
+@media (max-height: 500px) and (max-width: 719px) {
+  .entry-hero {
+    display: none;
+  }
+}
+
+/* Anchor tab switches so changing sign-in method never shifts buttons under the finger. */
 html:root[data-app-theme][data-color-scheme] .entry-screen:has(.compact-login-tabs) {
   align-content: start;
-  padding-block-start: max(24px, env(safe-area-inset-top), calc(50svh - 414px));
+  padding-block-start: max(20px, env(safe-area-inset-top), calc(50svh - 414px));
 }
 .entry-content:has(.compact-login-tabs) {
   align-content: start;
 }
 .entry-content:has(.compact-login-tabs) .compact-login-head p {
-  min-height: 3.3em;
+  min-height: 2.8em;
 }
-.entry-content .compact-login-message--ok { color: var(--theme-text); }
-.entry-content .compact-login-tabs button:disabled { cursor: progress; }
+.entry-content .compact-login-message--ok {
+  color: var(--theme-text);
+}
+.entry-content .compact-login-tabs button:disabled {
+  cursor: progress;
+}
 @media (max-width: 359px) {
-  .entry-content:has(.compact-login-tabs) { padding: 18px; gap: 14px; }
-  .entry-content:has(.compact-login-tabs) .compact-login-head p { min-height: 4.95em; }
+  .entry-content:has(.compact-login-tabs) {
+    padding: 16px;
+    gap: 12px;
+  }
+  .entry-theme-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

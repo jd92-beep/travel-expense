@@ -1,12 +1,11 @@
 import type { ReactNode } from 'react';
-import type { StyleThemeKey, TabId } from '../../lib/types';
+import type { AppThemeKey, StyleThemeKey, TabId } from '../../lib/types';
 import type { VisualIconId } from '../../lib/iconManifest';
 
 /*
- * Tab icons drawn for the style themes. One 24px geometry per tab (body = the closed silhouette,
- * detail = interior strokes, face = where a kawaii face sits), then each kit renders it in its
- * own hand: double pencil line, puffy blob, crayon fill, sticker face, HUD brackets, 12px sprite,
- * family crest, dancheong tile.
+ * Tab icons drawn for every theme. One crisp 24px geometry per tab (body = the closed silhouette,
+ * detail = interior strokes, face = where a kawaii face sits), rendered in each theme's authentic
+ * craft and palette across all 27 themes.
  */
 type Glyph = { body: string; detail?: string; face: [number, number] };
 
@@ -19,6 +18,9 @@ const GLYPHS: Record<TabId, Glyph> = {
   stats: { body: 'M4.5 13h3.6v7H4.5zM10.2 8h3.6v12h-3.6zM15.9 11h3.6v9h-3.6z', detail: 'M3 20.6h18', face: [12, 12.5] },
   settings: { body: 'M12 7.6a4.4 4.4 0 1 0 0 8.8 4.4 4.4 0 0 0 0-8.8z', detail: 'M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.8 1.8M16.7 16.7l1.8 1.8M5.5 18.5l1.8-1.8M16.7 7.3l1.8-1.8', face: [12, 12] },
 };
+
+/* Richer scan receipt + lens mark for themed non-kit icons so center "記帳" pops clearly. */
+const CENTER_SCAN_DETAIL = 'M4.5 8.5V4.5h4M15.5 4.5h4v4M19.5 15.5v4h-4M8.5 19.5h-4v-4M8.8 12h6.4';
 
 /* 12×12 sprites for the pixel kit. '#' ink, '+' highlight, '.' empty. */
 const SPRITES: Record<TabId, string[]> = {
@@ -386,7 +388,6 @@ const CAT_SPRITES: Record<keyof typeof CAT_GLYPHS, string[]> = {
 };
 
 type CatKey = keyof typeof CAT_GLYPHS;
-/* Every VisualIconId maps to a drawn glyph; shared shapes (wallet, pin, box) cover the aliases. */
 const CATEGORY_GLYPH: Record<VisualIconId, CatKey | TabId> = {
   '': 'pending',
   flight: 'flight', transport: 'transport', food: 'food', shopping: 'shopping', lodging: 'lodging', ticket: 'ticket',
@@ -401,14 +402,13 @@ function Sprite({ rows, size }: { rows: string[]; size: number }) {
     if (ch === '.') return;
     cells.push(<rect key={`${x}-${y}`} x={x} y={y} width="1.02" height="1.02" fill={ch === '#' ? 'currentColor' : 'var(--kit-ico-hi, #FFD23F)'} />);
   }));
-  return <svg viewBox="0 0 12 12" width={size} height={size} shapeRendering="crispEdges" aria-hidden="true" className="kit-ico kit-ico--pixel">{cells}</svg>;
+  return <svg viewBox="0 0 12 12" width={size} height={size} shapeRendering="crispEdges" aria-hidden="true" className="kit-ico kit-ico--pixel theme-tab-ico">{cells}</svg>;
 }
 
 const SVG = (props: { children: ReactNode; kit: string; size: number }) => (
-  <svg viewBox="0 0 24 24" width={props.size} height={props.size} fill="none" aria-hidden="true" className={`kit-ico kit-ico--${props.kit}`}>{props.children}</svg>
+  <svg viewBox="0 0 24 24" width={props.size} height={props.size} fill="none" aria-hidden="true" className={`kit-ico kit-ico--${props.kit} theme-tab-ico`}>{props.children}</svg>
 );
 
-/* Face for the kawaii kit: two eyes, a small smile, two blush marks. */
 function Face({ at: [x, y] }: { at: [number, number] }) {
   return (
     <g className="kit-ico-face">
@@ -423,10 +423,160 @@ function Face({ at: [x, y] }: { at: [number, number] }) {
 
 const CREST_SCALE = 'translate(12 12) scale(.68) translate(-12 -12)';
 
-/*
- * `badge` drops the kit's own container (crest disc, tile, blob) because the category badge
- * around it already provides one; the stroke hand stays the same.
- */
+/* Per-theme crafted palette specs for the 14 region themes + 5 quiet style themes. */
+type MotifTreatment = {
+  ink: string;
+  activeInk: string;
+  fill: string;
+  activeFill: string;
+  accent: string;
+  frame: 'stamp' | 'pill' | 'card' | 'blueprint' | 'arch' | 'neon' | 'seal' | 'diamond' | 'aurora' | 'splash';
+  strokeWidth?: number;
+};
+
+const MOTIF_SPECS: Partial<Record<AppThemeKey, MotifTreatment>> = {
+  japan_washi: {
+    ink: '#1E4D6B', activeInk: '#C23B5E', fill: '#F3DFC8', activeFill: '#FCDCE3', accent: '#C23B5E', frame: 'seal', strokeWidth: 1.85,
+  },
+  korea_editorial: {
+    ink: '#3E5487', activeInk: '#C7405C', fill: '#E8EEF5', activeFill: '#FCE3E8', accent: '#D85B73', frame: 'card', strokeWidth: 1.8,
+  },
+  taiwan_nightmarket: {
+    ink: '#F8D47C', activeInk: '#FB7185', fill: '#223154', activeFill: '#3B233C', accent: '#38BDF8', frame: 'neon', strokeWidth: 1.9,
+  },
+  europe_rail: {
+    ink: '#184956', activeInk: '#A8323A', fill: '#E7E4D3', activeFill: '#F5DFDF', accent: '#B89042', frame: 'card', strokeWidth: 1.85,
+  },
+  global_journal: {
+    ink: '#345C7C', activeInk: '#BF5048', fill: '#EAE6D7', activeFill: '#F9E1DC', accent: '#D1A54D', frame: 'stamp', strokeWidth: 1.8,
+  },
+  tokyo_neon: {
+    ink: '#7DEFFF', activeInk: '#FF2E97', fill: '#1C1136', activeFill: '#3B114B', accent: '#00F0FF', frame: 'neon', strokeWidth: 1.9,
+  },
+  tropical_candy: {
+    ink: '#0084B8', activeInk: '#C2185B', fill: '#E0F7FF', activeFill: '#FFD9EC', accent: '#FF3D8A', frame: 'pill', strokeWidth: 2.05,
+  },
+  uk_london: {
+    ink: '#0E2A6B', activeInk: '#C8102E', fill: '#DCE6F5', activeFill: '#FBE0E4', accent: '#C8102E', frame: 'card', strokeWidth: 1.9,
+  },
+  nordic_aurora: {
+    ink: '#8EE6D5', activeInk: '#3DDC97', fill: '#122C42', activeFill: '#144247', accent: '#4CC9F0', frame: 'aurora', strokeWidth: 1.9,
+  },
+  mexico_fiesta: {
+    ink: '#007A4D', activeInk: '#C41E3A', fill: '#FFF0D6', activeFill: '#FFE0E5', accent: '#F2A900', frame: 'diamond', strokeWidth: 1.9,
+  },
+  india_holi: {
+    ink: '#5B21B6', activeInk: '#C2185B', fill: '#FFE7CF', activeFill: '#FFD9EC', accent: '#FF6F00', frame: 'splash', strokeWidth: 1.95,
+  },
+  egypt_nile: {
+    ink: '#1D4F91', activeInk: '#A8482A', fill: '#F7E7C4', activeFill: '#FCE4CE', accent: '#C8962E', frame: 'arch', strokeWidth: 1.85,
+  },
+  china_shanshui: {
+    ink: '#2F2F2D', activeInk: '#9E2B25', fill: '#EAE5D9', activeFill: '#F5DFDC', accent: '#9E2B25', frame: 'seal', strokeWidth: 1.8,
+  },
+  brazil_carnival: {
+    ink: '#7CF2AE', activeInk: '#FFD100', fill: '#0E3F2E', activeFill: '#1D5C43', accent: '#FFD100', frame: 'diamond', strokeWidth: 1.95,
+  },
+  night_ledger: {
+    ink: '#A5C7E4', activeInk: '#8ECFFF', fill: '#16273A', activeFill: '#1D3752', accent: '#EBC785', frame: 'card', strokeWidth: 1.85,
+  },
+  harbor_blueprint: {
+    ink: '#136184', activeInk: '#0D4B68', fill: '#E3F0F7', activeFill: '#CBE5F3', accent: '#AD3E3E', frame: 'blueprint', strokeWidth: 1.8,
+  },
+  sunset_terrace: {
+    ink: '#6B493E', activeInk: '#A44028', fill: '#F7E4D2', activeFill: '#FAD9CE', accent: '#A44028', frame: 'arch', strokeWidth: 1.85,
+  },
+  pocket_planner: {
+    ink: '#383335', activeInk: '#29342A', fill: '#F4C86D', activeFill: '#B3CF9F', accent: '#A0CADC', frame: 'stamp', strokeWidth: 2,
+  },
+  alpine_postcard: {
+    ink: '#35596B', activeInk: '#FFFFFF', fill: '#E1EEF3', activeFill: '#3B6F84', accent: '#497586', frame: 'stamp', strokeWidth: 1.9,
+  },
+};
+
+function MotifIcon({ themeId, tab, active, size }: { themeId: AppThemeKey; tab: TabId; active: boolean; size: number }) {
+  const spec = MOTIF_SPECS[themeId];
+  if (!spec) return null;
+  const g = GLYPHS[tab];
+  const detail = tab === 'scan' ? CENTER_SCAN_DETAIL : g.detail;
+  const stroke = active ? spec.activeInk : spec.ink;
+  const fill = active ? spec.activeFill : spec.fill;
+  const sw = spec.strokeWidth ?? 1.85;
+  const isScan = tab === 'scan';
+  const scaled = 'translate(12 12) scale(.76) translate(-12 -12)';
+
+  return (
+    <svg viewBox="0 0 24 24" width={size} height={size} fill="none" aria-hidden="true" className={`kit-ico theme-tab-ico theme-tab-ico--${themeId}`}>
+      {spec.frame === 'seal' && (
+        <>
+          <circle cx="12" cy="12" r="10.2" fill={fill} stroke={active ? spec.accent : stroke} strokeWidth="1.2" opacity={active ? 1 : .85} />
+          <circle cx="18.2" cy="5.8" r="2.2" fill={spec.accent} opacity={active || isScan ? .95 : .5} />
+        </>
+      )}
+      {spec.frame === 'stamp' && (
+        <>
+          <rect x="2" y="2" width="20" height="20" rx="6" fill={fill} stroke={active ? spec.accent : stroke} strokeWidth="1.25" strokeDasharray={active ? undefined : '2.2 1.6'} />
+          {(active || isScan) && <circle cx="18" cy="6" r="1.9" fill={spec.accent} />}
+        </>
+      )}
+      {spec.frame === 'blueprint' && (
+        <>
+          <rect x="2" y="2" width="20" height="20" rx="2" fill={fill} stroke={stroke} strokeWidth="1.15" strokeDasharray="3 1.8" />
+          <path d="M1.5 5V1.5H5M19 1.5h3.5V5M22.5 19v3.5H19M5 22.5H1.5V19" stroke={active ? spec.accent : stroke} strokeWidth="1.35" />
+        </>
+      )}
+      {spec.frame === 'arch' && (
+        <>
+          <path d="M3 21V11a9 9 0 0 1 18 0v10z" fill={fill} stroke={active ? spec.accent : stroke} strokeWidth="1.25" />
+          <circle cx="12" cy="4.2" r="1.5" fill={spec.accent} opacity={active || isScan ? .95 : .55} />
+        </>
+      )}
+      {spec.frame === 'pill' && (
+        <>
+          <rect x="1.8" y="2.2" width="20.4" height="19.6" rx="8.5" fill={fill} stroke={active ? spec.accent : stroke} strokeWidth="1.4" />
+          <circle cx="17.8" cy="6.2" r="2.2" fill={spec.accent} opacity={active || isScan ? .88 : .42} />
+        </>
+      )}
+      {spec.frame === 'card' && (
+        <>
+          <rect x="2.2" y="2.2" width="19.6" height="19.6" rx="5.5" fill={fill} stroke={active ? spec.accent : stroke} strokeWidth="1.25" />
+          <path d="M5 4.6h14" stroke={spec.accent} strokeWidth="1.6" strokeLinecap="round" opacity={active || isScan ? .95 : .45} />
+        </>
+      )}
+      {spec.frame === 'neon' && (
+        <>
+          <rect x="2" y="2" width="20" height="20" rx="6" fill={fill} stroke={active ? spec.activeInk : spec.accent} strokeWidth="1.35" />
+          <path d={g.body} stroke={spec.accent} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" opacity={active ? .5 : .25} transform="translate(12.6 12.6) scale(.76) translate(-12 -12)" />
+        </>
+      )}
+      {spec.frame === 'aurora' && (
+        <>
+          <circle cx="12" cy="12" r="10.2" fill={fill} stroke={spec.accent} strokeWidth="1.25" opacity=".95" />
+          <path d="M4.5 16.5Q12 12.5 19.5 15.5" stroke={spec.activeInk} strokeWidth="1.8" strokeLinecap="round" opacity={active ? .8 : .35} />
+        </>
+      )}
+      {spec.frame === 'diamond' && (
+        <>
+          <path d="M12 1.8 22.2 12 12 22.2 1.8 12z" fill={fill} stroke={spec.accent} strokeWidth="1.3" />
+          {(active || isScan) && <circle cx="12" cy="4.2" r="1.4" fill={spec.accent} />}
+        </>
+      )}
+      {spec.frame === 'splash' && (
+        <>
+          <circle cx="10.5" cy="11.5" r="8.5" fill={fill} />
+          <circle cx="16.5" cy="7.5" r="4.2" fill={spec.accent} opacity={active || isScan ? .45 : .24} />
+          <circle cx="16" cy="16.5" r="3.5" fill={spec.activeInk} opacity={active || isScan ? .32 : .18} />
+        </>
+      )}
+
+      <g transform={scaled} stroke={stroke} strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round">
+        <path d={g.body} fill={active && !isScan ? `${spec.accent}24` : 'none'} />
+        {detail && <path d={detail} />}
+      </g>
+    </svg>
+  );
+}
+
 function KitGlyph({ kit, g, sprite, badge, size }: { kit: StyleThemeKey; g: Glyph; sprite: string[]; badge: boolean; size: number }) {
   const lines = <><path d={g.body} /><path d={g.detail || ''} /></>;
   switch (kit) {
@@ -510,6 +660,13 @@ function KitGlyph({ kit, g, sprite, badge, size }: { kit: StyleThemeKey; g: Glyp
 
 export function KitTabIcon({ kit, tab }: { kit: StyleThemeKey; tab: TabId }) {
   return <KitGlyph kit={kit} g={GLYPHS[tab]} sprite={SPRITES[tab]} badge={false} size={22} />;
+}
+
+export function ThemeTabIcon({ themeId, tab, active = false, size = 24 }: { themeId: AppThemeKey; tab: TabId; active?: boolean; size?: number }) {
+  if (themeId in MOTIF_SPECS) {
+    return <MotifIcon themeId={themeId} tab={tab} active={active} size={size} />;
+  }
+  return <KitGlyph kit={themeId as StyleThemeKey} g={GLYPHS[tab]} sprite={SPRITES[tab]} badge={false} size={size} />;
 }
 
 export function KitCategoryIcon({ kit, id, size }: { kit: StyleThemeKey; id: VisualIconId; size: number }) {

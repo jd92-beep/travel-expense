@@ -509,7 +509,8 @@ test('mobile dock grows at 200% text without clipping navigation labels', async 
   });
 
   expect(layout.overlaps).toEqual([]);
-  expect(layout.labels).toHaveLength(5);
+  // 0.45.0: fixed seven-tab dock (主頁 · 行程 · 紀錄 · 記帳 · 天氣 · 統計 · 設定).
+  expect(layout.labels).toHaveLength(7);
   expect(layout.clipped).toEqual([]);
   expect(layout.left).toBeGreaterThanOrEqual(0);
   expect(layout.right).toBeLessThanOrEqual(layout.viewport);

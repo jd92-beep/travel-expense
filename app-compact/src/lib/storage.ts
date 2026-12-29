@@ -100,6 +100,7 @@ export function normalizeState(input: unknown): AppState {
   state.globalSyncStatus = journal.status;
   state.syncError = journal.error;
   delete state.syncPurgedTripCount;
+  delete state.syncPurgedTripNames;
   return stripLegacyProviderSecrets(state);
 }
 

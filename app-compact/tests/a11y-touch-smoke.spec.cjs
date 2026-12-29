@@ -115,8 +115,14 @@ test('Compact main controls keep accessible names, touch targets, reduced motion
   await expectTouchTarget(page.getByRole('button', { name: '全部' }), 'view all records action');
 
   const nav = page.locator('.app-floating-dock-mobile[aria-label="主要分頁"]');
-  for (const name of ['主頁', '行程', '記帳', '紀錄', '更多']) {
-    await expectTouchTarget(nav.getByRole('button', { name, exact: true }), `bottom dock ${name}`);
+  const dockButtons = nav.getByRole('button');
+  await expect(dockButtons).toHaveCount(7);
+  await expect(page.getByRole('button', { name: '更多', exact: true })).toHaveCount(0);
+  const expectedTabs = ['主頁', '行程', '紀錄', '記帳', '天氣', '統計', '設定'];
+  for (let i = 0; i < expectedTabs.length; i += 1) {
+    const label = expectedTabs[i];
+    await expect(dockButtons.nth(i)).toHaveAttribute('aria-label', label);
+    await expectTouchTarget(nav.getByRole('button', { name: label, exact: true }), `bottom dock ${label}`);
   }
 
   await openTab(page, '設定');

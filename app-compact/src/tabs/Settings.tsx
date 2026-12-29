@@ -21,6 +21,8 @@ import { nonHomeCurrency, type SettingsContext } from './settings/shared';
 import { syncQueueSummary } from './settings/reports';
 import { PeopleSection } from './settings/PeopleSection';
 import { AiModelsSection } from './settings/AiModelsSection';
+import { TripToolsSection } from './settings/TripToolsSection';
+import type { PlannerView } from '../components/journey/JourneyPlanner';
 import { TripManagerSection } from './settings/TripManagerSection';
 import { ExchangeRateSection } from './settings/ExchangeRateSection';
 import { TripSharingSection } from './settings/TripSharingSection';
@@ -56,6 +58,7 @@ export function Settings({
   onSignOut,
   onClearDeviceData,
   onReopenGuide,
+  onOpenPlannerView,
 }: {
   state: AppState;
   setState: Dispatch<SetStateAction<AppState>>;
@@ -76,6 +79,7 @@ export function Settings({
   onSignOut?: () => Promise<void> | void;
   onClearDeviceData?: () => Promise<void> | void;
   onReopenGuide?: () => void;
+  onOpenPlannerView?: (view: PlannerView) => void;
 }) {
   const supabaseAuth = useSupabaseAuth();
   // Memoized on the slices they actually read so the sections' doctor/audit/settlement memos
@@ -417,6 +421,12 @@ export function Settings({
           openSettingsPanel={openSettingsPanel}
         />
       )}
+      <TripToolsSection
+        ctx={ctx}
+        syncState={syncState}
+        openSettingsPanel={openSettingsPanel}
+        onOpenPlannerView={onOpenPlannerView}
+      />
       <PeopleSection ctx={ctx} />
       <AiModelsSection ctx={ctx} />
       <TripManagerSection ctx={ctx} openTripDraft={(draft) => { setTripDraft(draft); setTripDraftModalOpen(true); }} />

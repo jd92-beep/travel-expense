@@ -54,9 +54,9 @@
 .wx-date-outlook i { font-style: normal; color: var(--wx-muted); }
 .wx-date-outlook i::before { content: '/'; margin-right: 1px; opacity: .55; }
 .wx-date small em { display: inline-flex; align-items: center; gap: 1px; margin-left: 3px; font-style: normal; font-weight: 700; color: var(--wx-sky); }
-.wx-date[aria-pressed='true'] :is(.wx-date-outlook, .wx-date-outlook i, small em) { color: var(--wx-on-accent); }
-.wx-date[aria-pressed='true'] { background: var(--wx-accent); border-color: var(--wx-accent); color: color-mix(in srgb, var(--wx-on-accent) 82%, transparent); box-shadow: 0 8px 18px color-mix(in srgb, var(--wx-accent) 26%, transparent); }
-.wx-date[aria-pressed='true'] strong { color: var(--wx-on-accent); }
+.wx-date[aria-pressed='true'] :is(.wx-date-outlook, .wx-date-outlook i, small em) { color: var(--fn-on-fill, var(--wx-on-accent)); }
+.wx-date[aria-pressed='true'] { background: var(--fn-weather-fill, var(--wx-accent)); border-color: var(--fn-weather-fill, var(--wx-accent)); color: color-mix(in srgb, var(--fn-on-fill, var(--wx-on-accent)) 86%, transparent); box-shadow: 0 8px 18px color-mix(in srgb, var(--fn-weather-fill, var(--wx-accent)) 26%, transparent); }
+.wx-date[aria-pressed='true'] strong { color: var(--fn-on-fill, var(--wx-on-accent)); }
 .wx-places { display: flex; flex-wrap: wrap; gap: 6px; }
 .wx-places:empty { display: none; }
 .wx-places button { min-height: 44px; max-width: 100%; display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border: 1px solid var(--wx-line); border-radius: 999px; background: var(--wx-paper); color: var(--wx-muted); font-size: 12px; font-weight: 650; overflow-wrap: anywhere; }
@@ -92,7 +92,7 @@
 .wx-temperature-range b { color: var(--wx-ink); font-size: 16px; font-weight: 800; }
 .wx-temperature-range small { color: var(--wx-muted); font-size: 11px; }
 .wx-overview-foot { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--wx-line); font-size: 11px; color: var(--wx-muted); }
-.wx-source-link { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; color: inherit; text-decoration: underline; text-decoration-color: currentColor; text-underline-offset: 3px; font-size: 11px; overflow-wrap: anywhere; }
+.wx-source-link { display: inline-flex; align-items: center; min-height: 32px; gap: 5px; max-width: 100%; color: inherit; text-decoration: underline; text-decoration-color: currentColor; text-underline-offset: 3px; font-size: 11px; overflow-wrap: anywhere; }
 .wx-source-link svg { flex-shrink: 0; }
 
 /* ---------------------------------------------------------------- hourly */

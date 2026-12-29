@@ -133,14 +133,12 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
   // Manual Form States
   const [tripName, setTripName] = useState('新旅行 2026');
   const [location, setLocation] = useState('東京');
-  const [startDate, setStartDate] = useState(() => {
-    const today = new Date();
-    return today.toISOString().slice(0, 10);
-  });
+  // Device-local calendar date: toISOString() is UTC, i.e. yesterday in HK before 08:00.
+  const [startDate, setStartDate] = useState(() => localYmd(new Date()));
   const [endDate, setEndDate] = useState(() => {
     const d = new Date();
     d.setDate(d.getDate() + 5);
-    return d.toISOString().slice(0, 10);
+    return localYmd(d);
   });
   const [budget, setBudget] = useState('50000');
   const [currency, setCurrency] = useState('JPY');
@@ -914,4 +912,8 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
       </div>
     </div>
   );
+}
+
+function localYmd(d: Date) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }

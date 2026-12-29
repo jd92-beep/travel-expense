@@ -356,7 +356,7 @@ for (const size of [1, 2, 5]) test(`empty cloud pull purges ${size} revoked trip
     new MutationObserver(() => {
       for (const notice of document.querySelectorAll('.top-notice[role="status"]')) {
         const text = notice.textContent || '';
-        if (text.includes('你已被移出或旅程已刪除')) window.purgeNotices.push({ text, hasRetry: !!notice.querySelector('button') });
+        if (text.includes('你已被移出或雲端旅程已刪除')) window.purgeNotices.push({ text, dismissible: !!notice.querySelector('.purged-trip-dismiss') });
       }
     }).observe(document, { childList: true, subtree: true, characterData: true });
     localStorage.clear();
@@ -433,5 +433,15 @@ for (const size of [1, 2, 5]) test(`empty cloud pull purges ${size} revoked trip
     hasRevokedItinerary: false,
     names: ['Local'],
   });
-  await expect.poll(() => page.evaluate(() => window.purgeNotices)).toContainEqual({ text: expect.stringContaining('（' + size + ' 個）'), hasRetry: false });
+  // 0.45.0 names up to three removed trips and adds the total when there are more.
+  const names = ['Revoked Trip', ...Array.from({ length: size - 1 }, (_, i) => 'Removed ' + i)];
+  const label = '（「' + names.slice(0, 3).join('、') + (size > 3 ? ' 等 ' + size + ' 個' : '') + '」）';
+  await expect.poll(() => page.evaluate(() => window.purgeNotices)).toContainEqual({ text: expect.stringContaining(label), dismissible: true });
+  // A later sync that purges nothing must not wipe the notice before the user acts on it.
+  const notice = page.locator('.purged-trip-notice');
+  await notice.getByRole('button', { name: '重新同步' }).click();
+  await expect(notice.getByRole('button', { name: '重新同步' })).toBeEnabled();
+  await expect(notice).toContainText(label);
+  await notice.getByRole('button', { name: '知道了' }).click();
+  await expect(notice).toHaveCount(0);
 });

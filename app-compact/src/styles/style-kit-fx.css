@@ -38,7 +38,7 @@
   & .preview-dashboard-ring-copy strong { font-family: var(--trip-font-display) !important; color: var(--theme-text) !important; }
 
   & .stats-tab.stats-cockpit .spending-compass-ring {
-    background: radial-gradient(circle, var(--kit-hole, var(--theme-card)) 0 40%, transparent 41%), var(--compass-ring) !important;
+    background: var(--kit-hole-layer, radial-gradient(circle, var(--kit-hole, var(--theme-card)) 0 40%, transparent 41%)), var(--compass-ring) !important;
     box-shadow: var(--kit-compass-shadow, none) !important;
     border-radius: var(--kit-compass-radius, 999px) !important;
   }
@@ -324,6 +324,8 @@
   --kit-ring-filter: drop-shadow(0 0 4px rgba(252, 238, 10, .55));
   --kit-hole: #12121C;
   --kit-compass-radius: 0;
+  /* Square gauge needs a square hole, or the ring reads as a filled tile. */
+  --kit-hole-layer: linear-gradient(var(--kit-hole), var(--kit-hole)) center / 80% 80% no-repeat;
   --kit-compass-shadow: 0 0 0 1px rgba(5, 217, 232, .5), 0 0 22px rgba(5, 217, 232, .18);
   --kit-compass-inner: 1px solid rgba(252, 238, 10, .5);
   --kit-bar-track: rgba(5, 217, 232, .07);
@@ -382,6 +384,8 @@
   --kit-ring-mask: repeating-conic-gradient(#000 0 10deg, transparent 10deg 14deg);
   --kit-hole: #16206B;
   --kit-compass-radius: 0;
+  /* Square gauge needs a square hole, or the ring reads as a filled tile. */
+  --kit-hole-layer: linear-gradient(var(--kit-hole), var(--kit-hole)) center / 80% 80% no-repeat;
   --kit-compass-shadow: 0 0 0 3px #FFFFFF, 0 0 0 6px #0B0B22;
   --kit-compass-inner: 2px dashed rgba(255, 255, 255, .5);
   --kit-bar-track: #0B1150;

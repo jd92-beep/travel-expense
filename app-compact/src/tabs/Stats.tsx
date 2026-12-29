@@ -401,7 +401,7 @@ function SpendingCompass({ categories, dailyBudget, dailyAverage, state, setStat
   const shownPercent = safeBudget > 0 ? `${usedPercent}%` : '--';
   const remaining = Math.max(0, safeBudget - activeTotal);
   const overBudget = safeBudget > 0 && activeTotal > safeBudget;
-  const ring = `conic-gradient(${overBudget ? 'var(--journey-danger)' : 'var(--journey-accent)'} 0deg ${Math.max(0, Math.min(100, usedPercent)) * 3.6}deg, var(--journey-rule) 0deg 360deg)`;
+  const ring = `conic-gradient(${overBudget ? 'var(--journey-danger)' : 'var(--fn-stats-fill, var(--journey-accent))'} 0deg ${Math.max(0, Math.min(100, usedPercent)) * 3.6}deg, var(--journey-rule) 0deg 360deg)`;
   const delta = overBudget ? activeTotal - safeBudget : remaining;
 
   const fmtValue = (amt: number) => {
@@ -489,7 +489,7 @@ function SpendingCompass({ categories, dailyBudget, dailyAverage, state, setStat
             </div>
           </div>
           <div className="spending-compass-legend" aria-label="預算比例">
-            <span className="spending-compass-slice" style={{ '--slice-color': overBudget ? 'var(--journey-danger)' : 'var(--journey-accent)' } as CSSProperties}><i aria-hidden="true" />已使用</span>
+            <span className="spending-compass-slice" style={{ '--slice-color': overBudget ? 'var(--journey-danger)' : 'var(--fn-stats-fill, var(--journey-accent))' } as CSSProperties}><i aria-hidden="true" />已使用</span>
             <span className="spending-compass-slice" style={{ '--slice-color': 'var(--journey-rule)' } as CSSProperties}><i aria-hidden="true" />尚餘預算</span>
           </div>
         </div>

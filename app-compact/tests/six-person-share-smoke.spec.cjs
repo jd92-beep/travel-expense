@@ -4,7 +4,8 @@ const APP_ORIGIN = process.env.COMPACT_TEST_ORIGIN || 'http://localhost:8903';
 test.use({ viewport: { width: 390, height: 844 } });
 
 async function setAccordion(page, title, expanded = true) {
-  const button = page.getByRole('button', { name: new RegExp(title) });
+  // Settings also has a Trip Tools row whose subtitle mentions 旅伴; target the accordion header.
+  const button = page.locator('button.accordion-summary').filter({ hasText: new RegExp(title) });
   if ((await button.getAttribute('aria-expanded')) !== String(expanded)) await button.click();
 }
 

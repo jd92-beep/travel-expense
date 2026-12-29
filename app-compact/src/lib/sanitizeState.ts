@@ -30,6 +30,7 @@ export function stripSensitiveState<T extends Partial<AppState>>(state: T): T {
     credentialSession: _credentialSession,
     credentialSessionExpiresAt: _credentialSessionExpiresAt,
     syncPurgedTripCount: _syncPurgedTripCount,
+    syncPurgedTripNames: _syncPurgedTripNames,
     ...safeState
   } = state as T & LegacySecretFields;
   // Sharing invite tokens grant trip access, so keep them out of every durable snapshot.

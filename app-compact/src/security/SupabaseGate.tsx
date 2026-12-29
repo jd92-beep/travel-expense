@@ -129,7 +129,7 @@ export function SupabaseGate({ auth, children }: SupabaseGateProps) {
   return (
     <EntryPage label="Travel Expense Supabase login"
       title={activeTab === 'signin' ? '旅程雲端登入' : activeTab === 'signup' ? '建立旅程帳號' : 'Email 連結登入'}
-      hint={activeTab === 'signin' ? '電郵登入可查看行程同旅費。用個人 AI 金鑰請選 Google。' : activeTab === 'signup' ? '用電郵開一個旅程帳號。' : '我哋會將登入連結寄到你嘅電郵。'}>
+      hint={activeTab === 'signin' ? '用 Google 或電郵登入，同步行程同旅費。' : activeTab === 'signup' ? '一分鐘建立新旅程帳號。' : '輸入電郵即寄一次性登入連結。'}>
           {hasPendingInvite && (
             <p className="compact-login-hint" role="status" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
               <Mail size={14} aria-hidden="true" />

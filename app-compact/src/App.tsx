@@ -3,6 +3,7 @@ import type { Session } from '@supabase/supabase-js';
 import { ErrorBoundary } from './app/ErrorBoundary';
 import { ReceiptEditor } from './components/ReceiptEditor';
 import { Shell } from './components/Shell';
+import { StorageNotice } from './components/StorageNotice';
 import { LoadingState, TabSkeleton } from './components/ui';
 import { Loader2 } from 'lucide-react';
 import { activeTrip, stampReceiptForTrip, stableSpotId } from './domain/trip/normalize';
@@ -104,7 +105,7 @@ export function App() {
   const isCloudSyncActive = hasSupabaseSession(effectiveSupabaseSession);
   const userEmail = effectiveSupabaseSession?.user?.email || null;
   const storageScope = hasSupabaseSession(effectiveSupabaseSession) ? `supabase:${effectiveSupabaseSession.user.id}` : 'local';
-  const { state, setState, updateState, upsertReceipt, deleteReceipt, resetLocal, flushPersist, setClearingDevice, isStorageReady } = useAppState(isCloudSyncActive, storageScope, userEmail);
+  const { state, setState, updateState, upsertReceipt, deleteReceipt, resetLocal, flushPersist, setClearingDevice, isStorageReady, readFailed, retryLoad, saveProblem, retrySave } = useAppState(isCloudSyncActive, storageScope, userEmail);
 
   useEffect(() => {
     const session = supabaseAuth.session;
@@ -302,7 +303,6 @@ export function App() {
   const [tab, setTab] = useState<TabId>(() => safeTabId((typeof window !== 'undefined' && window.location.hash.slice(1)) || DEFAULT_LAUNCH_TAB));
   const [settingsSection, setSettingsSection] = useState('');
   const [plannerView, setPlannerView] = useState<PlannerView>('schedule');
-  const [tripToolsOpen, setTripToolsOpen] = useState(false);
   const [plannerDay, setPlannerDay] = useState<{ scope: string; tripId: string; date: string }>();
   const selectedPlannerDate = plannerDay?.scope === storageScope && plannerDay.tripId === scanTripId ? plannerDay.date : undefined;
   const selectPlannerDate = (date: string) => setPlannerDay({ scope: storageScope, tripId: scanTripId, date });
@@ -321,7 +321,6 @@ export function App() {
     setScanDrafts([]);
     setBatch([]);
     setGlobalOcrBusy('');
-    setTripToolsOpen(false);
   }, [scanScope]);
   // Background extraction may finish after Scan unmounts, but never after leaving its trip.
   const acceptScanDraft = useCallback((receipt: Receipt) => {
@@ -345,7 +344,6 @@ export function App() {
     const previous = requestedTab.current;
     if (previous === next) return;
     requestedTab.current = next;
-    if (next !== 'timeline') setTripToolsOpen(false);
     startTabTransition(() => {
       setDirection(tabDirection(previous, next));
       setTab(next);
@@ -593,10 +591,6 @@ export function App() {
     }
     selectTab(normalized);
   }, [selectTab]);
-  const openTripTools = () => {
-    changeTab('timeline');
-    setTripToolsOpen(true);
-  };
   const openItineraryExpenses = () => {
     // A slow tab transition can leave the itinerary visible after changing the URL.
     // Use the visible itinerary as the history entry the overview returns to.
@@ -632,7 +626,9 @@ export function App() {
     setIsNewTripWizardOpen(true);
   }, []);
 
-  const appContent = (
+  const appContent = readFailed ? (
+    <main className="storage-recovery"><StorageNotice problem="unreadable" onRetry={retryLoad} /></main>
+  ) : !isStorageReady ? <LoadingState label="載入本機帳本" /> : (
     <>
       {showGuide && (
         <Suspense fallback={null}>
@@ -655,7 +651,10 @@ export function App() {
           </span>
         </div>
       )}
-      <Shell active={safeTab} onTab={navigateFromDock} syncState={syncEngine.engineState} onRetryFailed={handleSyncRetry} state={state} setState={setState} updateState={updateState} onPull={syncEngine.pull} onOpenNewTripWizard={handleOpenNewTripWizard} onOpenTripTools={openTripTools}>
+      <Shell active={safeTab} onTab={navigateFromDock}
+        saveProblem={saveProblem} onRetrySave={retrySave}
+        onBackup={() => { setSettingsSection('settings-data'); changeTab('settings'); }}
+        syncState={syncEngine.engineState} onRetryFailed={handleSyncRetry} onDismissPurgedNotice={syncEngine.dismissPurgedNotice} onManageTrips={() => { setSettingsSection('settings-trip'); changeTab('settings'); }} state={state} setState={setState} updateState={updateState} onPull={syncEngine.pull} onOpenNewTripWizard={handleOpenNewTripWizard}>
         {navigating && <div className="compact-route-pending" role="status"><span className="sr-only">載入分頁</span></div>}
         <Suspense fallback={<TabSkeleton label="載入分頁" />}>
           <div className="compact-route" data-direction={direction} key={safeTab}>
@@ -679,7 +678,7 @@ export function App() {
                   setBatch={acceptScanBatch}
                 />
               )}
-              {safeTab === 'timeline' && <Timeline selectedDate={selectedPlannerDate} onSelectDate={selectPlannerDate} key={`${storageScope}:${scanTripId}`} state={state} setState={setState} scope={storageScope} plannerView={plannerView} onPlannerView={setPlannerView} onExpenses={openItineraryExpenses} syncState={syncEngine.engineState} onSettings={section => { setSettingsSection(section); changeTab('settings'); }} toolsOpen={tripToolsOpen} onCloseTools={() => setTripToolsOpen(false)} />}
+              {safeTab === 'timeline' && <Timeline selectedDate={selectedPlannerDate} onSelectDate={selectPlannerDate} key={`${storageScope}:${scanTripId}`} state={state} setState={setState} scope={storageScope} plannerView={plannerView} onPlannerView={setPlannerView} onExpenses={openItineraryExpenses} />}
               {safeTab === 'history' && (
                 <History
                   state={state}
@@ -694,7 +693,7 @@ export function App() {
               )}
               {safeTab === 'weather' && <Weather state={state} />}
               {safeTab === 'stats' && <Stats state={state} setState={setState} updateState={updateState} onTab={changeTab} onReturnToItinerary={canReturnToItinerary ? returnToItinerary : undefined} />}
-              {safeTab === 'settings' && <Settings initialSection={settingsSection} onSectionOpened={() => setSettingsSection('')} state={state} setState={setState} updateState={updateState} onReset={resetLocal} syncState={syncEngine.engineState} onPull={syncEngine.pull} onPush={syncEngine.push} onRetryFailed={handleSyncRetry} cloudSyncAvailable={isCloudSyncActive} storageScope={storageScope} supabaseAccountId={effectiveSupabaseSession?.user?.id || ''} supabaseSessionExpiresAt={(effectiveSupabaseSession?.expires_at || 0) * 1000} changeTab={changeTab} updatePassword={supabaseAuth.updatePassword} userEmail={userEmail} onSignOut={signOut} onClearDeviceData={clearSupabaseDeviceData} onReopenGuide={handleReopenGuide} />}
+              {safeTab === 'settings' && <Settings initialSection={settingsSection} onSectionOpened={() => setSettingsSection('')} state={state} setState={setState} updateState={updateState} onReset={resetLocal} syncState={syncEngine.engineState} onPull={syncEngine.pull} onPush={syncEngine.push} onRetryFailed={handleSyncRetry} cloudSyncAvailable={isCloudSyncActive} storageScope={storageScope} supabaseAccountId={effectiveSupabaseSession?.user?.id || ''} supabaseSessionExpiresAt={(effectiveSupabaseSession?.expires_at || 0) * 1000} changeTab={changeTab} updatePassword={supabaseAuth.updatePassword} userEmail={userEmail} onSignOut={signOut} onClearDeviceData={clearSupabaseDeviceData} onReopenGuide={handleReopenGuide} onOpenPlannerView={(view) => { setPlannerView(view); changeTab('timeline'); }} />}
             </ErrorBoundary>
           </div>
         </Suspense>
@@ -758,7 +757,7 @@ export function App() {
     // right after the synchronous localStorage read, before the async IndexedDB merge lands, letting
     // the app render with a pre-merge (possibly stale/incomplete) snapshot for one paint. isStorageReady
     // additionally waits for indexedReadyScope, matching how showGuide already gates below.
-    if (hasSupabaseSession(supabaseAuth.session) && !isStorageReady) {
+    if (hasSupabaseSession(supabaseAuth.session) && !isStorageReady && !readFailed) {
       return <TripThemeProvider state={state} ready={isStorageReady}><LoadingState label="載入帳號資料" /></TripThemeProvider>;
     }
     return <TripThemeProvider state={state} ready={isStorageReady} signedOut={!supabaseAuth.session}><SupabaseGate auth={supabaseAuth}>{appContent}</SupabaseGate></TripThemeProvider>;

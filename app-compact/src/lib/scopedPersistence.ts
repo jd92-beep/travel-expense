@@ -16,6 +16,27 @@ export type SnapshotAdapter = {
   save(scope: string, state: AppState): Promise<void>;
 };
 
+// A store that failed to load may contain the only copy of an offline edit.
+// Do not turn a transient read error into a destructive first write.
+export type ReadBarrier = Partial<Record<'localStorage' | 'indexedDb', boolean>>;
+
+// Local to the two device mirrors. Journal removals and revoked shared trips
+// have no row timestamps. A known successor must replace, not union with,
+// its stale predecessor. Unrelated writers still use the legacy merge.
+export type SnapshotCursor = { writer: string; sequence: number; parents: string[] };
+type StoredSnapshot = Partial<AppState> & { __compactWrite?: SnapshotCursor };
+const cursorId = (cursor: SnapshotCursor) => cursor.writer + ':' + cursor.sequence;
+function succeeds(a?: SnapshotCursor, b?: SnapshotCursor) {
+  return !!a && !!b && (a.writer === b.writer ? a.sequence > b.sequence : a.parents.includes(cursorId(b)));
+}
+function readCursor(value: unknown): SnapshotCursor | undefined {
+  const cursor = (value as StoredSnapshot | null)?.__compactWrite;
+  return cursor && typeof cursor.writer === 'string' && cursor.writer.length <= 64
+    && Number.isSafeInteger(cursor.sequence) && cursor.sequence > 0
+    && Array.isArray(cursor.parents) && cursor.parents.length <= 2
+    && cursor.parents.every(id => typeof id === 'string' && id.length <= 90) ? cursor : undefined;
+}
+
 export type PersistResult = {
   localStorage: 'succeeded' | 'failed';
   indexedDb: 'succeeded' | 'failed';
@@ -34,11 +55,15 @@ const tombstonesOf = (state: Partial<AppState>): ReceiptTombstone[] =>
     ? Object.values(state.receiptTombstones)
     : [];
 
-function sanitizeSnapshot(value: unknown): Partial<AppState> | null {
+function sanitizeSnapshot(value: unknown) {
   const state = snapshot(value);
-  if (!state) return null;
-  const { credentialBrokerUrl: _credentialBrokerUrl, ...safe } = stripSensitiveState(state);
-  return safe;
+  if (value == null) return null;
+  if (!state || [state.trips, state.receipts, state.syncQueue].some(list =>
+    list != null && (!Array.isArray(list) || list.some(item => !item || typeof item !== 'object')))) {
+    throw new Error('Malformed snapshot');
+  }
+  const { credentialBrokerUrl: _credentialBrokerUrl, __compactWrite: _cursor, ...safe } = stripSensitiveState(state as StoredSnapshot);
+  return { state: safe, cursor: readCursor(value) };
 }
 
 // Loop instead of Math.max(...spread): a snapshot with tens of thousands of receipts
@@ -54,20 +79,45 @@ const freshness = (state: Partial<AppState>) => {
   for (const tombstone of tombstonesOf(state)) {
     newest = Math.max(newest, Number(tombstone.deletedAt || 0));
   }
-  for (const item of [...(state.trips || []), ...(state.syncQueue || [])]) {
+  for (const item of state.syncQueue || []) {
     newest = Math.max(newest, Number(item.updatedAt || item.createdAt || 0));
   }
-  return newest;
+  // Every copy can share a more recent trip timestamp than any journal
+  // event. Use the ledger clock to break those ties, not adapter order.
+  let overall = newest;
+  for (const trip of state.trips || []) overall = Math.max(overall, Number(trip.updatedAt || trip.createdAt || 0));
+  return { overall, ledger: newest };
 };
 
 function mergeReceipts(primary: Receipt[], secondary: Receipt[]): Receipt[] {
-  const merged = new Map(primary.map((receipt) => [receipt.id, receipt]));
-  for (const receipt of secondary) {
-    const current = merged.get(receipt.id);
-    if (!current || Number(receipt.updatedAt || receipt.createdAt || 0)
-      > Number(current.updatedAt || current.createdAt || 0)) {
-      merged.set(receipt.id, receipt);
+  // Keep the primary id: queued mutations refer to it. Notion and Supabase
+  // sometimes give the very same trip/SourceID two different local ids.
+  const merged = new Map<string, Receipt>();
+  const bySource = new Map<string, string>();
+  for (const rows of [primary, secondary]) for (const row of rows) {
+    if (!row.id || row.store === undefined) continue;
+    const source = row.tripId ? canonicalReceiptKey(row) : '';
+    const sameId = merged.get(row.id);
+    const collision = sameId?.tripId && row.tripId && sameId.tripId !== row.tripId;
+    let id = (source && bySource.get(source)) || (collision ? source : row.id);
+    if (collision && !bySource.has(source)) {
+      while (merged.has(id)) id = 'local_' + id;
     }
+    const current = merged.get(id);
+    if (!current) {
+      merged.set(id, id === row.id ? row : { ...row, id, sourceId: row.sourceId || row.id });
+    } else {
+      const newer = Number(row.updatedAt || row.createdAt || 0) > Number(current.updatedAt || current.createdAt || 0);
+      const [latest, older] = newer ? [row, current] : [current, row];
+      merged.set(id, {
+        ...latest, id,
+        tripId: latest.tripId || older.tripId,
+        sourceId: latest.sourceId || older.sourceId,
+        supabaseId: latest.supabaseId || older.supabaseId,
+        notionPageId: latest.notionPageId || older.notionPageId,
+      });
+    }
+    if (source) bySource.set(source, id);
   }
   return [...merged.values()];
 }
@@ -174,22 +224,39 @@ export function safeInitialState(scope: string, userEmail: string | null): AppSt
   })), scope, userEmail);
 }
 
+// The synchronous mirror and the debounced IndexedDB mirror must contain
+// exactly the same scrubbed state, including when the app exits mid-write.
+export function prepareSnapshot(state: AppState, scope: string, email: string | null, cursor?: SnapshotCursor) {
+  const safe: AppState & StoredSnapshot = stripSensitiveState(sanitizePublicDemoState(migrateAppState(state), scope, email));
+  if (cursor) safe.__compactWrite = cursor;
+  return safe;
+}
+
 export function createScopedPersistence(
   local: SnapshotAdapter,
   indexed: SnapshotAdapter,
 ) {
   return {
-    async hydrateScope(scope: string, userEmail: string | null): Promise<AppState> {
+    async hydrateScope(scope: string, userEmail: string | null, onRead?: (barrier: ReadBarrier, parents: string[]) => void): Promise<AppState> {
       const [localResult, indexedResult] = await Promise.allSettled([
-        local.load(scope),
-        indexed.load(scope),
+        local.load(scope).then(sanitizeSnapshot),
+        indexed.load(scope).then(sanitizeSnapshot),
       ]);
-      const localValue = localResult.status === 'fulfilled' ? localResult.value : null;
-      const indexedValue = indexedResult.status === 'fulfilled' ? indexedResult.value : null;
-      const localState = sanitizeSnapshot(localValue);
-      const indexedState = sanitizeSnapshot(indexedValue);
+      const a = localResult.status === 'fulfilled' ? localResult.value : null;
+      const b = indexedResult.status === 'fulfilled' ? indexedResult.value : null;
+      const aNewer = succeeds(a?.cursor, b?.cursor);
+      const bNewer = succeeds(b?.cursor, a?.cursor);
+      const localState = bNewer && !aNewer ? null : a?.state;
+      const indexedState = aNewer && !bNewer ? null : b?.state;
+      const barrier = { localStorage: localResult.status === 'rejected', indexedDb: indexedResult.status === 'rejected' };
+      if (!localState && !indexedState && (barrier.localStorage || barrier.indexedDb)) {
+        throw new Error('Stored ledger unreadable');
+      }
+      onRead?.(barrier, [a?.cursor, b?.cursor].flatMap(cursor => cursor ? [cursorId(cursor)] : []));
+      const lhs = freshness(localState || {});
+      const rhs = freshness(indexedState || {});
       const newest = localState && indexedState
-        ? freshness(indexedState) > freshness(localState) ? indexedState : localState
+        ? rhs.overall > lhs.overall || (rhs.overall === lhs.overall && rhs.ledger > lhs.ledger) ? indexedState : localState
         : localState || indexedState || DEFAULT_STATE;
       const other = newest === localState ? indexedState : localState;
       // Settings (rate/rateMode/theme/…) must follow settingsUpdatedAt, not overall freshness.
@@ -274,16 +341,15 @@ export function createScopedPersistence(
       scope: string,
       userEmail: string | null,
       state: AppState,
+      { barrier = {}, localWritten = false }: { barrier?: ReadBarrier; localWritten?: boolean } = {},
     ): Promise<PersistResult> {
       // Scrub demo state on the way OUT as well as on hydrate: a public supabase user's
       // snapshot must never carry the demo trip/persons/itinerary, even if demo data
       // leaked into memory (stale pendingPersist, import, or a pre-scrub state object).
-      const safe = stripSensitiveState(migrateAppState(
-        sanitizePublicDemoState(state, scope, userEmail),
-      ));
+      const safe = prepareSnapshot(state, scope, userEmail, readCursor(state));
       const [localResult, indexedResult] = await Promise.allSettled([
-        local.save(scope, safe),
-        indexed.save(scope, safe),
+        barrier.localStorage ? Promise.reject() : localWritten ? Promise.resolve() : local.save(scope, safe),
+        barrier.indexedDb ? Promise.reject() : indexed.save(scope, safe),
       ]);
       const localStorage = localResult.status === 'fulfilled' ? 'succeeded' : 'failed';
       const indexedDb = indexedResult.status === 'fulfilled' ? 'succeeded' : 'failed';

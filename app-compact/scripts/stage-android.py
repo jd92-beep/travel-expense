@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Stage a native Compact build from the Git index. No keys, installs or network."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+WEB = ROOT / 'app-compact'
+SHELL = '2fad581130b219727311ddece253cdb786a560f4'
+MODULES = ('android', 'app', 'browser', 'camera', 'core', 'filesystem', 'share', 'cli', 'synapse')
+
+
+def git(*args):
+    return subprocess.check_output(['git', *args], cwd=ROOT)
+
+
+def replace_once(path, old, new):
+    text = path.read_text()
+    if text.count(old) != 1:
+        raise ValueError(f'Expected one {old!r} in {path.name}')
+    path.write_text(text.replace(old, new, 1))
+
+
+def stage(modules):
+    # Only the tracked build inputs go into the staging tree. In particular,
+    # never copy a whole checkout with local env, credentials or old dist.
+    paths = ['contracts', 'app-compact/src', 'app-compact/public', 'app-compact/index.html',
+             'app-compact/package.json', 'app-compact/tsconfig.json', 'app-compact/vite.config.ts',
+             'app-compact/scripts/android-webview-insets.patch', 'app-compact/scripts/android']
+    files = git('ls-files', '-z', '--', *paths)
+    if git('ls-files', '--unmerged', '--', *paths) or git('diff', '--name-only', '--', *paths):
+        raise ValueError('Unmerged or unstaged build inputs; stage the intended revision first')
+    for item in files.rstrip(b'\0').split(b'\0'):
+        path = ROOT / os.fsdecode(item)
+        if path.is_symlink() or re.search(r'(^|/)(\.env|secrets\.|\.dev\.vars)|\.(jks|keystore|pem|p12)$', path.as_posix()):
+            raise ValueError('Unexpected file in client build inputs')
+    shell_lock = json.loads(git('show', f'{SHELL}:app-compact/package-lock.json'))['packages']
+    modules = modules.resolve(strict=True)
+    stage_dir = Path(tempfile.mkdtemp(prefix='travel-compact-android-'))
+    app = stage_dir / 'app-compact'
+    subprocess.run(['git', 'checkout-index', '--prefix=' + str(stage_dir) + '/', '-z', '--stdin'],
+                   input=files, cwd=ROOT, check=True)
+    # Reuse the reviewed native template, never its stale web sources.
+    for name in git('ls-tree', '-r', '--name-only', SHELL, 'app-compact/android',
+                    'app-compact/capacitor.config.ts').decode().splitlines():
+        dest = stage_dir / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(git('show', SHELL + ':' + name))
+    (app / 'android/gradlew').chmod(0o755)
+    for patch in ('android-webview-insets.patch', 'android/bridges.patch'):
+        subprocess.run(['git', 'apply', '--no-index', '--whitespace=error', str(app / 'scripts' / patch)],
+                       cwd=app, check=True)
+    shutil.copyfile(app / 'scripts/android/androidMedia.ts', app / 'src/lib/androidMedia.ts')
+
+    manifest = json.loads((app / 'package.json').read_text())
+    version = manifest['version']
+    major, minor, patch = map(int, version.split('.'))
+    if not (0 <= minor < 100 and 0 <= patch < 100) or f"APP_VERSION = '{version}'" not in (app / 'src/lib/constants.ts').read_text():
+        raise ValueError('Compact version mismatch or invalid build number')
+    code = major * 10000 + minor * 100 + patch
+    gradle = app / 'android/app/build.gradle'
+    replace_once(gradle, 'versionCode 2405', f'versionCode {code}')
+    replace_once(gradle, 'versionName "0.24.5"', f'versionName "{version}"')
+    replace_once(gradle, "rootProject.file('keystore.properties')",
+                 "new File(System.getenv('TRAVEL_RELEASE_PROPS') ?: 'keystore.properties')")
+    replace_once(gradle, "rootProject.file(keystoreProps['storeFile'])",
+                 "new File(keystorePropsFile.parentFile, keystoreProps['storeFile'])")
+
+    # Reuse installed dependencies, but don't let native Gradle write into
+    # the web project or the template's node_modules.
+    shutil.copytree(WEB / 'node_modules', app / 'node_modules', symlinks=True,
+                    ignore=shutil.ignore_patterns('@capacitor', '.vite*', '.compact-smoke-*', '.cache', '.env*'))
+    for name in MODULES:
+        package = '@capacitor/' + name
+        source = modules / package
+        expected = shell_lock['node_modules/' + package]['version']
+        if json.loads((source / 'package.json').read_text())['version'] != expected:
+            raise ValueError('Wrong installed version of ' + package)
+        if name != 'synapse':  # Transitive bridge used by Filesystem, not a native plugin.
+            manifest['devDependencies' if name == 'cli' else 'dependencies'][package] = expected
+        shutil.copytree(source, app / 'node_modules' / package, symlinks=True,
+                        ignore=shutil.ignore_patterns('build', '.gradle', '.env*'))
+    (app / 'package.json').write_text(json.dumps(manifest, indent=2) + '\n')
+    print(app)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('native_modules', type=Path, help='node_modules of the pinned Capacitor shell')
+    stage(parser.parse_args().native_modules)

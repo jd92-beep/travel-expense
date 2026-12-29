@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useMemo, useState, useCallback, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback, type ReactNode } from 'react';
 import { useEffectsTier } from '../lib/performance';
 import { activeTrip, normalizeTripIntelligence } from '../domain/trip/normalize';
 import type { AppState, AppThemeKey, StyleThemeKey, ThemePreference, TripThemeKey } from '../lib/types';
@@ -336,6 +336,7 @@ type ThemeContextValue = {
   animateArt: boolean;
   artLimited: boolean;
   toggleArt: () => void;
+  setPreviewTheme: (id: AppThemeKey) => void;
 };
 
 function syncStyleFonts(href: string | undefined) {
@@ -349,7 +350,7 @@ function syncStyleFonts(href: string | undefined) {
   }
   if (link.getAttribute('href') !== href) link.href = href;
 }
-const ThemeContext = createContext<ThemeContextValue>({ theme: TRIP_THEMES.japan_washi, tripTheme: 'japan_washi', source: 'auto', animateArt: false, artLimited: true, toggleArt: () => {} });
+const ThemeContext = createContext<ThemeContextValue>({ theme: TRIP_THEMES.japan_washi, tripTheme: 'japan_washi', source: 'auto', animateArt: false, artLimited: true, toggleArt: () => {}, setPreviewTheme: () => {} });
 
 export function useTripTheme() {
   return useContext(ThemeContext);
@@ -363,9 +364,19 @@ export function TripThemeProvider({ state, ready = true, signedOut = false, chil
   const trip = activeTrip(state);
   const currency = trip.currencies?.find((code) => code !== 'HKD') || state.tripCurrency || 'JPY';
   const intelligence = normalizeTripIntelligence(trip.intelligence, trip.destinationSummary, currency, trip.timezones?.[0]);
+  const [previewTheme, setPreviewThemeState] = useState<AppThemeKey | null>(null);
+  const wasSignedOut = useRef(signedOut);
+  useEffect(() => {
+    if (wasSignedOut.current && !signedOut) setPreviewThemeState(null);
+    wasSignedOut.current = signedOut;
+  }, [signedOut]);
+  const setPreviewTheme = useCallback((id: AppThemeKey) => {
+    setPreviewThemeState(id);
+    try { localStorage.setItem('boss-japan-tracker:theme:v1', id); } catch { /* hint is optional */ }
+  }, []);
   // The account snapshot is inaccessible at login. The boot script restores its public theme hint.
   const deviceTheme = signedOut ? document.documentElement.dataset.appTheme : undefined;
-  const preference: ThemePreference = isThemeKey(deviceTheme) ? deviceTheme : state.themePreference;
+  const preference: ThemePreference = previewTheme ?? (isThemeKey(deviceTheme) ? deviceTheme : state.themePreference);
   const manualTheme = isThemeKey(preference);
   const source = manualTheme ? 'manual' : 'auto';
   const resolvedTheme = manualTheme ? preference : intelligence.themeKey;
@@ -374,8 +385,9 @@ export function TripThemeProvider({ state, ready = true, signedOut = false, chil
   useLayoutEffect(() => {
     // Before storage hydration lands, `state` is still the default snapshot: writing the
     // default theme here would clobber the boot hint from index.html and flash the wrong
-    // theme. Leave attributes, CSS vars, theme-color, and the localStorage hint untouched.
-    if (!ready) return;
+    // theme. Leave attributes, CSS vars, theme-color, and the localStorage hint untouched
+    // unless a signed-out user explicitly previewed a theme.
+    if (!ready && !signedOut && !previewTheme) return;
     const root = document.documentElement;
     const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     const previousTheme = root.dataset.appTheme;
@@ -396,7 +408,8 @@ export function TripThemeProvider({ state, ready = true, signedOut = false, chil
       transitionTimer = window.setTimeout(() => root.classList.remove('theme-switching'), 420);
     }
     meta?.setAttribute('content', theme.chrome.themeColor);
-    try { localStorage.setItem('boss-japan-tracker:theme:v1', theme.id); } catch { /* hint is optional */ }
+    // Signed out, only an explicit preview (setPreviewTheme) may write the hint, so 清除裝置資料 sticks.
+    if (!signedOut) try { localStorage.setItem('boss-japan-tracker:theme:v1', theme.id); } catch { /* hint is optional */ }
     const { colors, typography, functional } = theme;
     const vars: Record<string, string> = {
       '--theme-canvas': colors.canvas, '--theme-canvas-mid': colors.canvasMid, '--theme-canvas-end': colors.canvasEnd,
@@ -422,7 +435,7 @@ export function TripThemeProvider({ state, ready = true, signedOut = false, chil
       if (transitionTimer !== undefined) window.clearTimeout(transitionTimer);
       root.classList.remove('theme-switching');
     };
-  }, [intelligence.countryCode, intelligence.themeKey, source, theme, ready]);
+  }, [intelligence.countryCode, intelligence.themeKey, source, theme, ready, signedOut, previewTheme]);
 
   // A device preference, not trip data. Never override reduced motion or data saver.
   const artLimited = useEffectsTier() === 'lite';
@@ -441,8 +454,8 @@ export function TripThemeProvider({ state, ready = true, signedOut = false, chil
   }, [animateArt]);
 
   const contextValue = useMemo<ThemeContextValue>(
-    () => ({ theme, tripTheme: intelligence.themeKey, source, animateArt, artLimited, toggleArt }),
-    [theme, intelligence.themeKey, source, animateArt, artLimited, toggleArt],
+    () => ({ theme, tripTheme: intelligence.themeKey, source, animateArt, artLimited, toggleArt, setPreviewTheme }),
+    [theme, intelligence.themeKey, source, animateArt, artLimited, toggleArt, setPreviewTheme],
   );
 
   return <ThemeContext.Provider value={contextValue}>{children}</ThemeContext.Provider>;

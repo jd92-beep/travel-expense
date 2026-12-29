@@ -308,11 +308,11 @@ for (const width of [344, 1280]) {
       await expect(page.locator('.journey-calendar-day.is-selected header')).toBeInViewport();
       if (key === 'pocket_planner') {
         const sheet = await openTripTools(page);
-        await sheet.getByRole('button',{name:/Google Maps/}).click();
+        await sheet.getByRole('button',{name:'地圖', exact: true}).click();
       } else await views.getByRole('button', {name:'地圖',exact:true}).click();
       await check('map', ['.planner-place h3','.planner-place p','.planner-map-actions a.primary','.planner-panel-heading h3']);
       const sheet = await openTripTools(page);
-      await check('tools', ['.planner-tools-sheet h2','.planner-sync-status small','.planner-tools-grid small','.planner-tools-shortcuts button']);
+      await check('tools', ['.planner-sync-status small','.settings-trip-tools-grid small','.settings-trip-tools-shortcuts button']);
       await sheet.getByRole('button',{name:'清單',exact:true}).click();
       await check('checklist', ['.journey-check-progress strong','.journey-check-group h3','.journey-check-row strong']);
       await route('scan');
@@ -351,16 +351,10 @@ test('video themes expose the reference interactions and retain current routes',
   await expect(editor).toHaveCount(0);
   await page.getByRole('button',{name:'攜帶用品',exact:true}).click();
   await expect(page.locator('.journey-check-group').first()).toBeVisible();
-  const sheet = await openTripTools(page);
-  await expect(sheet).toBeInViewport();
+  const toolsPanel = await openTripTools(page);
+  await expect(toolsPanel).toBeInViewport();
   await page.screenshot({path:info.outputPath('pocket-tools.png')});
-  const grip = sheet.getByRole('button',{name:'收起旅程工具'});
-  const box = await grip.boundingBox();
-  await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
-  await page.mouse.down();
-  await page.mouse.move(box.x+box.width/2,box.y+box.height+64,{steps:5});
-  await page.mouse.up();
-  await expect(sheet).toHaveCount(0);
+  await go(page, '行程');
   await page.getByRole('button',{name:'費用總覽',exact:true}).click();
   await expect(page.locator('.journey-shell')).toHaveAttribute('data-active-tab','stats');
   await go(page, '設定');
@@ -403,20 +397,6 @@ test('Pocket Planner touch preserves the second tap target and rejects short dra
   }
   await expect(page.getByRole('dialog', {name: '編輯行程點'})).toBeVisible();
   await page.keyboard.press('Escape');
-
-  const sheet = await openTripTools(page);
-  const grip = sheet.getByRole('button',{name:'收起旅程工具'});
-  const h = await grip.boundingBox();
-  const hx = h.x + h.width / 2, hy = h.y + h.height / 2;
-  for (const [dx,dy,end] of [[0,13,'touchEnd'],[40,0,'touchEnd'],[0,60,'touchCancel']]) {
-    await press('touchStart',hx,hy);
-    await press('touchMove',hx+dx,hy+dy);
-    await press(end);
-    await expect(sheet).toBeVisible();
-  }
-  await grip.press('Enter');
-  await expect(sheet).toHaveCount(0);
-  await expect(page.getByRole('button',{name:'更多',exact:true})).toBeFocused();
   await touch.detach();
 });
 
@@ -438,7 +418,7 @@ for (const width of [320, 1280]) {
       await expect(input).toBeInViewport();
       await input.fill('fixture');
       await expect(panel.getByRole('button', {name:'解鎖',exact:true})).toBeEnabled();
-      await expect.poll(() => page.locator('.entry-print img').evaluate(img => img.naturalWidth)).toBeGreaterThan(0);
+      await expect.poll(() => page.locator('.entry-hero img').evaluate(img => img.naturalWidth)).toBeGreaterThan(0);
       const metrics = await panel.evaluate(el => {
         const r = el.getBoundingClientRect(), btn = el.querySelector('button[type=submit]').getBoundingClientRect();
         const styles = getComputedStyle(el.querySelector('h1'));

@@ -21,7 +21,9 @@ html:root[data-app-style='pocket_planner'][data-app-theme][data-color-scheme] {
   & .pocket-sections button { flex: 1; background: transparent; color: #345c4d; border: 1px solid transparent; border-radius: 10px; min-height: 44px; padding: 4px; font-weight: 650; }
   & .timeline-screen > .stack { gap: 0; }
   & .pocket-calendar-header { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; background: var(--planner-warm); padding: 6px 9px; border: var(--pocket-frame); border-bottom: 0; border-radius: 16px 16px 0 0; }
-  & .pocket-calendar-header > div { flex: 1; }
+  /* A floor width lets the view switch wrap below the title on narrow phones. */
+  & .pocket-calendar-header > div { flex: 1 1 104px; min-width: 104px; }
+  & .pocket-calendar-header :is(h2, small) { white-space: nowrap; }
   & .pocket-calendar-header h2 { margin: 0; font-size: 17px; }
   & .pocket-calendar-header small { color: #554b38; font-size: 11px; }
   & .pocket-view-switch { display: flex; align-items: center; border: 1px solid #c49e57; border-radius: 7px; background: #ffe3a8; }
@@ -113,7 +115,7 @@ html:root[data-app-style='alpine_postcard'] .journey-overview { display: flex; f
 html:root[data-app-style='alpine_postcard'] .journey-overview > .journey-cover { order: -1; margin-bottom: 12px; }
 html:root[data-app-style='alpine_postcard'][data-app-theme] .journey-shell .timeline-screen[data-planner-view='schedule'] {
   & .journey-itinerary-heading { order: -3; }
-  & .journey-day-rail { order: -2; position: static; padding-block: 8px; }
+  & .journey-day-rail { order: -2; padding-block: 8px; }
   & .journey-day {
     flex-basis: 82px; padding: 6px; background: linear-gradient(#f4f9fae8,#e2efebdd), url('../assets/journey/lakeside-town.webp') center / cover;
   }

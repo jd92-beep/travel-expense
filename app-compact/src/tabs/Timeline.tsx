@@ -7,7 +7,7 @@ import { ArrowLeftRight, ArrowDownUp, CalendarDays, Check, Bell, Home, MapPin, P
 import { ActionSheet, GlassCard, StatusPill, Toast } from '../components/ui';
 import { applyItineraryEdit, categoryById, compareSpotsByTime, getItinerary, getScheduleSpots, itineraryMapUrl, setItineraryOverride, swapItineraryDays, todayForReceipts } from '../lib/domain';
 import { activeTrip } from '../domain/trip/normalize';
-import type { SyncEngineState, AppState, ItineraryDay, ItinerarySpot } from '../lib/types';
+import type { AppState, ItineraryDay, ItinerarySpot } from '../lib/types';
 import { VisualIcon } from '../components/VisualIcon';
 import { categoryIconId } from '../lib/iconManifest';
 import { useModalOpenClass } from '../lib/useModalOpenClass';
@@ -15,7 +15,6 @@ import { useModalAccessibility } from '../lib/useModalAccessibility';
 import travelAiAtlas from '../assets/atmosphere/travel-ai-atlas.webp';
 import '../styles/timeline.css';
 import { JourneyMap } from '../components/journey/JourneyMap';
-import { TripTools } from '../components/journey/TripTools';
 import { clockLabel, endLabel, freeMinutes, dayAxisMinute, scheduleCursor, stopStartMs, spotDuration, durationLabel, placeIdentity } from '../lib/plannerLayout';
 import { ScheduleRail } from '../components/journey/ScheduleRail';
 import { DayRail } from '../components/journey/DayRail';
@@ -43,19 +42,15 @@ type TimelineLiveContext = {
   nextLabel: string;
 };
 
-export function Timeline({ state, setState, selectedDate, onSelectDate, scope = 'local', plannerView = 'schedule', onPlannerView, onExpenses, syncState, onSettings = () => { location.hash = 'settings'; }, toolsOpen, onCloseTools }: {
+export function Timeline({ state, setState, selectedDate, onSelectDate, scope = 'local', plannerView = 'schedule', onPlannerView, onExpenses }: {
   selectedDate?: string;
   onSelectDate: (date: string) => void;
   state: AppState;
   setState: Dispatch<SetStateAction<AppState>>;
   scope?: string;
   onExpenses?: () => void;
-  syncState?: SyncEngineState;
-  onSettings?: (section: string) => void;
   plannerView?: PlannerView;
   onPlannerView?: (view: PlannerView) => void;
-  toolsOpen: boolean;
-  onCloseTools: () => void;
 }) {
   // getItinerary normalizes + canonicalizes on every call, so memoize it on the state slices
   // it actually reads (trips / customItinerary / activeTripId / tripDateRange / tripName /
@@ -363,11 +358,13 @@ export function Timeline({ state, setState, selectedDate, onSelectDate, scope = 
       </nav>}
       {pocket && ['schedule', 'calendar', 'route'].includes(plannerView) ? <header className="pocket-calendar-header">
         <div><h2>行事曆</h2><small>{selectedDay ? selectedDay.date.slice(0, 7).replace('-', ' 年 ') + ' 月' : '未有日期'}</small></div>
+        {canEditItinerary && selectedDay && <button type="button" className="pocket-add" aria-label="加入行程" onClick={() => openDayEditor(selectedDay)}><Plus size={18} /></button>}
         <nav aria-label="行程工具" className="pocket-view-switch">
           <button type="button" aria-label="多日" aria-pressed={plannerView === 'calendar'} onClick={() => onPlannerView?.('calendar')}>週行事曆</button>
           <button type="button" aria-label="日程" aria-pressed={plannerView === 'schedule'} onClick={() => onPlannerView?.('schedule')}>單日時間軸</button>
+          {/* The topbar Trip Tools button is gone in 0.45.0; keep the route map one tap away here too. */}
+          <button type="button" aria-label="地圖" aria-pressed={plannerView === 'route'} onClick={() => onPlannerView?.('route')}>地圖</button>
         </nav>
-        {canEditItinerary && selectedDay && <button type="button" className="pocket-add" aria-label="加入行程" onClick={() => openDayEditor(selectedDay)}><Plus size={18} /></button>}
       </header> : <>
       <header className="journey-itinerary-heading"><div><h2>每日行程</h2><p>{activeTrip(state).name} · {itinerary.length} 日</p></div><div className="action-row">{selectedDay && canEditItinerary && <button type="button" className="secondary" onClick={() => openDayEditor(selectedDay)}><Plus size={17} /> 加入行程</button>}</div></header>
       <JourneyCover day={selectedDay?.day} trip={activeTrip(state)} className="journey-planner-cover" />
@@ -509,7 +506,6 @@ export function Timeline({ state, setState, selectedDate, onSelectDate, scope = 
       </div>
       {['schedule', 'calendar', 'route'].includes(plannerView) && <JourneyMap key={JSON.stringify([scope, activeTrip(state).id])} tripId={activeTrip(state).supabaseId} credentialBrokerUrl={state.credentialBrokerUrl} day={selectedDay} spots={perDayTimelineByDate.get(selectedDay?.date || '')?.spots || []} selectedPlace={selectedPlace} onSelect={(spot, index) => selectedDay && selectPlace(selectedDay, spot, index)} onEdit={spot => selectedDay && setEditing({ date: selectedDay.date, idx: spot._spotIdx, original: spot })} canEdit={canEditItinerary} />}
       </div>
-      <TripTools open={toolsOpen} onClose={onCloseTools} state={state} syncState={syncState} onView={view => onPlannerView?.(view)} onSettings={onSettings} />
       {status && <Toast tone="info">{status}</Toast>}
       </div>
     </section>

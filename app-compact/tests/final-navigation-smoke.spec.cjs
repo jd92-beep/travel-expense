@@ -414,10 +414,10 @@ test('Compact PWA readiness strip surfaces queue, install, update, cache, and mo
   const releaseNotes = page.getByLabel('Compact release notes');
   await expect(releaseNotes).toBeVisible();
   await expect(releaseNotes).toContainText('這次更新');
-  await expect(releaseNotes).toContainText('沿途新面貌');
-  await expect(releaseNotes).toContainText('行程工具');
-  await expect(releaseNotes).toContainText('出發準備');
-  await expect(releaseNotes).toContainText('旅途翻翻卡');
+  await expect(releaseNotes).toContainText('七格導航列');
+  await expect(releaseNotes).toContainText('主題專屬圖示');
+  await expect(releaseNotes).toContainText('旅程工具搬入設定');
+  await expect(releaseNotes).toContainText('同步提示升級');
   expect(releaseNoteRequests, releaseNoteRequests.join('\n')).toHaveLength(0);
 
   await context.setOffline(true);

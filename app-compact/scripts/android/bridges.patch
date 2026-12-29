@@ -1,0 +1,378 @@
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -17,7 +17,7 @@
+ import { isBoss } from './lib/constants';
+ import { AuthGate } from './security/AuthGate';
+ import { appRatePatchFromSnapshot, fetchLiveCurrencySnapshot, loadCurrencySnapshot, usableSnapshot, type CurrencySnapshot } from './lib/currency';
+-import { acceptSupabaseTripInvite, createSupabaseTripInvite, hasSupabaseSession, useSupabaseAuth } from './lib/supabase';
++import { acceptSupabaseTripInvite, createSupabaseTripInvite, hasSupabaseSession, isNativeAndroidShell, useSupabaseAuth } from './lib/supabase';
+ import { SupabaseGate } from './security/SupabaseGate';
+ import { clearIndexedState } from './storage/indexedDb';
+ import type { WelcomeGuideResult } from './components/WelcomeGuidePopup';
+@@ -608,6 +608,64 @@
+     if (next === 'timeline' && canReturnToItinerary) returnToItinerary();
+     else changeTab(next);
+   };
++
++  // Native Back should dismiss just the topmost sheet using its own discard
++  // guard, preserve the itinerary return path, then return to the launch tab.
++  const nativeBack = useRef<() => boolean>(() => false);
++  const unsaved = useRef(false);
++  unsaved.current = saveProblem === 'failed';
++  nativeBack.current = () => {
++    const sheets = Array.from(document.querySelectorAll<HTMLElement>('.modal-backdrop, .planner-tools-backdrop'))
++      .filter(node => node.getClientRects().length > 0);
++    const top = sheets[sheets.length - 1];
++    if (top) { top.click(); return true; }
++    if (isNewTripWizardOpen) { setIsNewTripWizardOpen(false); return true; }
++    if (canReturnToItinerary) { returnToItinerary(); return true; }
++    if (safeTab === 'timeline' && plannerView !== 'schedule') { setPlannerView('schedule'); return true; }
++    if (safeTab !== DEFAULT_LAUNCH_TAB) { changeTab(DEFAULT_LAUNCH_TAB); return true; }
++    flushPersist();
++    return false;
++  };
++  useEffect(() => {
++    if (!isNativeAndroidShell()) return;
++    document.body.classList.add('compact-native-android');
++    let cancelled = false;
++    let remove: (() => Promise<void>) | undefined;
++    let timer: number | undefined;
++    let hint: HTMLElement | undefined;
++    const clear = () => {
++      window.clearTimeout(timer);
++      hint?.remove();
++      hint = undefined;
++    };
++    void (async () => {
++      const { App: Android } = await import('@capacitor/app');
++      if (cancelled) return;
++      const listener = await Android.addListener('backButton', () => {
++        if (cancelled) return;
++        if (nativeBack.current()) { clear(); return; }
++        if (hint) {
++          clear();
++          if (!unsaved.current || window.confirm('最新改動未能儲存，離開後可能遺失。仍要離開？')) void Android.exitApp();
++          return;
++        }
++        hint = document.createElement('div');
++        hint.setAttribute('role', 'status');
++        hint.textContent = '再撳一次返回鍵離開';
++        hint.style.cssText = 'position:fixed;bottom:calc(96px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);z-index:9999;background:#153e45;color:white;padding:10px 16px;border-radius:24px;font-size:14px;white-space:nowrap;pointer-events:none';
++        document.body.appendChild(hint);
++        timer = window.setTimeout(clear, 2000);
++      });
++      if (cancelled) return listener.remove();
++      remove = () => listener.remove();
++    })().catch(() => { /* The platform retains default back behavior without a listener. */ });
++    return () => {
++      cancelled = true;
++      clear();
++      document.body.classList.remove('compact-native-android');
++      void remove?.().catch(() => {});
++    };
++  }, []);
+
+   const importReceipts = (receipts: Receipt[]) => {
+     if (scanScopeRef.current !== scanScope) return;
+--- a/src/lib/supabase.ts
++++ b/src/lib/supabase.ts
+@@ -324,16 +324,65 @@
+   return role === 'owner' || role === 'admin';
+ }
+
++const ANDROID_AUTH_URL = 'https://travel-expense-compact.vercel.app/android-auth';
++
++export function isNativeAndroidShell() {
++  if (typeof window === 'undefined') return false;
++  const cap = (window as Window & {
++    Capacitor?: { getPlatform?: () => string; isNativePlatform?: () => boolean };
++  }).Capacitor;
++  return cap?.getPlatform?.() === 'android'
++    || (!!cap?.isNativePlatform?.() && /android/i.test(navigator.userAgent));
++}
++
+ function publicOrigin(): string {
+   if (configuredPublicUrl) {
+     return normalizedConfiguredUrl(configuredPublicUrl);
+   }
++  if (isNativeAndroidShell()) return new URL('/', ANDROID_AUTH_URL).href;
+   if (typeof window === 'undefined') return '';
+   const { origin, pathname } = window.location;
+   const compactRoot = pathname.match(/^(.*?\/compact)(?:\/|$)/);
+   if (compactRoot) return `${origin}${compactRoot[1]}/`;
+   if (/^\/travel-expense(?:\/|$)/.test(pathname)) return `${origin}/travel-expense/`;
+   return `${origin}/`;
++}
++
++function authRedirectUrl() {
++  return isNativeAndroidShell() ? ANDROID_AUTH_URL : publicOrigin();
++}
++
++// Only a verified app-link endpoint may return the result of an Android login.
++// PKCE codes are exchanged with this device's verifier, never an implicit session
++// supplied by the deep link. Keep token-hash email confirmation compatibility.
++export async function handleNativeAuthRedirectUrl(raw: string): Promise<boolean> {
++  if (!isNativeAndroidShell()) return false;
++  let url: URL;
++  try { url = new URL(raw); } catch { return false; }
++  if (url.username || url.password || url.origin + url.pathname !== ANDROID_AUTH_URL) return false;
++  const supabase = getSupabaseClient();
++  if (!supabase) return false;
++  const params = url.searchParams;
++  new URLSearchParams(url.hash.slice(1)).forEach((value, key) => {
++    if (!params.has(key)) params.set(key, value);
++  });
++  const failure = new Error('Android 登入回跳未成功，請再試一次。');
++  if (params.has('error') || params.has('error_description')) throw failure;
++  const code = params.get('code');
++  if (code) {
++    const { error } = await supabase.auth.exchangeCodeForSession(code);
++    if (error) throw failure;
++    return true;
++  }
++  const token_hash = params.get('token_hash');
++  const type = params.get('type');
++  if (token_hash && (type === 'email' || type === 'magiclink' || type === 'recovery' ||
++    type === 'signup' || type === 'invite' || type === 'email_change')) {
++    const { error } = await supabase.auth.verifyOtp({ token_hash, type });
++    if (error) throw failure;
++    return true;
++  }
++  return false;
+ }
+
+ function sourceIdForTrip(trip: TripProfile): string {
+@@ -688,9 +737,10 @@
+   }
+   client ||= createClient(rawUrl, rawKey, {
+     auth: {
++      flowType: isNativeAndroidShell() ? 'pkce' : 'implicit',
+       persistSession: true,
+       autoRefreshToken: true,
+-      detectSessionInUrl: true,
++      detectSessionInUrl: !isNativeAndroidShell(),
+       storageKey: 'travel-expense:supabase-auth:v1',
+     },
+   });
+@@ -795,6 +845,42 @@
+     };
+   }, [supabase]);
+
++  useEffect(() => {
++    if (!supabase || !isNativeAndroidShell()) return;
++    let alive = true;
++    let remove: (() => Promise<void>) | undefined;
++    // Cold starts can deliver a single-use code through both APIs. Keep only
++    // the last callback in memory; never log the URL or write it to storage.
++    let last = '';
++    const receive = async (url?: string) => {
++      if (!alive || !url || url === last) return;
++      last = url;
++      try {
++        if (!await handleNativeAuthRedirectUrl(url) || !alive) return;
++      } catch {
++        if (alive) setError('Android 登入回跳未成功，請重新登入。');
++        return;
++      }
++      try {
++        const { Browser } = await import('@capacitor/browser');
++        await Browser.close();
++      } catch { /* Android may already have dismissed its external browser. */ }
++    };
++    void (async () => {
++      const { App } = await import('@capacitor/app');
++      if (!alive) return;
++      const listener = await App.addListener('appUrlOpen', event => { void receive(event.url); });
++      if (!alive) return listener.remove();
++      remove = () => listener.remove();
++      const launch = await App.getLaunchUrl().catch(() => null);
++      if (!last) await receive(launch?.url);
++    })().catch(() => { if (alive) setError('未能啟動 Android 登入連結，請重新開啟 App。'); });
++    return () => {
++      alive = false;
++      void remove?.().catch(() => {});
++    };
++  }, [supabase]);
++
+   const sendMagicLink = useCallback(async (email: string) => {
+     if (!supabase) throw new Error('Supabase is not configured');
+     const cleaned = email.trim().toLowerCase();
+@@ -802,7 +888,7 @@
+       email: cleaned,
+       options: {
+         shouldCreateUser: true,
+-        emailRedirectTo: publicOrigin(),
++        emailRedirectTo: authRedirectUrl(),
+       },
+     });
+     if (signInError) throw signInError;
+@@ -825,7 +911,7 @@
+       email: cleaned,
+       password,
+       options: {
+-        emailRedirectTo: publicOrigin(),
++        emailRedirectTo: authRedirectUrl(),
+       },
+     });
+     if (signUpError) throw signUpError;
+@@ -838,7 +924,7 @@
+       type: 'signup',
+       email: cleaned,
+       options: {
+-        emailRedirectTo: publicOrigin(),
++        emailRedirectTo: authRedirectUrl(),
+       },
+     });
+     if (resendError) throw resendError;
+@@ -861,13 +947,20 @@
+
+   const signInWithGoogle = useCallback(async () => {
+     if (!supabase) throw new Error('Supabase is not configured');
+-    const { error: signInError } = await supabase.auth.signInWithOAuth({
++    const native = isNativeAndroidShell();
++    const { data, error: signInError } = await supabase.auth.signInWithOAuth({
+       provider: 'google',
+       options: {
+-        redirectTo: publicOrigin(),
++        redirectTo: authRedirectUrl(),
++        skipBrowserRedirect: native,
+       },
+     });
+     if (signInError) throw signInError;
++    if (native) {
++      if (!data.url || new URL(data.url).origin !== new URL(rawUrl).origin) throw new Error('無法開啟 Google 登入。');
++      const { Browser } = await import('@capacitor/browser');
++      await Browser.open({ url: data.url });
++    }
+   }, [supabase]);
+
+   const deleteUserAccount = useCallback(async () => {
+--- a/src/lib/domain.ts
++++ b/src/lib/domain.ts
+@@ -1,3 +1,4 @@
++import { nativeAndroid, shareAndroidFile } from './androidMedia';
+ import { dayAxisMinute } from './plannerLayout';
+ import { itineraryMapQuery } from './journeyTools';
+ import { packingSuggestions, dayQuestions } from './journeyActivities';
+@@ -125,6 +126,7 @@
+ }
+
+ export function downloadBlob(filename: string, blob: Blob): void {
++  if (nativeAndroid()) return shareAndroidFile(filename, blob);
+   const a = document.createElement('a');
+   a.href = URL.createObjectURL(blob);
+   a.download = filename;
+@@ -439,6 +441,7 @@
+ export function mapsUrl(name: string, address?: string): string {
+   const q = encodeURIComponent([name, address].filter(Boolean).join(' '));
+   const google = `https://www.google.com/maps/search/?api=1&query=${q}`;
++  if (nativeAndroid()) return google;
+   if (isAppleMobile()) return `https://maps.apple.com/?q=${q}`;
+   if (/Android/i.test(navigator.userAgent)) {
+     return `intent://www.google.com/maps/search/?api=1&query=${q}#Intent;scheme=https;package=com.google.android.apps.maps;S.browser_fallback_url=${encodeURIComponent(google)};end`;
+@@ -466,7 +469,7 @@
+       || host === 'maps.google.com' && url.pathname === '/'
+       || ['www.google.com', 'google.com', 'maps.google.com'].includes(host) && /^\/maps(?:\/|$)/.test(url.pathname))) return url.href;
+     if (protocol === 'https:' && host === 'goo.gl' && url.pathname.startsWith('/maps/')) return url.href;
+-    if (['maps:', 'geo:'].includes(protocol)) return raw;
++    if (['maps:', 'geo:'].includes(protocol)) return nativeAndroid() ? fallback : raw;
+   } catch {
+     return fallback;
+   }
+@@ -716,6 +719,12 @@
+
+ export function openMapExternal(mapUrl: string | undefined, name: string, address?: string): void {
+   let target = safeExternalUrl(mapUrl, mapsUrl(name, address));
++  if (nativeAndroid()) {
++    // Capacitor WebViews cannot resolve Chrome intent: fallbacks; use the vetted HTTPS target.
++    void import('@capacitor/browser').then(({ Browser }) => Browser.open({ url: target }))
++      .catch(() => window.alert('未能開啟地圖，請檢查裝置瀏覽器。'));
++    return;
++  }
+   const url = new URL(target);
+   if (url.protocol === 'https:' && ['www.google.com', 'google.com', 'maps.google.com'].includes(url.hostname)) {
+     const isSearch = url.pathname.startsWith('/maps/search/') || url.hostname === 'maps.google.com' || /^\/maps\/?$/.test(url.pathname);
+--- a/src/lib/journeyTools.ts
++++ b/src/lib/journeyTools.ts
+@@ -1,3 +1,5 @@
++// @ts-expect-error TS5097: also consumed by Node's strip-types test runner.
++import { nativeAndroid, shareAndroidFile } from './androidMedia.ts';
+ // @ts-expect-error TS5097: also consumed by Node's strip-types test runner.
+ import { pocketPacking } from './pocketPacking.ts';
+ // @ts-expect-error TS5097: also consumed by Node's strip-types test runner.
+@@ -97,7 +99,9 @@
+ }
+
+ export function downloadJourneyFile(content: string, filename: string, type: string) {
+-  const url = URL.createObjectURL(new Blob([content], { type }));
++  const blob = new Blob([content], { type });
++  if (nativeAndroid()) return shareAndroidFile(filename, blob);
++  const url = URL.createObjectURL(blob);
+   const anchor = document.createElement('a');
+   anchor.href = url;
+   anchor.download = filename.replace(/[\\/:*?"<>|\u0000-\u001F]/g, '-').slice(0, 120);
+--- a/src/tabs/Scan.tsx
++++ b/src/tabs/Scan.tsx
+@@ -1,3 +1,4 @@
++import { nativeAndroid, pickReceiptPhoto } from '../lib/androidMedia';
+ import { Calculator, Camera, Check, ImageIcon, LoaderCircle, Mail, Mic, PenLine, RefreshCw, Repeat2, X } from 'lucide-react';
+ import { useCallback, useEffect, useMemo, useRef, useState, useId, type ChangeEvent, type CSSProperties } from 'react';
+ import { createPortal } from 'react-dom';
+@@ -280,16 +281,30 @@
+     if (file) void handleImage(file);
+   }, [handleImage]);
+
+-  // Preserve native picker activation. Each change handler already resets the
+-  // input value, so selecting the same photo never needs a delayed remount.
+-  function triggerCamera() {
++  const pickerBusy = useRef(false);
++  async function triggerPhoto(source: 'camera' | 'gallery') {
++    if (occupied || pickerBusy.current) return;
+     setMode('scan');
+-    cameraRef.current?.click();
+-  }
+-
+-  function triggerGallery() {
+-    setMode('scan');
+-    galleryRef.current?.click();
++    if (!nativeAndroid()) {
++      (source === 'camera' ? cameraRef : galleryRef).current?.click();
++      return;
++    }
++    const current = () => mountedRef.current && isCurrentTrip();
++    pickerBusy.current = true;
++    setBusy('picker');
++    setStatus(source === 'camera' ? '開啟相機…' : '開啟相簿…');
++    try {
++      const file = await pickReceiptPhoto(source, current);
++      if (!file || !current()) return;
++      // Remain on the same bounded, metadata-free OCR path as browser photos.
++      await handleImage(file);
++    } catch (error) {
++      if (current()) setStatus(/cancel|dismiss|abort/i.test((error as Error)?.message || '')
++        ? '已取消選擇圖片。' : '未能讀取圖片。請檢查相機權限、改用相簿或手動記帳。');
++    } finally {
++      pickerBusy.current = false;
++      if (current()) setBusy('');
++    }
+   }
+
+   async function handleVoiceParse() {
+@@ -608,7 +623,7 @@
+                 </ol>
+               </div>
+             ) : (
+-              <button type="button" className="scan-stamp-shutter" aria-label="相機：掃描收據" disabled={occupied} onClick={triggerCamera}>
++              <button type="button" className="scan-stamp-shutter" aria-label="相機：掃描收據" disabled={occupied} onClick={() => void triggerPhoto('camera')}>
+                 <span className="scan-stamp-face">
+                   <Camera size={30} aria-hidden="true" />
+                   <strong>掃描收據</strong>
+@@ -619,7 +634,7 @@
+
+           </div>
+           <nav className="scan-routes" aria-label="其他記帳方式">
+-            <button type="button" className="scan-route" aria-label="相簿" disabled={occupied} onClick={triggerGallery}>
++            <button type="button" className="scan-route" aria-label="相簿" disabled={occupied} onClick={() => void triggerPhoto('gallery')}>
+               <i className="scan-route-ring" aria-hidden="true"><ImageIcon size={22} /></i>
+               <span>相簿</span><small>選取收據相片</small>
+             </button>

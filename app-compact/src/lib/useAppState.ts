@@ -1,17 +1,17 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type SetStateAction } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type SetStateAction } from 'react';
 import { migrateAppState, stampReceiptForTrip } from '../domain/trip/normalize';
 import { DEFAULT_STATE } from './constants';
 import { hasCredentialBrokerSession } from './credentialBroker';
 import { hasDirectNotionToken } from './notion';
 import { clearStoredCredentials } from './storage';
 import { clearIndexedState } from '../storage/indexedDb';
-import { hydrateScope, persistScope, safeInitialState, sanitizePublicDemoState } from './scopedPersistence';
+import { hydrateScope, safeInitialState, sanitizePublicDemoState, type ReadBarrier } from './scopedPersistence';
 import { clearDeviceTrust } from '../security/deviceTrust';
 import { clearTrustedDevice } from '../security/trustedDevice';
 import { clearCurrencyCache } from './currency';
 import { enqueueChange } from './changeJournal';
 import { isReceiptTombstoned, receiptSourceTombstoneKey } from './syncMerge';
-import { saveStoredSnapshot } from './storage';
+import { useSnapshotWriter } from './useSnapshotWriter';
 import type { AppState, Receipt, SyncQueueItem, TripProfile } from './types';
 
 const CLOUD_SETTINGS_KEYS = new Set<keyof AppState>([
@@ -48,8 +48,6 @@ function shouldQueueSettings(patch: Partial<AppState>) {
 function migrateScopedState(input: unknown, storageScope: string, userEmail: string | null): AppState {
   return sanitizePublicDemoState(migrateAppState(input), storageScope, userEmail);
 }
-
-const PERSIST_DEBOUNCE_MS = 300;
 
 // Late hydrate must not drop a pre-hydrate edit (and must not drop persisted rows either).
 // Reference inequality on two non-empty arrays is always true, so merge by stable key instead:
@@ -130,8 +128,8 @@ export function useAppState(syncAvailable = false, storageScope = 'local', userE
   const [state, setState] = useState<AppState>(() => safeInitialState(storageScope, userEmail));
   const [hydratedScope, setHydratedScope] = useState('');
   const [indexedReadyScope, setIndexedReadyScope] = useState('');
-  const persistTimerRef = useRef<number | null>(null);
-  const pendingPersistRef = useRef<{ scope: string; userEmail: string | null; state: AppState } | null>(null);
+  const [readFailed, setReadFailed] = useState(false);
+  const [readAttempt, setReadAttempt] = useState(0);
   // Bumped on every user mutation so a late IndexedDB hydrate cannot clobber live edits
   // (e.g. History "Keep local" racing an in-flight hydrateScope).
   const mutationSeqRef = useRef(0);
@@ -148,32 +146,14 @@ export function useAppState(syncAvailable = false, storageScope = 'local', userE
     preHydrateInitialRef.current = initial;
     mutationSeqRef.current = 0;
     setState(initial);
+    setReadFailed(false);
     setHydratedScope('');
     setIndexedReadyScope('');
   }
   const scopeIdentity = scopeIdentityRef.current;
 
-  // Coalesce the expensive IndexedDB structured-clone write (photo thumbs included) at
-  // PERSIST_DEBOUNCE_MS. The localStorage mirror is written through on every commit so
-  // pagehide and smoke tests always observe the latest snapshot without waiting out the
-  // debounce. hide/unload/scope-change still flush the pending IndexedDB write immediately.
-  const flushPersist = useCallback(() => {
-    if (persistTimerRef.current != null) {
-      window.clearTimeout(persistTimerRef.current);
-      persistTimerRef.current = null;
-    }
-    const pending = pendingPersistRef.current;
-    if (!pending) return;
-    pendingPersistRef.current = null;
-    try {
-      saveStoredSnapshot(migrateAppState(pending.state), pending.scope);
-    } catch { /* persistScope reports storage failures below */ }
-    void persistScope(pending.scope, pending.userEmail, pending.state).then((result) => {
-      if (result.status !== 'succeeded') {
-        console.warn(`[useAppState] Persist ${result.status}:`, result.error);
-      }
-    });
-  }, []);
+  const isStorageReady = hydratedScope === storageScope && indexedReadyScope === storageScope;
+  const { startWriter, ...writer } = useSnapshotWriter(scopeIdentity, state, isStorageReady);
 
   const commitState = useCallback((action: SetStateAction<AppState>) => {
     if (scopeIdentityRef.current !== scopeIdentity) return;
@@ -183,55 +163,19 @@ export function useAppState(syncAvailable = false, storageScope = 'local', userE
       : typeof action === 'function' ? action(current) : action);
   }, [scopeIdentity]);
 
-  const persistGenRef = useRef(0);
-  const clearingIdentityRef = useRef<typeof scopeIdentity | null>(null);
-  // A device wipe, unlike normal logout, must discard the pending debounce
-  // *before* deleting the snapshots. Otherwise the pagehide/scope teardown
-  // flush writes private data back. Ignore late renders until auth changes.
-  const setClearingDevice = useCallback((clearing: boolean) => {
-    if (!clearing) {
-      if (clearingIdentityRef.current === scopeIdentity) clearingIdentityRef.current = null;
-      return;
-    }
-    if (scopeIdentityRef.current === scopeIdentity) clearingIdentityRef.current = scopeIdentity;
-    if (pendingPersistRef.current?.scope !== storageScope) return;
-    persistGenRef.current += 1;
-    if (persistTimerRef.current != null) window.clearTimeout(persistTimerRef.current);
-    persistTimerRef.current = null;
-    pendingPersistRef.current = null;
-  }, [scopeIdentity, storageScope]);
-
-  const schedulePersist = useCallback((scope: string, email: string | null, next: AppState, delayMs: number) => {
-    persistGenRef.current += 1;
-    const gen = persistGenRef.current;
-    pendingPersistRef.current = { scope, userEmail: email, state: next };
-    // Write-through the localStorage mirror first: discrete commits (save/click) must land
-    // in that key immediately — smoke tests and pagehide read it and cannot wait out the
-    // IndexedDB debounce below.
-    try {
-      saveStoredSnapshot(migrateAppState(next), scope);
-    } catch { /* flushPersist reports storage failures */ }
-    if (persistTimerRef.current != null) window.clearTimeout(persistTimerRef.current);
-    persistTimerRef.current = window.setTimeout(() => {
-      if (gen !== persistGenRef.current) return;
-      const pending = pendingPersistRef.current;
-      pendingPersistRef.current = null;
-      if (!pending) return;
-      void persistScope(pending.scope, pending.userEmail, pending.state).then((result) => {
-        if (result.status !== 'succeeded') {
-          console.warn(`[useAppState] Persist ${result.status}:`, result.error);
-        }
-      });
-    }, delayMs);
-  }, []);
-
   useLayoutEffect(() => {
     let alive = true;
     setIndexedReadyScope('');
     const seqAtStart = mutationSeqRef.current;
-    void hydrateScope(storageScope, userEmail)
+    let barrier: ReadBarrier = {};
+    let parents: string[] = [];
+    void hydrateScope(storageScope, userEmail, (guard, ids) => {
+      barrier = guard;
+      parents = ids;
+    })
       .then((hydrated) => {
         if (!alive) return;
+        startWriter(barrier, parents);
         setState((prev) => {
           // Boot: apply storage. If the user already edited after mount, keep their
           // navigation and any data fields they changed, but fill the rest from storage.
@@ -241,38 +185,12 @@ export function useAppState(syncAvailable = false, storageScope = 'local', userE
         setHydratedScope(storageScope);
         setIndexedReadyScope(storageScope);
       })
-      .catch((error) => {
-        if (!alive) return;
-        console.warn('[useAppState] Hydration failed:',
-          error instanceof Error ? error.message : String(error));
-        setHydratedScope(storageScope);
-        setIndexedReadyScope(storageScope);
+      .catch(() => {
+        // Never schedule a write of demo/empty data after failing to read.
+        if (alive) setReadFailed(true);
       });
-    return () => {
-      alive = false;
-    };
-  }, [storageScope, userEmail]);
-
-  useEffect(() => {
-    if (indexedReadyScope !== storageScope || clearingIdentityRef.current === scopeIdentity) return;
-    schedulePersist(storageScope, userEmail, state, PERSIST_DEBOUNCE_MS);
-  }, [indexedReadyScope, state, storageScope, userEmail, schedulePersist, scopeIdentity]);
-
-  // Reliability net: write immediately when the tab hides, the page unloads, or the storage
-  // identity tears down — the debounce must never lose the last keystroke.
-  useEffect(() => {
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') flushPersist();
-    };
-    const onPageHide = () => flushPersist();
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    window.addEventListener('pagehide', onPageHide);
-    return () => {
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-      window.removeEventListener('pagehide', onPageHide);
-      flushPersist();
-    };
-  }, [flushPersist, storageScope, userEmail]);
+    return () => { alive = false; };
+  }, [storageScope, userEmail, startWriter, readAttempt]);
 
   const updateState = useCallback((patch: Partial<AppState>) => {
     commitState((prev) => {
@@ -393,10 +311,11 @@ export function useAppState(syncAvailable = false, storageScope = 'local', userE
     upsertReceipt,
     deleteReceipt,
     resetLocal,
-    flushPersist,
-    setClearingDevice,
+    ...writer,
+    readFailed,
+    retryLoad: () => { setReadFailed(false); setReadAttempt(n => n + 1); },
     hydratedScope,
     isHydratingScope: hydratedScope !== storageScope,
-    isStorageReady: hydratedScope === storageScope && indexedReadyScope === storageScope,
+    isStorageReady,
   };
 }

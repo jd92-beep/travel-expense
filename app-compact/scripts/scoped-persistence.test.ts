@@ -7,7 +7,7 @@ const server = await createServer({
   appType: 'custom',
   logLevel: 'error',
   optimizeDeps: { noDiscovery: true },
-  server: { middlewareMode: true, hmr: false },
+  server: { middlewareMode: true, hmr: false, ws: false, watch: null },
 });
 const persistenceModule: typeof import('../src/lib/scopedPersistence.ts') =
   await server.ssrLoadModule('/src/lib/scopedPersistence.ts');
@@ -349,5 +349,59 @@ state = await persistence.hydrateScope('local', 'vc06456@gmail.com');
 assert.equal(state.trips.some(t => t.id === tripId), false);
 assert.equal(state.receipts.some(r => r.tripId === tripId), false);
 
+// A read failure is not evidence that this is a new installation. Never
+// allow the startup snapshot to overwrite an unreadable store.
+const noAccess = memoryAdapter({ ...DEFAULT_STATE, budget: 723 }, 'read');
+await assert.rejects(createScopedPersistence(noAccess.adapter, memoryAdapter(null, 'read').adapter)
+  .hydrateScope('local', null), /unreadable/);
+await assert.rejects(createScopedPersistence(noAccess.adapter, memoryAdapter().adapter)
+  .hydrateScope('local', null), /unreadable/);
+const malformed = memoryAdapter({ receipts: [null], trips: 'not an array' });
+const usable = memoryAdapter({ ...DEFAULT_STATE, budget: 100 });
+persistence = createScopedPersistence(malformed.adapter, usable.adapter);
+let barrier = {};
+state = await persistence.hydrateScope('local', null, value => { barrier = value; });
+assert.equal(state.budget, 100);
+assert.deepEqual(barrier, { localStorage: true, indexedDb: false });
+assert.equal((await persistence.persistScope('local', null, { ...state, budget: 444 }, { barrier })).status, 'degraded');
+assert.deepEqual(malformed.read(), { receipts: [null], trips: 'not an array' });
+assert.equal((usable.read() as typeof DEFAULT_STATE).budget, 444);
+
+// An older mirror can have a different local id for the same SourceID.
+// Retain the pending edit, cloud identity, and the distinct same-source row
+// in the other trip. Equal local ids across trips are not a match either.
+const tripA = { ...DEFAULT_STATE.trips[0], id: 'alpha', active: true };
+const tripB = { ...tripA, id: 'beta', active: false };
+const base = { ...DEFAULT_STATE, trips: [tripA, tripB], activeTripId: tripA.id };
+const edit = { ...oldLiveReceipt, id: 'draft', tripId: 'alpha', sourceId: 'alpha::shared-source', updatedAt: 100, store: 'edited' };
+const replica = { ...edit, id: 'server', sourceId: 'shared-source', updatedAt: 30, supabaseId: 'cloud-id', store: 'older' };
+const other = { ...replica, id: 'draft', tripId: 'beta', supabaseId: 'other-cloud', store: 'separate' };
+const unsent = { ...base, receipts: [edit], syncQueue: [{ ...terminalSnapshot.syncQueue[0], entityId: 'draft' }] };
+const stale = { ...base, receipts: [replica, other] };
+for (const [a, b] of [[unsent, stale], [stale, unsent]]) {
+  state = await createScopedPersistence(memoryAdapter(a).adapter, memoryAdapter(b).adapter).hydrateScope('local', null);
+  assert.equal(state.receipts.length, 2);
+  assert.equal(new Set(state.receipts.map(r => r.id)).size, 2);
+  const pending = state.receipts.find(r => r.tripId === 'alpha')!;
+  assert.equal(pending.id, state.syncQueue[0].entityId);
+  assert.equal(pending.store, 'edited');
+  assert.equal(pending.supabaseId, 'cloud-id');
+  assert.equal(state.receipts.find(r => r.tripId === 'beta')?.store, 'separate');
+  assert.equal(state.syncQueue[0].status, 'error');
+}
+
+// A partial write after a purge or a resolved conflict must not bring the
+// removed data back from the old mirror, even if that row's clock is ahead.
+const before = { ...unsent, __compactWrite: { writer: 'phone', sequence: 1, parents: [] } };
+for (const cursor of [{ writer: 'phone', sequence: 2, parents: [] }, { writer: 'next', sequence: 1, parents: ['phone:1'] }]) {
+  const after = { ...base, trips: [tripB], activeTripId: 'beta', receipts: [], syncQueue: [], __compactWrite: cursor };
+  for (const [a, b] of [[before, after], [after, before]]) {
+    state = await createScopedPersistence(memoryAdapter(a).adapter, memoryAdapter(b).adapter).hydrateScope('local', null);
+    assert.deepEqual(state.receipts, []);
+    assert.deepEqual(state.syncQueue, []);
+    assert.deepEqual(state.trips.map(t => t.id), ['beta']);
+    assert.ok(!('__compactWrite' in state));
+  }
+}
 console.log('scoped persistence tests passed');
 await server.close();

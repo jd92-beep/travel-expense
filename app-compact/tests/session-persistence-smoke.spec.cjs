@@ -136,8 +136,9 @@ test('Taiwan theme keeps the configured Supabase login on semantic dark tokens',
     label: 'rgb(248, 250, 252)',
     field: 'rgb(23, 32, 51)',
     placeholder: 'rgb(184, 195, 211)',
-    primary: 'rgb(184, 195, 211)',
-    primaryBackground: 'color(srgb 0.254353 0.291686 0.363137)',
+    // 0.45.0 login redesign: idle primary keeps a tinted accent with near-white text (about 9:1).
+    primary: 'color(srgb 0.927373 0.941569 0.959294)',
+    primaryBackground: 'color(srgb 0.376314 0.227137 0.302902)',
     divider: 'rgb(184, 195, 211)',
     privacy: 'rgb(184, 195, 211)',
   });

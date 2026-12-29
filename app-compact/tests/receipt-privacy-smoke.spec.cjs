@@ -113,7 +113,7 @@ test('settlement is identical with and without a 🔒 private record', async ({ 
   };
   await seed(page, base);
   await page.goto(`${APP_ORIGIN}/travel-expense/compact/#settings`);
-  const shareAccordion = page.getByRole('button', { name: /旅伴/ });
+  const shareAccordion = page.locator('[aria-controls="settings-people-panel"]');
   if ((await shareAccordion.getAttribute('aria-expanded')) !== 'true') await shareAccordion.click();
   const miniList = page.locator('.mini-list').first();
   await expect(miniList).toBeVisible();

@@ -1063,3 +1063,140 @@ test('photo upload abort becomes terminal after three retries', async ({ page })
   expect(pullOverlappedManualUpload).toBe(false);
   expect(receiptWrites).toBe(1);
 });
+
+test('purged shared-trip notice names removed trip, allows dismissal, and does not resurrect stale settings.trips', async ({ page }) => {
+  const activeUuid = '11111111-1111-4111-8111-111111111111';
+  const revokedUuid = '22222222-2222-4222-8222-222222222222';
+  const now = Date.now();
+  const futureSettingsTs = now + 60_000;
+
+  await page.route('https://test-travel-expense.supabase.co/auth/v1/**', async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ user: sessionPayload().user }) });
+  });
+  await page.route('https://test-travel-expense.supabase.co/rest/v1/**', async (route) => {
+    const url = new URL(route.request().url());
+    const table = url.pathname.split('/').pop();
+    if (table === 'profiles') {
+      const accept = route.request().headers()['accept'] || '';
+      const row = {
+        id: userId,
+        display_name: 'Sync Tester',
+        home_currency: 'HKD',
+        locale: 'zh-HK',
+        app_settings: {
+          activeTripId: 'trip_revoked',
+          settingsUpdatedAt: futureSettingsTs,
+          trips: [{
+            id: 'trip_revoked',
+            supabaseId: revokedUuid,
+            name: '已失效共享旅程',
+            startDate: '2026-06-01',
+            endDate: '2026-06-03',
+            homeCurrency: 'HKD',
+            currencies: ['HKD', 'JPY'],
+            timezones: ['Asia/Tokyo'],
+            version: 1,
+            itinerary: [],
+            createdAt: now,
+            updatedAt: now,
+          }],
+        },
+      };
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(accept.includes('vnd.pgrst.object+json') ? row : [row]),
+      });
+      return;
+    }
+    if (table === 'trips') {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([{
+          id: activeUuid,
+          owner_id: userId,
+          name: '保留雲端旅程',
+          destination_summary: 'Tokyo',
+          start_date: '2026-08-01',
+          end_date: '2026-08-03',
+          home_currency: 'HKD',
+          trip_currency: 'JPY',
+          timezones: ['Asia/Tokyo'],
+          budget_amount: 50000,
+          budget_currency: 'HKD',
+          version: 1,
+          itinerary_version: 1,
+          itinerary: [],
+          app_metadata: { localTripId: 'trip_active' },
+          created_at: new Date(now).toISOString(),
+          updated_at: new Date(now).toISOString(),
+        }]),
+      });
+      return;
+    }
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) });
+  });
+
+  await page.addInitScript(({ session, key, now, activeUuid, revokedUuid }) => {
+    localStorage.clear();
+    indexedDB.deleteDatabase('travel-expense-react');
+    localStorage.setItem('travel-expense-react:device-trust:v1', JSON.stringify({ ok: true, exp: Date.now() + 31_536_000_000 }));
+    localStorage.setItem('travel-expense:supabase-auth:v1', JSON.stringify(session));
+    localStorage.setItem(key, JSON.stringify({
+      schemaVersion: 4,
+      autoSync: true,
+      activeTripId: 'trip_active',
+      trips: [
+        {
+          id: 'trip_active',
+          supabaseId: activeUuid,
+          name: '保留雲端旅程',
+          startDate: '2026-08-01',
+          endDate: '2026-08-03',
+          homeCurrency: 'HKD',
+          currencies: ['HKD', 'JPY'],
+          timezones: ['Asia/Tokyo'],
+          version: 1,
+          active: true,
+          itinerary: [],
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          id: 'trip_revoked',
+          supabaseId: revokedUuid,
+          name: '已失效共享旅程',
+          startDate: '2026-06-01',
+          endDate: '2026-06-03',
+          homeCurrency: 'HKD',
+          currencies: ['HKD', 'JPY'],
+          timezones: ['Asia/Tokyo'],
+          version: 1,
+          active: false,
+          itinerary: [],
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+      receipts: [],
+      syncQueue: [],
+    }));
+  }, { session: sessionPayload(), key: scopedStorageKey, now, activeUuid, revokedUuid });
+
+  await page.goto(`${APP_ORIGIN}/travel-expense/compact/#dashboard`);
+  const notice = page.locator('.purged-trip-notice');
+  await expect(notice).toBeVisible();
+  await expect(notice).toContainText('已失效共享旅程');
+  await expect(notice.getByRole('button', { name: '重新同步', exact: true })).toBeVisible();
+  await expect(notice.getByRole('button', { name: '管理旅程', exact: true })).toBeVisible();
+
+  await notice.getByRole('button', { name: '知道了', exact: true }).click();
+  await expect(notice).toHaveCount(0);
+
+  // Trigger another pull: stale settings.trips must NOT resurrect the revoked trip or re-show the banner.
+  await page.getByRole('navigation', { name: '主要分頁', exact: true }).getByRole('button', { name: '紀錄', exact: true }).click();
+  await page.getByRole('button', { name: '重新同步', exact: true }).click();
+  await page.waitForTimeout(350);
+  await expect(notice).toHaveCount(0);
+});

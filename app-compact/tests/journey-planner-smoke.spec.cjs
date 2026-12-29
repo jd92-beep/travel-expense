@@ -67,7 +67,7 @@ test('mobile navigation, day selection, route and calendar download use the acti
   expect(calendar).toContain('BEGIN:VCALENDAR');
   expect(calendar).toContain('DTSTART:20261202T233000Z');
   expect(calendar).toContain('SUMMARY:清水寺');
-  await page.getByRole('button', { name: '關閉旅程工具', exact: true }).click();
+  await openTab(page, '行程');
   await planner(page, '路線');
   await expect(page.getByLabel('當日路線預覽')).toContainText('清水寺');
   const map = page.getByRole('link', { name: /在地圖開啟/ });
@@ -104,33 +104,17 @@ for (const [theme, width, motion] of [['pocket_planner', 360, 'no-preference'], 
     await expect(page.locator('.timeline-screen .journey-day-rail [aria-pressed="true"]')).toHaveAttribute('aria-label', /^Day 1 ·/);
   });
 
-  test(`the more sheet follows the motion setting and releases the page at the desktop breakpoint in ${theme}`, async ({ page }) => {
+  test(`all 7 dock tabs remain directly accessible across breakpoints in ${theme}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     await page.emulateMedia({ reducedMotion: motion });
     await install(page, theme);
     await openTab(page, '統計');
-    const more = page.getByRole('button', { name: '更多', exact: true });
-    await expect(more).toHaveText('更多');
-    const sheet = page.getByRole('dialog', { name: '更多旅程工具' });
-    for (const activation of ['pointer', 'keyboard']) {
-      for (const dismissal of ['close button', 'Escape']) {
-        await page.getByRole('button', { name: '記帳', exact: true }).focus();
-        if (activation === 'pointer') await more.click();
-        else await more.press('Enter');
-        const close = sheet.getByRole('button', { name: '關閉更多工具', exact: true });
-        await expect(close).toBeFocused();
-        if (dismissal === 'Escape') await page.keyboard.press('Escape');
-        else await close.click();
-        await expect(sheet).toHaveCount(0);
-        await expect(more).toBeFocused();
-      }
-    }
-    await more.click();
-    await expect(sheet.getByRole('button', { name: /^統計/ })).toHaveAttribute('aria-current', 'page');
-    expect(await sheet.evaluate(el => getComputedStyle(el).animationName)).toBe(motion === 'reduce' ? 'none' : 'journey-tools-rise');
+    const nav = page.getByRole('navigation', { name: '主要分頁', exact: true });
+    await expect(nav.getByRole('button')).toHaveCount(7);
+    await expect(page.getByRole('button', { name: '更多', exact: true })).toHaveCount(0);
+    await expect(nav.getByRole('button', { name: '統計', exact: true })).toHaveAttribute('aria-current', 'page');
     await page.setViewportSize({ width: 768, height: 800 });
-    await expect(sheet).toHaveCount(0);
-    await expect(page.getByRole('navigation', { name: '主要分頁' }).getByRole('button', { name: '統計', exact: true })).toBeFocused();
+    await expect(nav.getByRole('button', { name: '統計', exact: true })).toHaveAttribute('aria-current', 'page');
     await openTab(page, '記帳');
     await expectCurrentTab(page, 'scan');
   });
@@ -199,7 +183,7 @@ test('expenses opened from the visible itinerary return there while another tab 
   await expectCurrentTab(page, 'timeline');
 });
 
-test('the bottom tabs scale and trip tools stay in navigation as the viewport resizes', async ({ page }) => {
+test('all 7 bottom tabs scale cleanly across viewports without overflowing', async ({ page }) => {
   await install(page, 'pocket_planner');
   await page.setViewportSize({ width: 320, height: 850 });
   await openTab(page, '記帳');
@@ -215,7 +199,7 @@ test('the bottom tabs scale and trip tools stay in navigation as the viewport re
   await expectCurrentTab(page, 'timeline');
   const nav = page.getByRole('navigation', { name: '主要分頁', exact: true });
   const viewports = [
-    { width: 320, count: 5 }, { width: 390, count: 5 }, { width: 740, count: 5 },
+    { width: 320, count: 7 }, { width: 390, count: 7 }, { width: 740, count: 7 },
     { width: 840, count: 7 }, { width: 1024, count: 7 }, { width: 1440, count: 7 },
   ];
   const dimensions = [];
@@ -223,9 +207,7 @@ test('the bottom tabs scale and trip tools stay in navigation as the viewport re
     await page.setViewportSize({ width, height: 850 });
     await expect(nav.getByRole('button')).toHaveCount(count);
     await expect(nav.getByRole('button', { name: '行程', exact: true })).toHaveAttribute('aria-current', 'page');
-    const command = page.locator('.journey-topbar').getByRole('button', { name: '旅程工具', exact: true });
-    await expect(page.getByRole('button', { name: '旅程工具', exact: true })).toHaveCount(count === 7 ? 1 : 0);
-    if (count === 7) await expect(command).toBeInViewport();
+    await expect(page.locator('.journey-topbar').getByRole('button', { name: '旅程工具', exact: true })).toHaveCount(0);
     const size = await nav.evaluate(nav => {
       const { left, right, width, height } = nav.getBoundingClientRect();
       const tab = nav.querySelector('[aria-label="行程"]');
@@ -252,7 +234,7 @@ test('the bottom tabs scale and trip tools stay in navigation as the viewport re
   await expect(page.locator('.stats-screen')).toBeVisible();
   await expect(page.getByRole('button', { name: '返回行程', exact: true })).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 850 });
-  await expect(nav.getByRole('button', { name: '更多', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(nav.getByRole('button', { name: '統計', exact: true })).toHaveAttribute('aria-current', 'page');
 });
 
 test('booking create, edit and reload preserve existing itinerary and lodging details', async ({ page }) => {
@@ -375,25 +357,15 @@ test('manual regional palettes retain their colors on the new structure', async 
   expect(palette).toEqual({ accent: '#a8323a', ground: '#eef1ec' });
 });
 
-test('More tools traps keyboard focus and shared viewers cannot add bookings', async ({ page }) => {
+test('shared viewers cannot add bookings and tools live inside Settings', async ({ page }) => {
   await install(page, 'auto', true);
   await planner(page, '航班');
   await expect(page.getByRole('button', { name: '新增航班', exact: true })).toHaveCount(0);
   await planner(page, '住宿');
   await expect(page.getByRole('button', { name: '新增住宿', exact: true })).toHaveCount(0);
   await expect(page.locator('.journey-stay-card').getByRole('button', { name: '編輯', exact: true })).toHaveCount(0);
-  const more = page.getByRole('button', { name: '更多', exact: true });
-  await more.click();
-  const dialog = page.getByRole('dialog', { name: '更多旅程工具' });
-  const first = dialog.getByRole('button', { name: '關閉更多工具' });
-  await expect(first).toBeFocused();
-  await page.keyboard.press('Shift+Tab');
-  await expect(dialog.getByRole('button', { name: '建立新旅程', exact: true })).toBeFocused();
-  await page.keyboard.press('Tab');
-  await expect(first).toBeFocused();
-  await page.keyboard.press('Escape');
-  await expect(dialog).toHaveCount(0);
-  await expect(more).toBeFocused();
+  const tools = await openTripTools(page);
+  await expect(tools.getByRole('button', { name: '匯出日曆', exact: true })).toBeVisible();
 });
 
 test('checklist remains separate when the authenticated account changes', async ({ page }) => {
@@ -458,60 +430,35 @@ test('selected itinerary and calendar activities share the map, navigation and d
   await expect(page.getByRole('button', { name: '在行程地圖查看 清水寺', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });
 
-test('tools open from More, trap focus and download only the active trip', async ({ page }) => {
+test('tools live inside Settings and download only the active trip', async ({ page }) => {
   await install(page);
   await openTab(page, '紀錄');
   await expectCurrentTab(page, 'history');
-  const opener = page.getByRole('button', { name: '更多', exact: true });
-  const sheet = await openTripTools(page);
-  await expectCurrentTab(page, 'timeline');
-  await expect(page.getByRole('dialog', { name: '更多旅程工具', exact: true })).toHaveCount(0);
-  const close = sheet.getByRole('button', { name: '關閉旅程工具', exact: true });
-  await expect(close).toBeFocused();
-  await page.keyboard.press('Shift+Tab');
-  await expect(sheet.getByRole('button', { name: /Google Maps/ })).toBeFocused();
-  await page.keyboard.press('Tab'); await expect(close).toBeFocused();
-  await expect(sheet).toContainText('自動同步已關閉');
+  const panel = await openTripTools(page);
+  await expectCurrentTab(page, 'settings');
+  await expect(panel).toContainText('自動同步已關閉');
   const file = page.waitForEvent('download');
-  await sheet.getByRole('button', { name: /匯出旅程備份/ }).click();
+  await panel.getByRole('button', { name: /匯出旅程備份/ }).click();
   const backup = JSON.parse(await readDownload(await file));
   expect(backup.trips).toHaveLength(1);
   expect(backup.trips[0].id).toBe('journey-one');
   expect(backup.receipts).toHaveLength(1);
   expect(JSON.stringify(backup)).not.toContain('credentialSession');
-  await page.keyboard.press('Escape'); await expect(sheet).toHaveCount(0); await expect(opener).toBeFocused();
-  await openTripTools(page);
-  await sheet.getByRole('button', { name: /匯入行程/ }).click();
+  await panel.getByRole('button', { name: /匯入行程/ }).click();
   await expectCurrentTab(page, 'settings');
   await expect(page.locator('[aria-controls="settings-trip-update-panel"]')).toHaveAttribute('aria-expanded', 'true');
 });
 
-test('tools cover the header while open and return focus across viewport breakpoints', async ({ page }) => {
+test('Settings trip tools remain reachable across viewport breakpoints', async ({ page }) => {
   await page.setViewportSize({ width: 840, height: 550 });
   await install(page, 'pocket_planner');
-  const opener = page.locator('.journey-topbar').getByRole('button', { name: '旅程工具', exact: true });
-  const box = await opener.boundingBox();
-  await opener.press('Enter');
-  const sheet = page.getByRole('dialog', { name: '旅程工具面板' });
-  await expect(sheet).toBeVisible();
-  const blocked = await page.evaluate(({ x, y, width, height }) =>
-    document.elementFromPoint(x + width / 2, y + height / 2).closest('.planner-tools-backdrop') !== null, box);
-  expect(blocked).toBe(true);
-  await page.keyboard.press('Escape');
-  await expect(sheet).toHaveCount(0);
-  await expect(opener).toBeFocused();
-  await openTripTools(page);
+  const panel = await openTripTools(page);
+  await expect(panel).toBeVisible();
   await page.setViewportSize({ width: 390, height: 700 });
-  await expect(sheet).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(sheet).toHaveCount(0);
-  await expect(page.getByRole('button', { name: '更多', exact: true })).toBeFocused();
-  await openTripTools(page);
-  await page.setViewportSize({ width: 840, height: 550 });
-  await expect(sheet).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(sheet).toHaveCount(0);
-  await expect(opener).toBeFocused();
+  await expect(panel).toBeVisible();
+  await panel.getByRole('button', { name: '航班', exact: true }).click();
+  await expectCurrentTab(page, 'timeline');
+  await expect(page.locator('.timeline-screen')).toHaveAttribute('data-planner-view', 'flights');
 });
 
 test('calendar shows activities immediately and handles overlaps and untimed plans', async ({ page }) => {

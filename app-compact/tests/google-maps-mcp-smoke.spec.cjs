@@ -41,7 +41,7 @@ test('confirmation sends only public fields and leaves the receipt unsaved',asyn
   });
   const editor=await open(page);
   expect(hits).toBe(0);
-  await editor.getByLabel('金額').fill('49.50');
+  await editor.getByLabel('金額', { exact: true }).fill('49.50');
   await editor.getByLabel('城市或店舖公開地址').press('Enter');
   expect(hits).toBe(0);
   await editor.getByRole('button',{name:'送去 Google Maps 核對'}).click();

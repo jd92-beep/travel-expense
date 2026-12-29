@@ -20,7 +20,7 @@ html:root[data-app-theme] .journey-shell .timeline-screen > .stack { display: gr
 html:root[data-app-theme] .journey-shell .journey-itinerary-heading { margin-bottom: 0; }
 html:root[data-app-theme] .journey-shell .journey-planner-cover { margin: 0; border-radius: 12px; }
 html:root[data-app-theme] .journey-shell .journey-planner-cover img { height: 74px; }
-html:root[data-app-theme] .journey-shell .timeline-screen .journey-day-rail { position: sticky; top: 64px; z-index: 8; padding: 30px 8px 8px; gap: 0; background: var(--journey-ground); border-bottom: 1px solid var(--journey-rule); margin: 0; }
+html:root[data-app-theme] .journey-shell .timeline-screen .journey-day-rail { position: relative; padding: 30px 8px 8px; gap: 0; background: var(--journey-ground); border-bottom: 1px solid var(--journey-rule); margin: 0; }
 html:root[data-app-theme] .journey-shell .timeline-screen .journey-day { flex: 0 0 clamp(48px, 20%, 60px); min-height: 66px; gap: 0; border: 0; border-radius: 0; padding: 8px 0 2px; background: transparent; color: var(--journey-muted); }
 html:root[data-app-theme] .journey-shell .timeline-screen .journey-day::before { content: ''; position: absolute; inset: 0 0 auto; border-top: 1px solid var(--planner-outline); }
 html:root[data-app-theme] .journey-shell .timeline-screen .journey-day strong { font-size: 21px; width: 32px; border-radius: 8px; line-height: 29px; }
@@ -463,7 +463,6 @@ html:root[data-app-style='sketch_notebook'][data-app-theme][data-color-scheme] .
 }
 .schedule-stop-card { border-radius: var(--st-card-radius,10px); background: color-mix(in srgb,var(--theme-chart-2) 5%,var(--journey-surface)); }
 .timeline-event.is-selected .schedule-stop-card { background: color-mix(in srgb,var(--theme-chart-1) 10%,var(--journey-surface)); }
-html:root[data-app-theme] .journey-shell .timeline-screen[data-planner-view='schedule'] .journey-day-rail { position: static; }
 @media (min-width: 700px) and (max-width: 999px) {
   .planner-connected-layout:has(.planner-map) { grid-template-columns: minmax(0,1.45fr) minmax(244px,1fr); gap: 12px; }
   .timeline-screen[data-planner-view='route'] .planner-connected-layout { grid-template-columns: minmax(0,1fr); }

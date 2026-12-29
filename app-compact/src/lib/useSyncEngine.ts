@@ -6,7 +6,7 @@ import { archiveSupabaseReceipt, createSharedTripOutboxSupabaseAdapter, hasSupab
 import { drainSharedTripOutbox } from './sharedTripNotionOutbox';
 import { filterSupersededTripQueue, isReceiptTombstoned, mergePulledData, rawReceiptSourceId, receiptSourceTombstoneKey } from './syncMerge';
 import { canManuallyRetry, isVersionConflictError, retryFailedChange, enqueueChange, isTransientSyncErrorMessage, settleChange, type JournalOutcome } from './changeJournal';
-import { DEFAULT_STATE, MAX_SYNC_RETRY_ATTEMPTS } from './constants';
+import { DEFAULT_STATE, MAX_SYNC_RETRY_ATTEMPTS, normalizeAiModelSettings } from './constants';
 import { switchTrip } from '../domain/trip/normalize';
 import type { AppState, Receipt, SyncEngineState, SyncQueueItem, TripProfile } from './types';
 import type { Session } from '@supabase/supabase-js';
@@ -174,7 +174,8 @@ export function useSyncEngine(
     failedCount: failedCount(state.syncQueue),
     error: state.syncError || undefined,
     purgedTripCount: state.syncPurgedTripCount,
-  }), [state.globalSyncStatus, state.lastSyncedAt, state.syncQueue, state.syncError, state.syncPurgedTripCount]);
+    purgedTripNames: state.syncPurgedTripNames,
+  }), [state.globalSyncStatus, state.lastSyncedAt, state.syncQueue, state.syncError, state.syncPurgedTripCount, state.syncPurgedTripNames]);
 
   const updateSyncState = useCallback((patch: {
     status: SyncEngineState['status'];
@@ -185,9 +186,18 @@ export function useSyncEngine(
     setState((current) => ({
       ...current,
       globalSyncStatus: patch.status,
-      syncPurgedTripCount: undefined,
+      // The purge notice has its own actions; only 知道了 or a newer purge replaces it.
       lastSyncedAt: patch.lastSyncedAt !== undefined ? patch.lastSyncedAt : current.lastSyncedAt,
       syncError: patch.error !== undefined ? patch.error : current.syncError,
+    }));
+  }, [setState]);
+
+  const dismissPurgedNotice = useCallback(() => {
+    if (!aliveRef.current) return;
+    setState((current) => ({
+      ...current,
+      syncPurgedTripCount: undefined,
+      syncPurgedTripNames: undefined,
     }));
   }, [setState]);
 
@@ -651,6 +661,7 @@ export function useSyncEngine(
         setState((current) => {
           if (!isOperationCurrent(generation)) return current;
           let purgedTripCount = 0;
+          let purgedTripNames: string[] = [];
           const mergedBase = mergePulledData(current, receipts, trips, supabaseData.tombstones);
           let finalState = mergedBase;
           if (settings) {
@@ -658,7 +669,10 @@ export function useSyncEngine(
             const localTs = Number(current.settingsUpdatedAt || 0);
             const pendingSettings = current.syncQueue?.some((item) => item.type === 'settings' && item.status !== 'synced');
             if (remoteTs > localTs && !pendingSettings) {
-              const settingsTrips = Array.isArray(settings.trips) ? settings.trips : [];
+              const rawSettingsTrips = Array.isArray(settings.trips) ? settings.trips : [];
+              const settingsTrips = cloudPullAuthoritative
+                ? rawSettingsTrips.filter((trip) => !trip?.supabaseId || authorizedSupabaseIds.has(trip.supabaseId))
+                : rawSettingsTrips;
               const tripsById = new Map((finalState.trips || []).map((trip) => [trip.id, trip]));
               for (const trip of settingsTrips) {
                 if (trip?.id) tripsById.set(trip.id, { ...tripsById.get(trip.id), ...trip });
@@ -706,12 +720,14 @@ export function useSyncEngine(
                 },
                 statsIncludeTransportLodging: settings.statsIncludeTransportLodging ?? finalState.statsIncludeTransportLodging,
                 top10IncludeBigItems: settings.top10IncludeBigItems ?? finalState.top10IncludeBigItems,
-                scanModel: settings.scanModel ?? finalState.scanModel,
-                voiceModel: settings.voiceModel ?? finalState.voiceModel,
-                emailModel: settings.emailModel ?? finalState.emailModel,
-                tripUpdateModel: settings.tripUpdateModel ?? finalState.tripUpdateModel,
+                ...normalizeAiModelSettings({
+                  scanModel: settings.scanModel ?? finalState.scanModel,
+                  voiceModel: settings.voiceModel ?? finalState.voiceModel,
+                  emailModel: settings.emailModel ?? finalState.emailModel,
+                  tripUpdateModel: settings.tripUpdateModel ?? finalState.tripUpdateModel,
+                  googleBackupModel: settings.googleBackupModel ?? finalState.googleBackupModel,
+                }),
                 aiTranslationLanguage: settings.aiTranslationLanguage ?? finalState.aiTranslationLanguage,
-                googleBackupModel: settings.googleBackupModel ?? finalState.googleBackupModel,
                 hiddenAiModels: settings.hiddenAiModels ?? finalState.hiddenAiModels,
                 themePreference: settings.themePreference ?? finalState.themePreference,
                 credentialBrokerUrl: settings.credentialBrokerUrl ?? finalState.credentialBrokerUrl,
@@ -754,6 +770,10 @@ export function useSyncEngine(
                 .map((trip) => trip.id),
             );
             if (purgedTripIds.size) {
+              purgedTripNames = (finalState.trips || [])
+                .filter((trip) => purgedTripIds.has(trip.id))
+                .map((trip) => String(trip.name || '').trim())
+                .filter(Boolean);
               const remainingTrips = (finalState.trips || []).filter((trip) => !purgedTripIds.has(trip.id));
               const removedReceiptIds = new Set(
                 (finalState.receipts || []).filter((receipt) => receipt.tripId && purgedTripIds.has(receipt.tripId)).map((receipt) => receipt.id),
@@ -938,7 +958,8 @@ export function useSyncEngine(
             globalSyncStatus: hardPullError || failedItem ? 'error' : (computedPending ? 'queued' : (pullErrors.length ? 'idle' : 'synced')),
             lastSyncedAt: failedItem || computedPending ? current.lastSyncedAt || 0 : nextSyncedAt,
             syncError: hardPullError ? pullErrors.join(' | ') : failedItem?.error || '',
-            syncPurgedTripCount: purgedTripCount || undefined,
+            syncPurgedTripCount: purgedTripCount || current.syncPurgedTripCount,
+            syncPurgedTripNames: purgedTripCount ? (purgedTripNames.length ? purgedTripNames : undefined) : current.syncPurgedTripNames,
           };
         });
       }
@@ -1126,5 +1147,5 @@ export function useSyncEngine(
     };
   }, [sync]);
 
-  return useMemo(() => ({ engineState, pull, push, pushSettings, sync, retryFailedItems }), [engineState, pull, push, pushSettings, sync, retryFailedItems]);
+  return useMemo(() => ({ engineState, pull, push, pushSettings, sync, retryFailedItems, dismissPurgedNotice }), [engineState, pull, push, pushSettings, sync, retryFailedItems, dismissPurgedNotice]);
 }
