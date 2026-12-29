@@ -16,6 +16,8 @@ import { isReceiptTombstoned, receiptSourceTombstoneKey } from './syncMerge';
 import { useSnapshotWriter } from './useSnapshotWriter';
 import type { AppState, Receipt, SyncQueueItem, TripProfile } from './types';
 
+export type SettingsUpdate = Partial<AppState> | ((latest: AppState) => Partial<AppState> | null);
+
 const CLOUD_SETTINGS_KEYS = new Set<keyof AppState>([
   'budget',
   'rate',
@@ -194,8 +196,11 @@ export function useAppState(syncAvailable = false, storageScope = 'local', userE
     return () => { alive = false; };
   }, [storageScope, userEmail, startWriter, readAttempt]);
 
-  const updateState = useCallback((patch: Partial<AppState>) => {
+  const updateState = useCallback((change: SettingsUpdate) => {
     commitState((prev) => {
+      // Resolve selection and its editable mirrors against the latest trips and party.
+      const patch = typeof change === 'function' ? change(prev) : change;
+      if (!patch) return prev;
       const now = Date.now();
       const settingsChanged = shouldQueueSettings(patch);
       const cloudReady = prev.autoSync && settingsChanged && (syncAvailable || hasCredentialBrokerSession(prev));

@@ -1,3 +1,4 @@
+import type { SettingsUpdate } from '../../lib/useAppState';
 import { currencyOfTrip } from '../../../../contracts/trip-currency';
 import type { Dispatch, SetStateAction } from 'react';
 import type { AppState, Person, TripProfile } from '../../lib/types';
@@ -8,7 +9,7 @@ export const COLORS = ['#CC2929', '#FF91A4', '#2D5A8E', '#059669', '#D97706', '#
 export type SettingsContext = {
   state: AppState;
   setState: Dispatch<SetStateAction<AppState>>;
-  updateState: (patch: Partial<AppState>) => void;
+  updateState: (change: SettingsUpdate) => void;
   busy: string;
   setBusy: (label: string) => void;
   setStatus: (status: string) => void;

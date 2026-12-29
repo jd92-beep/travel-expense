@@ -395,8 +395,9 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
           editing={showGuide || editing !== undefined || batch.length > 0 || !!globalOcrBusy || isNewTripWizardOpen}
           accept={token => acceptSupabaseTripInvite(supabaseAuth.session!, token)} pull={pull}
           open={id => {
-            const patch = switchTrip(state, id);
-            if (patch) { updateState(patch); changeTab('dashboard'); }
+            if (!state.trips?.some(t => t.id === id && !t.archived)) return;
+            updateState(current => switchTrip(current, id));
+            changeTab('dashboard');
           }} />
       )}
       {isNewTripWizardOpen && (
@@ -431,9 +432,12 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
         </div>
       )}
       <Shell active={safeTab} onTab={navigateFromDock}
+        syncDestination={isCloudSyncActive ? 'Supabase' : canUseNotionMirror(state, false, userEmail) ? 'Notion' : 'device'}
         saveProblem={saveProblem} onRetrySave={retrySave}
         onBackup={() => { setSettingsSection('settings-data'); changeTab('settings'); }}
-        syncState={syncEngine.engineState} onRetryFailed={handleSyncRetry} onDismissPurgedNotice={syncEngine.dismissPurgedNotice} onManageTrips={() => { setSettingsSection('settings-trip'); changeTab('settings'); }} state={state} setState={setState} updateState={updateState} onPull={syncEngine.pull} onOpenNewTripWizard={handleOpenNewTripWizard}>
+        syncState={syncEngine.engineState} onRetryFailed={handleSyncRetry} onDismissPurgedNotice={syncEngine.dismissPurgedNotice} onManageTrips={() => { setSettingsSection('settings-trip'); changeTab('settings'); }} state={state}
+        onSelectTrip={id => updateState(current => switchTrip(current, id))}
+        onPull={syncEngine.pull} onOpenNewTripWizard={handleOpenNewTripWizard}>
         {tripNotice && <div className="invitation-note" role="status"><span>{tripNotice}</span>
           <button type="button" onClick={() => setTripNotice('')}>知道了</button></div>}
         {navigating && <div className="compact-route-pending" role="status"><span className="sr-only">載入分頁</span></div>}

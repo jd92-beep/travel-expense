@@ -13,14 +13,17 @@ const GLYPHS: Record<TabId, Glyph> = {
   dashboard: { body: 'M4 11.2 12 4.5l8 6.7V20h-5.4v-5.3h-5.2V20H4z', face: [12, 12.2] },
   history: { body: 'M6 3.5h12V21l-2-1.4-2 1.4-2-1.4-2 1.4-2-1.4L6 21z', detail: 'M9 8h6M9 11.5h6M9 15h3.5', face: [12, 11] },
   timeline: { body: 'M4 6.5h16V20H4z', detail: 'M4 10.5h16M8.5 3.8v4.6M15.5 3.8v4.6', face: [12, 15] },
-  scan: { body: 'M7.5 7.5h9v9h-9z', detail: 'M4 8.5V4h4.5M15.5 4H20v4.5M20 15.5V20h-4.5M8.5 20H4v-4.5', face: [12, 12] },
+  scan: { body: 'M12 6.8a5.2 5.2 0 1 1 0 10.4 5.2 5.2 0 1 1 0-10.4Z', detail: 'M4 8.5V4h4.5M15.5 4H20v4.5M20 15.5V20h-4.5M8.5 20H4v-4.5M9.6 12h4.8M12 9.6v4.8', face: [12, 12] },
   weather: { body: 'M7.5 19h9.5a3.6 3.6 0 0 0 .4-7.2 5.2 5.2 0 0 0-9.9 1.3A3 3 0 0 0 7.5 19z', detail: 'M17 3.6v1.7M21.2 7.8h-1.7M20 4.8l-1.2 1.2', face: [12, 15.6] },
   stats: { body: 'M4.5 13h3.6v7H4.5zM10.2 8h3.6v12h-3.6zM15.9 11h3.6v9h-3.6z', detail: 'M3 20.6h18', face: [12, 12.5] },
-  settings: { body: 'M12 7.6a4.4 4.4 0 1 0 0 8.8 4.4 4.4 0 0 0 0-8.8z', detail: 'M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.8 1.8M16.7 16.7l1.8 1.8M5.5 18.5l1.8-1.8M16.7 7.3l1.8-1.8', face: [12, 12] },
+  settings: {
+    body: 'M10.9 4.5 11.1 2.3 12.9 2.3 13.1 4.5 16.6 5.9 18.2 4.5 19.5 5.8 18.1 7.4 19.5 10.9 21.7 11.1 21.7 12.9 19.5 13.1 18.1 16.6 19.5 18.2 18.2 19.5 16.6 18.1 13.1 19.5 12.9 21.7 11.1 21.7 10.9 19.5 7.4 18.1 5.8 19.5 4.5 18.2 5.9 16.6 4.5 13.1 2.3 12.9 2.3 11.1 4.5 10.9 5.9 7.4 4.5 5.8 5.8 4.5 7.4 5.9z',
+    detail: 'M15.3 12a3.3 3.3 0 1 1-6.6 0 3.3 3.3 0 1 1 6.6 0Z', face: [12, 12],
+  },
 };
 
 /* Richer scan receipt + lens mark for themed non-kit icons so center "記帳" pops clearly. */
-const CENTER_SCAN_DETAIL = 'M4.5 8.5V4.5h4M15.5 4.5h4v4M19.5 15.5v4h-4M8.5 19.5h-4v-4M8.8 12h6.4';
+const CENTER_SCAN_DETAIL = 'M4.5 8.5V4.5h4M15.5 4.5h4v4M19.5 15.5v4h-4M8.5 19.5h-4v-4M9.7 12h4.6M12 9.7v4.6';
 
 /* 12×12 sprites for the pixel kit. '#' ink, '+' highlight, '.' empty. */
 const SPRITES: Record<TabId, string[]> = {
@@ -503,6 +506,17 @@ function MotifIcon({ themeId, tab, active, size }: { themeId: AppThemeKey; tab: 
   const fill = active ? spec.activeFill : spec.fill;
   const sw = spec.strokeWidth ?? 1.85;
   const isScan = tab === 'scan';
+  // Reserve the local stamp for the selected page. Seven frames at phone
+  // scale made the destinations harder to tell apart. Keep larger art intact.
+  if (!active && size <= 28) {
+    return <svg viewBox="0 0 24 24" width={size} height={size} fill="none" aria-hidden="true"
+      className={`kit-ico theme-tab-ico theme-tab-ico--${themeId}`}>
+      <g stroke="currentColor" strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round">
+        <path d={g.body} />
+        {detail && <path d={detail} />}
+      </g>
+    </svg>;
+  }
   const scaled = 'translate(12 12) scale(.76) translate(-12 -12)';
 
   return (

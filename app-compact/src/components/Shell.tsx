@@ -1,62 +1,19 @@
 import { useKeyboardVisibility } from './useKeyboardVisibility';
 import { isVersionConflictError } from '../lib/changeJournal';
-import { ChevronDown, RefreshCw, Wifi, WifiOff, Smartphone, Archive, Plus, AlertTriangle } from 'lucide-react';
+import { RefreshCw, Wifi, WifiOff, Smartphone, Archive, AlertTriangle } from 'lucide-react';
 import { ThemeTabIcon } from '../theme/kit/KitIcons';
 import type { ReactNode } from 'react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { JourneyMark } from './journey/JourneyCover';
 import { TAB_MANIFEST } from '../lib/tabs';
-import type { SyncEngineState, TabId, AppState, TripProfile } from '../lib/types';
+import type { SyncEngineState, TabId, AppState } from '../lib/types';
 import { SyncStatusIndicator } from './SyncStatusIndicator';
 import { StorageNotice } from './StorageNotice';
 import type { SaveProblem } from '../lib/useSnapshotWriter';
 import { getEffectsTier } from '../lib/performance';
-import { activeTrip, switchTrip } from '../domain/trip/normalize';
+import { TripSwitcher } from './journey/TripSwitcher';
+import { activeTrip } from '../domain/trip/normalize';
 import { useTripTheme } from '../theme/tripTheme';
-
-function TripDropdown({
-  trips,
-  activeTripId,
-  onSelect,
-  onCreateNew,
-  label = '切換旅程 (Switch Trip)',
-  align = 'left',
-  className = '',
-  children,
-}: {
-  trips: TripProfile[];
-  activeTripId: string;
-  onSelect: (tripId: string) => void;
-  onCreateNew?: () => void;
-  label?: string;
-  align?: 'left' | 'right';
-  className?: string;
-  children?: ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const id = useId();
-  useEffect(() => {
-    if (!open) return;
-    const closeOutside = (event: MouseEvent) => { if (!ref.current?.contains(event.target as Node)) setOpen(false); };
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') { setOpen(false); ref.current?.querySelector('button')?.focus(); } };
-    document.addEventListener('mousedown', closeOutside);
-    document.addEventListener('keydown', escape);
-    return () => { document.removeEventListener('mousedown', closeOutside); document.removeEventListener('keydown', escape); };
-  }, [open]);
-  return <div className={`journey-trip-switch ${className}`} ref={ref} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false); }}>
-    <button type="button" className="journey-trip-trigger" aria-label={label} aria-expanded={open} aria-controls={id} onClick={() => setOpen(value => !value)}>
-      {children || <span>切換旅程</span>}<ChevronDown size={17} />
-    </button>
-    {open && <div id={id} className={`journey-trip-menu is-${align}`} aria-label="可選旅程">
-      <p>我的旅程</p>
-      <div>{trips.filter(trip => !trip.archived).map(trip => <button type="button" key={trip.id} aria-pressed={trip.id === activeTripId} onClick={() => { setOpen(false); ref.current?.querySelector('button')?.focus({ preventScroll: true }); onSelect(trip.id); }}>
-        <strong>{trip.name}</strong><small>{trip.startDate} · {trip.destinationSummary || '未設定目的地'}</small>
-      </button>)}</div>
-      {onCreateNew && <button type="button" className="journey-new-trip" onClick={() => { setOpen(false); ref.current?.querySelector("button")?.focus({ preventScroll: true }); onCreateNew(); }}><Plus size={16} /> 建立新旅程</button>}
-    </div>}
-  </div>;
-}
 
 const pageTitles: Record<TabId, string> = {
   dashboard: '我的旅程',
@@ -89,6 +46,7 @@ export function Shell({
   onTab,
   children,
   syncState,
+  syncDestination,
   onRetryFailed,
   saveProblem,
   onRetrySave,
@@ -96,8 +54,7 @@ export function Shell({
   onDismissPurgedNotice,
   onManageTrips,
   state,
-  setState,
-  updateState,
+  onSelectTrip,
   onPull,
   onOpenNewTripWizard,
 }: {
@@ -105,6 +62,7 @@ export function Shell({
   onTab: (tab: TabId) => void;
   children: ReactNode;
   syncState?: SyncEngineState;
+  syncDestination: 'Supabase' | 'Notion' | 'device';
   onRetryFailed?: () => void;
   saveProblem?: SaveProblem | null;
   onRetrySave?: () => void;
@@ -112,8 +70,7 @@ export function Shell({
   onDismissPurgedNotice?: () => void;
   onManageTrips?: () => void;
   state?: AppState;
-  setState?: React.Dispatch<React.SetStateAction<AppState>>;
-  updateState?: (patch: Partial<AppState>) => void;
+  onSelectTrip: (id: string) => void;
   onPull?: () => Promise<void>;
   onOpenNewTripWizard?: () => void;
 }) {
@@ -140,19 +97,6 @@ export function Shell({
   };
 
   const trip = state ? activeTrip(state) : null;
-  const activeTripName = trip ? trip.name : '我的旅程';
-
-  const handleSwitchTrip = (tripId: string) => {
-    if (!state) return;
-    const patch = switchTrip(state, tripId);
-    if (!patch) return;
-    if (updateState) {
-      updateState(patch);
-    } else if (setState) {
-      setState((prev) => ({ ...prev, ...patch }));
-    }
-  };
-
   useEffect(() => {
     const onOnline = () => setOnline(true);
     const onOffline = () => setOnline(false);
@@ -254,6 +198,7 @@ export function Shell({
       : syncState?.status === 'error' ? '同步失敗'
       : syncState?.status === 'pushing' ? '上傳中'
       : syncState?.status === 'pulling' ? '下載中'
+      : syncDestination === 'device' ? '本機模式'
       : syncState?.status === 'synced' && syncState.lastSyncedAt ? '已同步'
       : '暫無待辦';
 
@@ -329,9 +274,13 @@ export function Shell({
         <div className="journey-topbar-brand"><JourneyMark /><span>Travel Ledger</span></div>
         <div className="journey-page-title"><h1 id="journey-page-heading">{pageTitles[active]}</h1></div>
         <div className="journey-topbar-actions">
-          {state && <TripDropdown trips={state.trips || []} activeTripId={trip?.id || ''} onSelect={handleSwitchTrip} onCreateNew={onOpenNewTripWizard} align="right"><span>{activeTripName}</span></TripDropdown>}
-          {active === 'history' && onPull && <button className="journey-icon-button" type="button" disabled={pulling} onClick={handlePullClick} aria-label="重新同步"><RefreshCw size={18} className={pulling ? 'spin' : undefined} /></button>}
-          {syncState && <div className="journey-sync-slot"><SyncStatusIndicator state={syncState} onRetry={onRetryFailed} /></div>}
+          {state && <TripSwitcher trips={state.trips || []} selected={trip?.id} onSelect={onSelectTrip}
+            onCreate={onOpenNewTripWizard} atHome={active === 'dashboard'} />}
+          {active === 'history' && onPull && <button className="journey-icon-button" type="button" disabled={pulling || !online || syncDestination === 'device'} onClick={handlePullClick} aria-label="重新同步"><RefreshCw size={18} className={pulling ? 'spin' : undefined} /></button>}
+          {syncState && <div className="journey-sync-slot">
+            <SyncStatusIndicator state={syncState} destination={syncDestination} online={online} automatic={!!state?.autoSync}
+              problem={saveProblem} onRetry={onRetryFailed} onManage={onBackup} />
+          </div>}
         </div>
       </header>
       {active === 'settings' && <section className="compact-pwa-readiness" aria-label="Compact travel readiness"><span className={`pwa-chip ${online ? 'ok' : 'warning'}`}>{online ? <Wifi size={13} /> : <WifiOff size={13} />}{online ? '已連線' : '離線'}</span><span className="pwa-chip"><Archive size={13} />同步佇列 · {queueLabel}</span>{installReady && <button className="pwa-chip install" type="button" onClick={handleInstallClick}><Smartphone size={13} /> 安裝到主畫面</button>}</section>}
@@ -352,7 +301,12 @@ export function Shell({
                   isCenter ? 'dock-item-scan journey-dock-center' : '',
                   isActive ? 'active' : '',
                 ].filter(Boolean).join(' ')}
-                onClick={() => onTab(tab.id)}
+                onClick={() => {
+                  // Re-tap returns to the trip controls even from a long ledger.
+                  // Still forward the selection to cancel a slower pending route.
+                  if (isActive) window.scrollTo({ left: 0, top: 0, behavior: 'instant' });
+                  onTab(tab.id);
+                }}
               >
                 <ThemeTabIcon themeId={theme.id} tab={tab.id} active={isActive} />
                 <span>{tab.label}</span>

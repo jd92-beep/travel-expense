@@ -11,12 +11,12 @@
   --journey-danger: #ae3d48;
   --journey-font: 'Avenir Next', 'PingFang TC', 'Microsoft JhengHei', -apple-system, sans-serif;
   --journey-spring: linear(0, .157, .438, .66, .808, .897, .948, .976, .99, .997, 1);
-  --journey-dock-inset: clamp(6px, 2vw, 28px);
+  --journey-dock-inset: clamp(8px, 2.6vw, 28px);
   --journey-dock-bottom: max(10px, env(safe-area-inset-bottom));
   --journey-dock-padding: clamp(5px, .85vw, 10px);
   --journey-dock-item-height: clamp(3.35rem, calc(3rem + 1.8vw), 4.55rem);
-  --journey-dock-icon-size: clamp(20px, calc(16px + 1.3vw), 30px);
-  --journey-dock-label-size: clamp(.6875rem, calc(.56rem + .45vw), .92rem);
+  --journey-dock-icon-size: clamp(24px, calc(21px + .82vw), 32px);
+  --journey-dock-label-size: clamp(.75rem, calc(.68rem + .35vw), .94rem);
   --journey-dock-height: calc(var(--journey-dock-item-height) + 2 * var(--journey-dock-padding) + 2px);
   --journey-dock-clearance: calc(var(--journey-dock-height) + var(--journey-dock-bottom) + 10px);
 }
@@ -127,20 +127,7 @@
   }
   .journey-tools-command:hover { background: var(--journey-tint); }
 }
-.journey-trip-switch { position: relative; min-width: 0; }
-.journey-trip-trigger { border: 0; background: transparent; color: var(--journey-ink); display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 6px 0 6px 8px; font-size: 13px; max-width: 180px; }
-.journey-trip-trigger > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.journey-trip-trigger > svg { flex: none; }
-.journey-trip-menu { position: absolute; top: calc(100% + 8px); left: 0; width: min(300px,calc(100vw - 40px)); z-index: 100; padding: 12px; border: 1px solid var(--journey-rule); border-radius: 14px; background: var(--journey-surface); box-shadow: 0 16px 40px #102e3a25; }
-.journey-trip-menu.is-right { right: 0; left: auto; }
-.journey-trip-menu > p { margin: 2px 8px 10px; font-size: 13px; color: var(--journey-muted); }
-.journey-trip-menu > div { max-height: 290px; overflow-y: auto; }
-.journey-trip-menu button { display: flex; flex-direction: column; align-items: flex-start; width: 100%; gap: 4px; padding: 12px; min-height: 48px; border: 0; border-radius: 8px; background: transparent; color: var(--journey-ink); text-align: left; }
-.journey-trip-menu strong { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
-.journey-trip-menu small { font-size: 12px; color: var(--journey-muted); }
-.journey-trip-menu [aria-pressed='true'] { background: var(--journey-tint); }
-.journey-trip-menu .journey-new-trip { flex-direction: row; align-items: center; color: var(--journey-accent); margin-top: 8px; border-top: 1px solid var(--journey-rule); border-radius: 0; }
-.journey-sync-slot { max-width: 32px; }
+.journey-sync-slot { max-width: 44px; }
 .journey-sync-slot :is(.sync-label, .sync-status-text) { display: none; }
 .journey-icon-button { width: 44px; height: 44px; flex: 0 0 44px; display: inline-flex; align-items: center; justify-content: center; background: transparent; color: var(--journey-muted); border: 0; border-radius: 10px; }
 .journey-text-action { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; background: transparent; color: var(--journey-accent); border: 0; padding: 8px 0; font-size: 13px; font-weight: 600; text-decoration: none; }
@@ -153,23 +140,26 @@
   margin: 0 auto !important; min-height: 0 !important; padding: 0 !important; z-index: 80;
   background: transparent !important; border: 0 !important; box-shadow: none !important;
 }
+/* On a 320px screen keep all seven actions at least 44px wide. */
+@media (max-width: 360px) {
+  :root { --journey-dock-inset: clamp(2px, calc((100vw - 316px) / 2), 8px); --journey-dock-padding: 3px; }
+}
 /* Let the OS draw the gesture indicator. Shield the dock edges from scrolling text. */
 .journey-shell .journey-dock::before {
   content: ""; position: absolute; z-index: -1; pointer-events: none;
   inset: -6px calc(-1 * var(--journey-dock-inset)) calc(-1 * var(--journey-dock-bottom));
   background: linear-gradient(transparent, color-mix(in srgb, var(--journey-ground) 72%, transparent) 44px);
 }
-/* History's stacking context can otherwise draw the dock over the final
-   actions in an open sheet, even with pointer events disabled. */
+/* Keep the fixed commands out of the focus order while a sheet is open. */
 :root[data-app-theme].modal-open .journey-shell .journey-dock,
 :root[data-app-theme] .journey-shell .journey-dock.is-keyboard-open { display: none !important; }
 :root[data-app-theme] .journey-mobile-nav {
   --journey-dock-columns: 7;
   display: grid !important; grid-template-columns: repeat(var(--journey-dock-columns), minmax(0,1fr)) !important;
-  align-items: stretch; gap: clamp(1px, .45vw, 8px) !important;
+  align-items: stretch; gap: clamp(0px, calc((100vw - 342px) / 18), 8px) !important;
   padding: var(--journey-dock-padding) !important; width: 100% !important; height: auto !important;
   min-height: var(--journey-dock-height) !important;
-  border-radius: 24px !important; border: 1px solid color-mix(in srgb,var(--journey-rule) 80%,transparent) !important;
+  border-radius: 22px !important; border: 1px solid var(--journey-rule) !important;
   background: var(--journey-surface) !important;
   box-shadow: 0 6px 24px #152f3b18 !important;
 }
@@ -508,7 +498,7 @@
 :root[data-app-theme] :is(.text-\[9px\], .text-\[10px\], .text-\[11px\]) { font-size: 12px !important; }
 @media (hover:hover) {
   .journey-quick-links button:hover, .journey-icon-button:hover, .journey-text-action:hover { background: var(--journey-tint); border-radius: 8px; }
-  .journey-trip-menu button:hover, .journey-more-sheet nav button:hover { background: var(--journey-tint); }
+  .journey-more-sheet nav button:hover { background: var(--journey-tint); }
   .journey-game-card:not(:disabled):hover { transform: translateY(-2px); }
 }
 @media (prefers-reduced-motion:reduce) {
@@ -519,8 +509,8 @@
   .journey-topbar { padding-inline: 16px; gap: 8px; }
   .journey-topbar-brand { font-size: 13px; gap: 7px; }
   .journey-topbar-brand svg { width: 28px; height: 28px; }
-  .journey-trip-trigger { max-width: 132px; font-size: 12px; }
-  .journey-sync-slot { display: none; }
+  html:root[data-app-theme] .journey-shell .journey-topbar { gap: 6px; padding-inline: 10px; }
+  html:root[data-app-theme] .journey-shell .journey-topbar-actions { gap: 4px; }
   .journey-cover img { height: 185px; }
   .journey-day { flex-basis: 60px; }
   .journey-planner-cover img { height: 130px; }
@@ -536,7 +526,6 @@
   :root[data-app-theme] .journey-mobile-nav { --journey-dock-columns: 7; }
   .journey-topbar { padding: 22px 32px; min-height: 86px; }
   .journey-page-title { display: block; }
-  .journey-topbar-actions .journey-trip-trigger { max-width: 280px; font-size: 14px; }
   .journey-hero-heading { justify-content: space-between; }
   .journey-hero-heading h2 { max-width: 760px; font-size: 40px; }
   .journey-hero-heading p { font-size: 14px; }
@@ -588,22 +577,30 @@ html:root[data-app-theme] .journey-shell .journey-topbar { gap: 12px; min-height
 .journey-topbar-brand { flex: 0 0 auto; }
 .journey-topbar-actions { flex: 1 1 auto; justify-content: flex-end; }
 .journey-topbar-actions .journey-trip-switch { flex: 0 1 auto; }
-.journey-topbar-actions .journey-trip-trigger { max-width: 100%; }
-.journey-sync-slot { flex: 0 0 32px; }
-.journey-sync-slot .sync-status-indicator { min-width: 32px !important; width: 32px !important; min-height: 44px !important; padding: 0 !important; border: 0 !important; background: transparent !important; box-shadow: none !important; justify-content: center; }
+.journey-sync-slot { flex: 0 0 44px; }
+.journey-sync-slot .sync-status-indicator { min-width: 44px !important; width: 44px !important; min-height: 44px !important; padding: 0 !important; border: 0 !important; background: transparent !important; box-shadow: none !important; justify-content: center; }
 .journey-sync-slot .sync-status-indicator > span { display: none; }
-.journey-sync-slot .sync-status-indicator > b { position: absolute; font-size: 11px; top: 0; right: -4px; }
+.journey-sync-slot .sync-status-indicator > b {
+  position: absolute; top: -2px; right: -2px; font-size: 11px; font-variant-numeric: tabular-nums;
+  color: var(--journey-on-accent); background: var(--journey-accent);
+}
+.journey-sync-slot .sync-status-indicator.danger > b { background: var(--journey-danger); color: var(--journey-surface); }
+.journey-shell .journey-sync-slot button.sync-status-indicator { border-radius: 14px; }
+.journey-shell .journey-sync-slot .sync-status-indicator > svg { width: 20px; height: 20px; }
+.journey-shell .journey-sync-slot .sync-status-indicator:not(.danger) { color: var(--journey-ink); }
+.journey-shell .journey-sync-slot .sync-status-indicator.danger { color: var(--journey-danger); }
 html:root[data-app-theme] .journey-shell .journey-mobile-nav { background: var(--journey-surface) !important; overflow: visible; }
 html:root[data-app-theme] .journey-shell .journey-mobile-nav > button { font: 600 var(--journey-dock-label-size)/1.2 var(--journey-font) !important; color: var(--journey-muted) !important; border-radius: 16px !important; min-height: var(--journey-dock-item-height) !important; background: transparent !important; gap: 3px !important; padding: 4px 1px !important; white-space: nowrap; }
 html:root[data-app-theme] .journey-shell .journey-mobile-nav > button.active:not(.journey-dock-center) {
   color: var(--journey-accent) !important;
   background: color-mix(in srgb, var(--journey-accent) 13%, transparent) !important;
-  box-shadow: inset 0 -2.5px 0 var(--journey-accent) !important;
+  box-shadow: none !important;
+  font-weight: 750 !important;
 }
 html:root[data-app-theme] .journey-shell .journey-mobile-nav > button.journey-dock-center {
-  background: color-mix(in srgb, var(--journey-accent) 11%, var(--journey-surface)) !important;
+  background: transparent !important;
   color: var(--journey-ink) !important;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--journey-accent) 28%, transparent) !important;
+  box-shadow: none !important;
 }
 html:root[data-app-theme] .journey-shell .journey-mobile-nav > button.journey-dock-center.active {
   background: var(--journey-accent) !important;
@@ -615,7 +612,7 @@ html:root[data-app-theme] .journey-shell .journey-mobile-nav > button::after,
 html:root[data-app-theme] .journey-shell .journey-mobile-nav::after { display: none !important; }
 html:root[data-app-theme] .journey-shell .journey-mobile-nav > button svg { width: var(--journey-dock-icon-size) !important; height: var(--journey-dock-icon-size) !important; flex: none; }
 html:root[data-app-theme] .journey-shell .journey-mobile-nav > button svg:not(.theme-tab-ico) { color: inherit !important; stroke-width: 1.8 !important; }
-html:root[data-app-theme] .journey-shell .journey-mobile-nav > button.journey-dock-center svg { width: calc(var(--journey-dock-icon-size) + 2px) !important; height: calc(var(--journey-dock-icon-size) + 2px) !important; }
+html:root[data-app-theme] .journey-shell .journey-mobile-nav > button.journey-dock-center svg { width: calc(var(--journey-dock-icon-size) + 2px) !important; height: calc(var(--journey-dock-icon-size) + 2px) !important; color: var(--journey-accent); }
 html:root[data-app-theme] .journey-shell .journey-mobile-nav > button span { font: inherit !important; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 html:root[data-app-theme] .journey-shell .journey-itinerary-heading { align-items: flex-start; }
 .journey-itinerary-heading > div:first-child { min-width: 0; flex: 1; }
@@ -791,7 +788,7 @@ html:root[data-app-theme] .journey-shell .timeline-time > span { display: block;
 html:root[data-app-theme] .journey-shell .timeline-title { font-size: 17px !important; font-weight: 600 !important; }
 html:root[data-app-theme] .journey-shell .timeline-main { font-weight: 400 !important; }
 html:root[data-app-theme] .journey-shell .timeline-main small { font-weight: 400 !important; }
-html:root[data-app-theme] .journey-shell .journey-mobile-nav > button { box-shadow: none !important; border: 0 !important; }
+
 html:root[data-app-theme] .journey-shell .journey-day { min-height: 80px; gap: 0; }
 html:root[data-app-theme] .journey-shell .journey-day-region { display: none; }
 html:root[data-app-theme] .journey-shell .journey-topbar { min-height: 64px !important; padding-block: 10px; }
@@ -976,7 +973,6 @@ html:root[data-app-theme] .journey-shell .scan-visa-row { display: contents; }
   .journey-shell .journey-quick-links button { gap: 6px; padding-block: 10px; min-height: 68px; }
   .journey-shell .journey-next-head { gap: 10px; }
   .journey-shell .journey-next-head button { flex: none; }
-  .journey-shell .journey-trip-trigger { font-size: 13px; }
   .journey-shell .journey-day :is(small, span) { font-size: 12px; }
 }
 

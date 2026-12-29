@@ -21,10 +21,7 @@ export function TripManagerSection({ ctx, scope, openTripDraft }: {
     <AccordionCard id="settings-trip" eyebrow="旅程" title="旅程管理器" defaultOpen={false}
       meta={<span className="pill">{trips.length} 個旅程</span>}>
       <TripManager state={state} scope={scope} trips={trips} current={currentTrip} currencies={SUPPORTED_CURRENCIES}
-        select={id => {
-          const patch = switchTrip({ ...state, trips }, id);
-          if (patch) updateState(patch);
-        }}
+        select={id => updateState(current => switchTrip(current, id))}
         create={data => {
           const trip = createTripProfile(data);
           setState(prev => migrateAppState({ ...prev, ...insertTrip(prev, trip) }));

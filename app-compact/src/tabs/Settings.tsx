@@ -1,3 +1,4 @@
+import type { SettingsUpdate } from '../lib/useAppState';
 import { applyReview } from '../../../contracts/trip-review';
 import { useTripReview } from '../../../contracts/ui/useTripReview';
 import type { ExitAction } from '../../../contracts/account-exit';
@@ -66,7 +67,7 @@ export function Settings({
   supabaseAuth: Pick<ReturnType<typeof useSupabaseAuth>, 'session'>;
   state: AppState;
   setState: Dispatch<SetStateAction<AppState>>;
-  updateState: (patch: Partial<AppState>) => void;
+  updateState: (change: SettingsUpdate) => void;
   onReset: () => void;
   syncState?: SyncEngineState;
   initialSection?: string; onSectionOpened?: () => void;

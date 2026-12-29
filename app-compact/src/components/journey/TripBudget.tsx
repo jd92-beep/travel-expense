@@ -79,8 +79,9 @@ function Edit({ model, state, setState, identity }: EditorProps & { identity: st
     requestAnimationFrame(() => opener.current?.focus({ preventScroll: true }));
   }
   if (text === null) return <button className="pocket-action" type="button" ref={opener}
+    aria-label={budget.original ? '編輯預算' : '設定預算'}
     onClick={() => setText(budget.budget ? String(budget.budget) : '')}>
-    <Pencil size={16} aria-hidden="true" />{budget.original ? '編輯預算' : '設定預算'}
+    <Pencil size={16} aria-hidden="true" /><span>{budget.original ? '編輯' : '設定'}<span className="pocket-label-extra">預算</span></span>
   </button>;
   const { error, value } = budgetEntry(text, state, primary, currency, budget.original);
   return <form className="pocket-form" aria-label="編輯旅程預算" onKeyDown={event => {
