@@ -667,3 +667,5 @@ test('Cold open does not replay exhausted writes or version conflicts, and keeps
 });
 
 require('../../scripts/portable-smoke.cjs').restoreScenario(test, expect, APP_URL + '#settings', setAccordion);
+
+require('../../scripts/trip-lifecycle-smoke.cjs').tripLifecycle(test, expect, APP_ORIGIN + '/travel-expense/react/#settings', setAccordion);

@@ -17,6 +17,13 @@ export function currencyOfTrip(trip: Trip | undefined, fallback = 'JPY'): string
 
 // An open trip form must not overwrite a newer cloud edit or a changed role.
 // Legacy rows can change a budget without a version bump.
-export function tripEditKey(trip: Trip & { id: string; version?: number; updatedAt?: number; budget?: number; sharing?: { role?: string } }) {
-  return JSON.stringify([trip.id, trip.version, trip.updatedAt, trip.budget, currencyOfTrip(trip), trip.sharing?.role]);
+export function tripEditKey(trip: Trip & {
+  id: string; version?: number; updatedAt?: number; budget?: number; sharing?: { role?: string };
+  name?: string; destinationSummary?: string; startDate?: string; endDate?: string;
+  archived?: boolean; supabaseId?: string; itineraryVersion?: number;
+}) {
+  return JSON.stringify([
+    trip.id, trip.version, trip.updatedAt, trip.budget, currencyOfTrip(trip), trip.sharing?.role,
+    trip.name, trip.destinationSummary, trip.startDate, trip.endDate, !!trip.archived, trip.supabaseId, trip.itineraryVersion,
+  ]);
 }

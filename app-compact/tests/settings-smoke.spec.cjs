@@ -1844,3 +1844,5 @@ test('Desktop exchange confirmation supports fractional fixed rates and keyboard
 });
 
 require('../../scripts/portable-smoke.cjs').restoreScenario(test, expect, APP_ORIGIN + '/travel-expense/compact/#settings', setAccordion);
+
+require('../../scripts/trip-lifecycle-smoke.cjs').tripLifecycle(test, expect, APP_ORIGIN + '/travel-expense/compact/#settings', setAccordion);

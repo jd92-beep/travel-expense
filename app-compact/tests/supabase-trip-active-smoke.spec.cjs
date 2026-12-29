@@ -256,7 +256,15 @@ test('Supabase receipt archive is scoped to the deleted receipt trip when Source
         },
       ],
       receipts: [],
+      deletedTripIds: ['legacy_gone'],
       syncQueue: [{
+        // A pre-upgrade bulk removal had enough identifiers to delete a
+        // cloud receipt even after its trip was only hidden from this device.
+        id: 'legacy-bulk', type: 'delete-receipt', entityId: 'legacy-row', op: 'delete',
+        status: 'queued', attempts: 0, createdAt: now, updatedAt: now,
+        payload: { tripId: 'legacy_gone', tripSupabaseId: newTripUuid,
+          supabaseId: '30000000-0000-4000-8000-000000000008', sourceId: 'shared_source', version: 2 },
+      }, {
         id: 'sync_delete_shared_source',
         type: 'delete-receipt',
         entityId: 'receipt_deleted_from_trip_a',
@@ -279,6 +287,11 @@ test('Supabase receipt archive is scoped to the deleted receipt trip when Source
   await expect(page.getByRole('banner', { name: '紀錄中心' })).toBeVisible();
 
   await expect.poll(() => receiptDeletes.length, { timeout: 10000 }).toBe(1);
+  await expect.poll(async () => page.evaluate(id => {
+    const current = JSON.parse(localStorage.getItem('boss-japan-tracker:state:supabase:' + id));
+    return current.syncQueue.find(item => item.id === 'legacy-bulk')?.error;
+  }, userId)).toContain('已攔截');
+  expect(receiptDeletes).toHaveLength(1);
   expect(receiptLookups[0]).toContain(`owner_id=eq.${userId}`);
   expect(receiptLookups[0]).toContain('source_id=eq.shared_source');
   expect(receiptLookups[0]).not.toContain('source_id=eq.trip_a%3A%3Ashared_source');

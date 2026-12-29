@@ -1,3 +1,4 @@
+import { switchTrip } from '../../../contracts/trip-selection';
 import { mergeInviteDrafts } from '../../../contracts/guide-delivery';
 import { mergeLedgerReceipts } from '../../../contracts/ledger-merge';
 export { rawReceiptSourceId } from '../../../contracts/ledger-merge';
@@ -57,7 +58,7 @@ export function filterSupersededTripQueue(
       .filter((remote) => tripItineraryVersion(remote) > tripItineraryVersion(localById.get(remote.id)))
       .map((remote) => remote.id),
   );
-  return queue.filter((item) => item.type !== 'trip' || !!item.payload?.guideParty || item.status === 'error' || item.status === 'failed' || !superseded.has(item.entityId));
+  return queue.filter((item) => item.type !== 'trip' || !!item.payload?.guideParty || item.payload?.archiveFrom !== undefined || item.status === 'error' || item.status === 'failed' || !superseded.has(item.entityId));
 }
 
 function mergeTripItinerary(
@@ -95,7 +96,7 @@ export function isReceiptTombstoned(
   const deletedSourceIds = state.notionDeletedSourceIds || [];
   const sourceId = receipt.sourceId || receipt.id;
   const canonicalDeleteWins = canonicalTombstoneWins(state.receiptTombstones, receipt);
-  const hasMultipleTrips = Array.isArray(state.trips) && state.trips.filter((trip) => !trip.archived).length > 1;
+  const hasMultipleTrips = Array.isArray(state.trips) && state.trips.length > 1;
   const rawLegacyMatchAllowed = !hasMultipleTrips || !receipt.tripId;
   return !!(
     canonicalDeleteWins
@@ -123,12 +124,24 @@ export function mergePulledReceipts(state: AppState, pulledReceipts: Receipt[]):
 export function mergePulledTrips(state: AppState, pulledTrips: TripProfile[]) {
   const fallbackTrips = state.trips?.length ? state.trips : (pulledTrips.length ? [activeTrip(state)] : []);
   const byId = new Map(fallbackTrips.map((trip) => [trip.id, trip]));
-  let activeTripId = state.activeTripId;
+  const activeTripId = state.activeTripId;
+  const pendingStatus = new Set(state.syncQueue?.filter(q =>
+    q.type === 'trip' && q.status !== 'synced' && q.payload?.archiveFrom !== undefined).map(q => q.entityId));
   const deletedTripIds = new Set(state.deletedTripIds || []);
   for (const incoming of pulledTrips) {
     const remoteTrip = mergeInviteDrafts(byId.get(incoming.id), incoming);
     if (deletedTripIds.has(remoteTrip.id)) continue;
     const localTrip = byId.get(remoteTrip.id);
+    if (localTrip && pendingStatus.has(localTrip.id)) {
+      // The queue stores references, not draft content. Keep the edit and its
+      // base version (even after a 40001), but always accept role revocation.
+      byId.set(localTrip.id, {
+        ...localTrip, sharing: remoteTrip.sharing || localTrip.sharing,
+        supabaseId: remoteTrip.supabaseId || localTrip.supabaseId,
+        notionPageId: remoteTrip.notionPageId || localTrip.notionPageId,
+      });
+      continue;
+    }
     const remoteUpdated = tripUpdatedAt(remoteTrip);
     const localUpdated = localTrip ? tripUpdatedAt(localTrip) : 0;
     const remoteItineraryVersion = tripItineraryVersion(remoteTrip);
@@ -183,7 +196,11 @@ export function mergePulledData(
 ): AppState {
   const { trips, activeTripId } = mergePulledTrips(state, pulledTrips);
   const receiptTombstones = mergeReceiptTombstones(state, pulledReceipts, pulledTombstones);
-  const baseState = { ...state, trips, activeTripId, receiptTombstones };
+  // Another member can archive the active trip. Move the whole set of
+  // editable mirrors, not just the ID; keep every archived expense scoped.
+  const fallback = trips.some(t => t.id === activeTripId && t.archived) && trips.find(t => !t.archived);
+  const selected = fallback ? switchTrip({ ...state, trips }, fallback.id) : null;
+  const baseState = { ...state, trips, activeTripId, receiptTombstones, ...selected };
   return {
     ...baseState,
     receipts: mergePulledReceipts(baseState, pulledReceipts)

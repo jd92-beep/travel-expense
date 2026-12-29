@@ -5,14 +5,14 @@ import { TripSharing } from '../../../contracts/ui/TripSharing';
 import { sharingLabel } from '../../../contracts/trip-sharing';
 import { afterLeavingTrip } from '../../../contracts/ledger-access';
 import { withTimeout } from '../../../contracts/ledger-request';
+import { canonicalizeItineraryRange } from '../domain/trip/itineraryContract';
+import { discardLocalTrip } from '../../../contracts/trip-lifecycle';
+import { editTrip } from '../../../contracts/trip-management';
+import { TripManager } from '../../../contracts/ui/TripManager';
 import { insertTrip } from '../../../contracts/trip-selection';
-import { calendarEntry, localDate } from '../../../contracts/trip-draft';
 import { PasswordUpdate } from '../../../contracts/ui/PasswordUpdate';
 import { Eye as ShowPassword, EyeOff as HidePassword } from 'lucide-react';
 import { switchTrip } from '../../../contracts/trip-selection';
-import { BudgetFields } from '../../../contracts/ui/BudgetFields';
-import { amountEntry } from '../../../contracts/repayment';
-import { tripEditKey } from '../../../contracts/trip-currency';
 import { currencyOfTrip } from '../../../contracts/trip-currency';
 import { moneyText, newMemberWeight } from '../../../contracts/ledger-money';
 import { refersToPerson } from '../../../contracts/settlement';
@@ -57,7 +57,6 @@ import {
   type ReactMappingDiagnostics,
 } from '../lib/notion';
 import { canUseNotionMirror, configuredNotionDatabaseId, hasUserScopedNotionDatabase, notionMirrorGuardMessage } from '../lib/notionAccess';
-import { receiptSourceTombstoneKey } from '../lib/syncMerge';
 import type { AppState, Person, Receipt, SyncEngineState, SyncQueueItem, TripDraft, TripProfile } from '../lib/types';
 import { clearCredentialSession, saveState, stripPortableBackupState } from '../lib/storage';
 import { createSupabaseTripInvite, inviteLinkForToken, leaveSupabaseTrip, removeSupabaseTripMember, revokeSupabaseTripInvite, updateSupabaseTripMemberRole, type useSupabaseAuth } from '../lib/supabase';
@@ -147,7 +146,7 @@ export function Settings({
   const [personalNotionStatus, setPersonalNotionStatus] = useState<PersonalNotionStatus | null>(null);
   const [schemaDiag, setSchemaDiag] = useState<Array<{ name: string; type: string; mapped: string | null }> | null>(null);
   const [mappingDiag, setMappingDiag] = useState<ReactMappingDiagnostics | null>(null);
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+
   const sharingSession = supabaseAuth.session;
 
   const handleSupabaseSignOut = async () => {
@@ -189,66 +188,6 @@ export function Settings({
   const syncConfidence = syncConfidenceTone(syncState, cloudSyncAvailable);
   const syncConfidenceLabel = syncConfidence === 'ok' ? 'Ready' : syncConfidence === 'danger' ? 'Needs attention' : 'Watch';
   const buildLabel = `v${APP_VERSION} · ${import.meta.env.MODE} · React ${reactVersion}`;
-
-  // Local state for Trip Manager
-  const [managerTripId, setManagerTripId] = useState(currentTrip.id);
-  const managedTrip = trips.find(t => t.id === managerTripId) || currentTrip;
-
-  const mgrDirtyRef = useRef(false);
-  const [mgrName, setMgrName] = useState(managedTrip.name);
-  const [mgrDest, setMgrDest] = useState(managedTrip.destinationSummary || '');
-  const [mgrStart, setMgrStart] = useState(managedTrip.startDate || '');
-  const [mgrEnd, setMgrEnd] = useState(managedTrip.endDate || '');
-  const [mgrBudget, setMgrBudget] = useState(String(managedTrip.budget || 0));
-  const [mgrCurrency, setMgrCurrency] = useState(currencyOfTrip(managedTrip, 'JPY'));
-  const [mgrArchived, setMgrArchived] = useState(!!managedTrip.archived);
-  const managedTripVersionKey = tripEditKey(managedTrip);
-  const [draftBase, setDraftBase] = useState(managedTripVersionKey);
-  const readOnlyTrip = managedTrip.sharing?.role === 'viewer' || managedTrip.id !== managerTripId;
-  const staleTrip = managedTripVersionKey !== draftBase;
-  const [newManagedTripName, setNewManagedTripName] = useState('');
-  const [newManagedTripDest, setNewManagedTripDest] = useState('');
-  const [newManagedTripStart, setNewManagedTripStart] = useState('');
-  const [newManagedTripEnd, setNewManagedTripEnd] = useState('');
-  const [newManagedTripBudget, setNewManagedTripBudget] = useState('');
-  const [newManagedTripCurrency, setNewManagedTripCurrency] = useState('JPY');
-
-  // Sync state values when managed trip changes
-  const handleSelectManagedTrip = (tripId: string) => {
-    const target = trips.find(t => t.id === tripId);
-    if (!target) return;
-    mgrDirtyRef.current = false;
-    setDraftBase(tripEditKey(target));
-    setManagerTripId(tripId);
-    setMgrName(target.name);
-    setMgrDest(target.destinationSummary || '');
-    setMgrStart(target.startDate || '');
-    setMgrEnd(target.endDate || '');
-    setMgrBudget(String(target.budget || 0));
-    setMgrCurrency(currencyOfTrip(target, 'JPY'));
-    setMgrArchived(!!target.archived);
-  };
-
-  // Keep managed trip in sync when active trip changes
-  useEffect(() => {
-    if (!mgrDirtyRef.current) handleSelectManagedTrip(currentTrip.id);
-  }, [currentTrip.id]);
-
-  // Keep form fields updated if the underlying trip in the list is updated
-  useEffect(() => {
-    if (mgrDirtyRef.current) return;
-    const target = trips.find(t => t.id === managerTripId);
-    if (target) {
-      setDraftBase(tripEditKey(target));
-      setMgrName(target.name);
-      setMgrDest(target.destinationSummary || '');
-      setMgrStart(target.startDate || '');
-      setMgrEnd(target.endDate || '');
-      setMgrBudget(String(target.budget || 0));
-      setMgrCurrency(currencyOfTrip(target, 'JPY'));
-      setMgrArchived(!!target.archived);
-    }
-  }, [managerTripId, managedTripVersionKey]);
 
   useEffect(() => {
     setPersonalNotionDb(state.notionDb || '');
@@ -581,17 +520,6 @@ export function Settings({
     });
   }
 
-  function selectTrip(tripId: string) {
-    const trip = trips.find((item) => item.id === tripId);
-    if (!trip) return;
-    if (trip.archived) {
-      setStatus('呢個旅程已封存；請先改回「進行中」並儲存，然後再切換為 active。');
-      return;
-    }
-    const selection = switchTrip({ ...state, trips }, tripId);
-    if (selection) updateState(selection);
-  }
-
   function applyTripDraft(draft: TripDraft) {
     setState((prev) => {
       const prevTrips = prev.trips?.length ? prev.trips : [activeTrip(prev)];
@@ -627,291 +555,6 @@ export function Settings({
     });
     setTripDraft(null);
     setStatus(`已套用旅程：${draft.trip.name}`);
-  }
-
-  function toggleArchiveTrip(trip: TripProfile) {
-    setState((prev) => {
-      const prevTrips = prev.trips?.length ? prev.trips : [activeTrip(prev)];
-      const willArchive = !trip.archived;
-      if (willArchive && prevTrips.filter((item) => item.id !== trip.id && !item.archived).length === 0) {
-        setStatus('最少要保留一個未封存旅程');
-        return prev;
-      }
-      const updated = prevTrips.map((item) => item.id === trip.id ? { ...item, archived: willArchive, active: false, updatedAt: Date.now() } : item);
-      const nextActive = willArchive
-        ? updated.find((item) => !item.archived && item.id === prev.activeTripId) || updated.find((item) => !item.archived)
-        : updated.find((item) => item.id === trip.id);
-      const tripsNext = updated.map((item) => ({ ...item, active: item.id === nextActive?.id }));
-      if (!nextActive) return { ...prev, trips: tripsNext };
-      return {
-        ...prev,
-        trips: tripsNext,
-        ...peopleForSwitch(prev, nextActive.id),
-        activeTripId: nextActive.id,
-        tripName: nextActive.name,
-        tripDateRange: { start: nextActive.startDate, end: nextActive.endDate },
-        tripCurrency: currencyOfTrip(nextActive, prev.tripCurrency),
-        budget: nextActive.budget ?? 0,
-        customItinerary: nextActive.itinerary,
-      };
-    });
-  }
-
-  function updateCurrentTrip(patch: Partial<TripProfile>) {
-    const nextTrip = { ...currentTrip, ...patch, version: currentTrip.version + 1, updatedAt: Date.now() };
-    updateState({
-      trips: trips.map((trip) => trip.id === currentTrip.id ? nextTrip : trip),
-      tripName: nextTrip.name,
-      tripDateRange: { start: nextTrip.startDate, end: nextTrip.endDate },
-      tripCurrency: currencyOfTrip(nextTrip, state.tripCurrency),
-      customItinerary: nextTrip.itinerary,
-    });
-  }
-
-  function handleSaveManagedTrip() {
-    const target = trips.find(t => t.id === managerTripId);
-    if (!target || readOnlyTrip || staleTrip) return;
-    if (mgrStart && mgrEnd && mgrEnd < mgrStart) {
-      setStatus('結束日期唔可以早過開始日期');
-      return;
-    }
-
-    if (mgrArchived) {
-      const activeTripsLeft = trips.filter(t => !t.archived && t.id !== managerTripId);
-      if (activeTripsLeft.length === 0) {
-        setStatus('⚠️ 最少要保留一個未封存旅程，唔可以封存呢個唯一嘅 active 旅程！');
-        return;
-      }
-    }
-
-    const nextBudget = amountEntry(mgrBudget, mgrCurrency);
-    if (nextBudget === null) {
-      setStatus('請輸入有效的 ' + mgrCurrency + ' 預算，或輸入 0 移除預算。');
-      return;
-    }
-    const nextTrip: TripProfile = {
-      ...target,
-      name: mgrName.trim() || target.name,
-      destinationSummary: mgrDest.trim() || target.destinationSummary || '',
-      startDate: mgrStart || target.startDate,
-      endDate: mgrEnd || target.endDate,
-      budget: nextBudget,
-      currencies: Array.from(new Set(['HKD', mgrCurrency, ...(target.currencies || [])])),
-      intelligence: normalizeTripIntelligence({ ...target.intelligence, primaryCurrency: mgrCurrency, source: 'manual', updatedAt: Date.now() },
-        mgrDest.trim() || target.destinationSummary, mgrCurrency, target.timezones?.[0]),
-      archived: mgrArchived,
-      version: target.version + 1,
-      updatedAt: Date.now(),
-    };
-
-    setState((prev) => {
-      const prevTrips = prev.trips?.length ? prev.trips : [activeTrip(prev)];
-      const latest = prevTrips.find(t => t.id === managerTripId);
-      if (!latest || latest.sharing?.role === 'viewer' || tripEditKey(latest) !== draftBase) return prev;
-      const updatedTrips = prevTrips.map((t) => t.id === managerTripId ? nextTrip : t);
-      
-      const isActive = managerTripId === prev.activeTripId;
-      const patch: Partial<AppState> = {
-        trips: updatedTrips,
-      };
-
-      if (isActive) {
-        patch.tripName = nextTrip.name;
-        patch.tripDateRange = { start: nextTrip.startDate, end: nextTrip.endDate };
-        patch.tripCurrency = mgrCurrency;
-        patch.budget = nextBudget;
-      }
-
-      // 如果封存了當前的 active trip，且還有其他非封存 trip，就切換過去
-      if (isActive && mgrArchived) {
-        const nextActive = updatedTrips.find((t) => !t.archived && t.id !== managerTripId) || updatedTrips.find((t) => !t.archived);
-        if (nextActive) {
-          patch.activeTripId = nextActive.id;
-          patch.tripName = nextActive.name;
-          patch.tripDateRange = { start: nextActive.startDate, end: nextActive.endDate };
-          patch.tripCurrency = currencyOfTrip(nextActive, prev.tripCurrency);
-          patch.budget = nextActive.budget || 0;
-          patch.customItinerary = nextActive.itinerary;
-          patch.trips = updatedTrips.map((t) => ({ ...t, active: t.id === nextActive.id }));
-        }
-      }
-
-      const nextSyncQueue = [
-        ...(prev.syncQueue || []),
-        {
-          id: `sync_${Date.now()}_${Math.random().toString(16).slice(2)}`,
-          type: 'trip' as const,
-          entityId: managerTripId,
-          op: 'update' as const,
-          status: 'queued' as const,
-          attempts: 0,
-          createdAt: Date.now(),
-          updatedAt: Date.now(),
-          payload: {
-            sourceId: nextTrip.sourceId || `trip_${nextTrip.id}`,
-            updatedAt: nextTrip.updatedAt,
-          },
-        }
-      ];
-
-      patch.syncQueue = nextSyncQueue;
-
-      return migrateAppState({
-        ...prev,
-        ...patch,
-      });
-    });
-
-    mgrDirtyRef.current = false;
-    setStatus('已更新「' + nextTrip.name + '」，等候同步。');
-  }
-
-  function handleDeleteManagedTrip() {
-    const target = trips.find(t => t.id === managerTripId);
-    if (!target) return;
-    if (target.sharing && !['owner', 'admin'].includes(target.sharing.role)) {
-      setShowDeleteConfirm(false);
-      setStatus('只有擁有者或管理員可刪除共享旅程。');
-      return;
-    }
-
-    const remainingTrips = trips.filter(t => t.id !== managerTripId);
-    if (remainingTrips.length === 0) {
-      setStatus('⚠️ 最少要保留一個旅程，唔可以刪除唯一嘅旅程！');
-      setShowDeleteConfirm(false);
-      return;
-    }
-
-    setState((prev) => {
-      const updatedTrips = (prev.trips || []).filter((t) => t.id !== managerTripId);
-      const deletedReceipts = (prev.receipts || []).filter((r) => r.tripId === managerTripId);
-      const remainingReceipts = (prev.receipts || []).filter((r) => r.tripId !== managerTripId);
-
-      const isActive = managerTripId === prev.activeTripId;
-      const patch: Partial<AppState> = {
-        trips: updatedTrips,
-        receipts: remainingReceipts,
-        deletedTripIds: Array.from(new Set([...(prev.deletedTripIds || []), managerTripId])),
-      };
-
-      if (isActive) {
-        const nextActive = updatedTrips.find((t) => !t.archived) || updatedTrips[0];
-        if (nextActive) {
-          patch.activeTripId = nextActive.id;
-          patch.tripName = nextActive.name;
-          patch.tripDateRange = { start: nextActive.startDate, end: nextActive.endDate };
-          patch.tripCurrency = currencyOfTrip(nextActive, prev.tripCurrency);
-          patch.budget = nextActive.budget || 0;
-          patch.customItinerary = nextActive.itinerary;
-          patch.trips = updatedTrips.map((t) => ({ ...t, active: t.id === nextActive.id }));
-        }
-      }
-
-      const removedIds = new Set(deletedReceipts.map(receipt => receipt.id));
-      const currentQueue = (prev.syncQueue || []).filter(item =>
-        !(item.type === 'trip' && item.entityId === managerTripId)
-        && !(item.type === 'receipt' && removedIds.has(item.entityId)));
-      patch.receiptTombstones = {
-        ...(prev.receiptTombstones || {}),
-        ...Object.fromEntries(deletedReceipts.map((receipt) => {
-          const sourceId = receipt.sourceId || receipt.id;
-          const key = receiptSourceTombstoneKey(receipt);
-          return [key, {
-            supabaseId: receipt.supabaseId || receipt.id,
-            sourceId,
-            tripId: receipt.tripId || managerTripId,
-            version: Math.max(1, Number(receipt.version) || 1),
-            syncRevision: Math.max(0, Number(receipt.syncRevision) || 0),
-            deletedAt: Date.now(),
-            pending: true,
-          }];
-        })),
-      };
-      const deleteQueueItems = deletedReceipts.map((r) => ({
-        id: `sync_${Date.now()}_${Math.random().toString(16).slice(2)}`,
-        type: 'delete-receipt' as const,
-        entityId: r.id,
-        op: 'delete' as const,
-        status: 'queued' as const,
-        attempts: 0,
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-        payload: {
-          notionPageId: r.notionPageId,
-          supabaseId: r.supabaseId,
-          tripId: r.tripId,
-          tripSupabaseId: target.supabaseId,
-          sourceId: r.sourceId || r.id,
-          tombstoneKey: receiptSourceTombstoneKey(r),
-          version: r.version,
-          syncRevision: r.syncRevision,
-          updatedAt: r.updatedAt,
-        },
-      }));
-
-      patch.syncQueue = [...currentQueue, ...deleteQueueItems];
-
-      return migrateAppState({
-        ...prev,
-        ...patch,
-      });
-    });
-
-    const nextSelectable = remainingTrips.find((t) => !t.archived) || remainingTrips[0];
-    if (nextSelectable) {
-      handleSelectManagedTrip(nextSelectable.id);
-    }
-
-    setShowDeleteConfirm(false);
-    setStatus(`已從本機移除「${target.name}」，相關開支已排隊同步刪除。`);
-  }
-
-  function createManagedTrip() {
-    const name = newManagedTripName.trim();
-    if (!name) {
-      setStatus('請先輸入新旅程名稱');
-      return;
-    }
-    const start = newManagedTripStart || localDate();
-    const end = newManagedTripEnd || start;
-    const calendar = calendarEntry(start, end);
-    if (calendar.error) {
-      setStatus(calendar.error);
-      return;
-    }
-    const budget = newManagedTripBudget.trim() ? amountEntry(newManagedTripBudget, newManagedTripCurrency) : 0;
-    if (budget == null) {
-      setStatus('請輸入正確的 ' + newManagedTripCurrency + ' 預算，或留空稍後設定。');
-      return;
-    }
-    const now = Date.now();
-    const newTrip = createTripProfile({
-      name,
-      destinationSummary: newManagedTripDest || name,
-      startDate: start,
-      endDate: end,
-      budget,
-      currency: newManagedTripCurrency,
-      now,
-    });
-    setState(prev => migrateAppState({ ...prev, ...insertTrip(prev, newTrip) }));
-    mgrDirtyRef.current = false;
-    setDraftBase(tripEditKey(newTrip));
-    setManagerTripId(newTrip.id);
-    setMgrName(newTrip.name);
-    setMgrDest(newTrip.destinationSummary || '');
-    setMgrStart(newTrip.startDate || '');
-    setMgrEnd(newTrip.endDate || '');
-    setMgrBudget(String(newTrip.budget || 0));
-    setMgrCurrency(currencyOfTrip(newTrip, 'JPY'));
-    setMgrArchived(false);
-    setNewManagedTripName('');
-    setNewManagedTripDest('');
-    setNewManagedTripStart('');
-    setNewManagedTripEnd('');
-    setNewManagedTripBudget('');
-    setNewManagedTripCurrency('JPY');
-    setStatus(`已建立並切換到新旅程：${newTrip.name}`);
   }
 
   function safeBackupState() {
@@ -1081,156 +724,33 @@ export function Settings({
         )}
       </GlassCard>
 
-      <AccordionCard id="settings-trip" eyebrow="Trip Manager" title="旅程管理器 🏯🌸" meta={<span className="pill">v{managedTrip.version}</span>}>
-        <div style={{ marginBottom: '1.5rem', borderBottom: '1px dashed rgba(255,255,255,0.1)', paddingBottom: '1rem' }}>
-          <label style={{ fontWeight: 'bold', display: 'block', marginBottom: '0.5rem' }}>選擇要編輯或管理嘅旅程：</label>
-          <select 
-            value={managerTripId} 
-            onChange={(e) => handleSelectManagedTrip(e.target.value)}
-            style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.15)', background: 'rgba(30,30,40,0.6)', color: '#fff', fontSize: '1rem' }}
-          >
-            {trips.map((trip) => (
-              <option key={trip.id} value={trip.id}>
-                {trip.id === currentTrip.id ? '🌟 [當前 Active] ' : ''}
-                {trip.archived ? '📁 [已封存] ' : ''}
-                {trip.name} ({trip.startDate || '未設定日期'})
-              </option>
-            ))}
-          </select>
-          {managerTripId !== currentTrip.id && (
-            <button 
-              className="secondary" 
-              type="button" 
-              onClick={() => selectTrip(managerTripId)}
-              style={{ marginTop: '0.75rem', width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem' }}
-            >
-              <Sparkles size={16} /> 切換為當前 Active 記帳旅程
-            </button>
-          )}
-        </div>
-
-        <div style={{ marginBottom: '1.5rem', borderBottom: '1px dashed rgba(255,255,255,0.1)', paddingBottom: '1.5rem' }}>
-          <div className="section-head">
-            <h2>建立新旅程</h2>
-            <button className="secondary" type="button" onClick={onReopenGuide}>重新開啟歡迎指南</button>
-          </div>
-          <div className="form-grid">
-            <label>新旅程名
-              <input value={newManagedTripName} onChange={(e) => setNewManagedTripName(e.target.value)} placeholder="例如：首爾 2026" />
-            </label>
-            <label>目的地摘要
-              <input value={newManagedTripDest} onChange={(e) => setNewManagedTripDest(e.target.value)} placeholder="例如：首爾、釜山" />
-            </label>
-          </div>
-          <div className="form-grid">
-            <label>開始日期
-              <input type="date" value={newManagedTripStart} onChange={(e) => setNewManagedTripStart(e.target.value)} />
-            </label>
-            <label>結束日期
-              <input type="date" value={newManagedTripEnd} onChange={(e) => setNewManagedTripEnd(e.target.value)} />
-            </label>
-          </div>
-          <div className="form-grid">
-            <label>預算
-              <input type="text" inputMode="decimal" maxLength={24} value={newManagedTripBudget} onChange={(e) => setNewManagedTripBudget(e.target.value)} placeholder="選填，稍後可設定" />
-            </label>
-            <label>目的地貨幣
-              <select value={newManagedTripCurrency} onChange={(e) => setNewManagedTripCurrency(e.target.value)}>
-                {SUPPORTED_CURRENCIES.map((code) => <option key={code} value={code}>{code}</option>)}
-              </select>
-            </label>
-          </div>
-          <div className="action-row wrap" style={{ marginTop: '0.75rem' }}>
-            <button className="primary" type="button" onClick={createManagedTrip}>
-              <Plus size={18} /> 建立並切換
-            </button>
-          </div>
-        </div>
-
-        {readOnlyTrip && <p role="status">你只能查看此旅程。</p>}
-        {staleTrip && <div role="status">
-          旅程已更新。為免覆蓋新資料，請先保留你的修改，再載入最新版本。
-          <button type="button" className="secondary" onClick={() => handleSelectManagedTrip(managedTrip.id)}>載入最新版本</button>
-        </div>}
-        <fieldset disabled={readOnlyTrip} style={{ minWidth: 0, border: 0, margin: 0, padding: 0, display: 'grid', gap: 12 }}
-          onChangeCapture={() => { mgrDirtyRef.current = true; }}>
-        <div className="form-grid">
-          <label>旅程名
-            <input value={mgrName} onChange={(e) => setMgrName(e.target.value)} placeholder="例如：名古屋 2026" />
-          </label>
-          <label>目的地摘要
-            <input value={mgrDest} onChange={(e) => setMgrDest(e.target.value)} placeholder="例如：名古屋、白川鄉" />
-          </label>
-        </div>
-        <div className="form-grid">
-          <label>開始日期
-            <input type="date" value={mgrStart} onChange={(e) => setMgrStart(e.target.value)} />
-          </label>
-          <label>結束日期
-            <input type="date" value={mgrEnd} onChange={(e) => setMgrEnd(e.target.value)} />
-          </label>
-        </div>
-        <div className="form-grid">
-          <BudgetFields key={draftBase + mgrCurrency} state={state} currency={mgrCurrency}
-          originalCurrency={currencyOfTrip(managedTrip)} original={managedTrip.budget || 0}
-          text={mgrBudget} onChange={value => { mgrDirtyRef.current = true; setMgrBudget(value); }} />
-        </div>
-        <div className="form-grid">
-          <label>目的地貨幣
-            <select value={mgrCurrency} onChange={(e) => setMgrCurrency(e.target.value)}>
-              {SUPPORTED_CURRENCIES.map((code) => <option key={code} value={code}>{code}</option>)}
-            </select>
-          </label>
-          <label>旅程狀態
-            <select value={mgrArchived ? 'archived' : 'active'} onChange={(e) => setMgrArchived(e.target.value === 'archived')}>
-              <option value="active">🟢 進行中 (Active)</option>
-              <option value="archived">📁 已封存 (Archived)</option>
-            </select>
-          </label>
-        </div>
-
-        </fieldset>
-        <div style={{ marginTop: '1.5rem', display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
-          <button 
-            className="primary" 
-            type="button" 
-            disabled={readOnlyTrip || staleTrip || amountEntry(mgrBudget, mgrCurrency) == null} onClick={handleSaveManagedTrip}
-            style={{ flex: 1, minWidth: '150px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', padding: '0.75rem' }}
-          >
-            <CheckCircle2 size={18} /> 儲存旅程修改
-          </button>
-          <button 
-            type="button" 
-            disabled={!!managedTrip.sharing && !['owner', 'admin'].includes(managedTrip.sharing.role)}
-            onClick={() => setShowDeleteConfirm(true)}
-            style={{ 
-              flex: 1, 
-              minWidth: '150px',
-              display: 'flex', 
-              alignItems: 'center', 
-              justifyContent: 'center', 
-              gap: '0.5rem', 
-              padding: '0.75rem',
-              background: 'rgba(239, 68, 68, 0.15)',
-              border: '1px solid rgba(239, 68, 68, 0.3)',
-              borderRadius: '8px',
-              color: '#EF4444',
-              cursor: 'pointer',
-              fontWeight: 700,
-              transition: 'all 0.2s'
-            }}
-            onMouseOver={(e) => {
-              e.currentTarget.style.background = 'rgba(239, 68, 68, 0.25)';
-              e.currentTarget.style.borderColor = '#EF4444';
-            }}
-            onMouseOut={(e) => {
-              e.currentTarget.style.background = 'rgba(239, 68, 68, 0.15)';
-              e.currentTarget.style.borderColor = 'rgba(239, 68, 68, 0.3)';
-            }}
-          >
-            <Trash2 size={18} /> 刪除此旅程與資料
-          </button>
-        </div>
+      <AccordionCard id="settings-trip" eyebrow="Trip Manager" title="旅程管理器" meta={<span className="pill">{trips.length} 個旅程</span>}>
+        <TripManager state={state} scope={storageScope} trips={trips} current={currentTrip} currencies={SUPPORTED_CURRENCIES} expanded
+          select={id => {
+            const patch = switchTrip({ ...state, trips }, id);
+            if (patch) updateState(patch);
+          }}
+          create={data => {
+            const trip = createTripProfile(data);
+            setState(prev => migrateAppState({ ...prev, ...insertTrip(prev, trip) }));
+            setStatus('已建立並切換到新旅程：' + trip.name);
+          }}
+          edit={change => setState(prev => {
+            const next = editTrip(prev, change, (trip: TripProfile, currency, datesChanged) => ({
+              ...trip,
+              intelligence: normalizeTripIntelligence({
+                ...trip.intelligence, primaryCurrency: currency, source: 'manual', updatedAt: trip.updatedAt,
+              }, trip.destinationSummary, currency, trip.intelligence?.timezone || trip.timezones?.[0]),
+              itinerary: datesChanged ? canonicalizeItineraryRange({
+                tripId: trip.id, startDate: trip.startDate, endDate: trip.endDate, itinerary: trip.itinerary,
+                fallbackCurrency: currency, fallbackRegion: trip.destinationSummary, fallbackTimezone: trip.timezones?.[0],
+              }).itinerary : trip.itinerary,
+            }));
+            return next === prev ? prev : migrateAppState(next);
+          })}
+          discard={(impact, typed) => setState(prev => discardLocalTrip(prev, impact, typed, DEFAULT_STATE.persons))}
+          guide={<button className="secondary" type="button" onClick={onReopenGuide}>重新開啟歡迎指南</button>}
+        />
 
         <div style={{ marginTop: '1.5rem', borderTop: '1px dashed rgba(255,255,255,0.1)', paddingTop: '1.5rem' }}>
           <div className="form-grid">
@@ -1831,109 +1351,6 @@ export function Settings({
           </div>
         </AccordionCard>
       )}
-
-      {showDeleteConfirm && (() => {
-        const targetTrip = trips.find(t => t.id === managerTripId);
-        if (!targetTrip) return null;
-        const deleteCount = state.receipts.filter(r => r.tripId === managerTripId).length;
-        return (
-          <div 
-            className="modal-backdrop" 
-            style={{ 
-              display: 'grid', 
-              placeItems: 'center', 
-              background: 'rgba(10, 8, 8, 0.7)', 
-              backdropFilter: 'blur(12px)', 
-              WebkitBackdropFilter: 'blur(12px)', 
-              zIndex: 9999,
-            }}
-          >
-            <div 
-              className="modal" 
-              style={{ 
-                width: 'min(480px, 95vw)', 
-                background: 'rgba(30, 20, 20, 0.85)', 
-                border: '1px solid rgba(239, 68, 68, 0.3)', 
-                borderRadius: '20px', 
-                padding: '24px', 
-                boxShadow: '0 25px 60px rgba(239, 68, 68, 0.15), 0 0 0 1px rgba(239, 68, 68, 0.1)', 
-                backdropFilter: 'blur(20px)', 
-                WebkitBackdropFilter: 'blur(20px)',
-                color: '#fff',
-                textAlign: 'center',
-                animation: 'page-rise 0.3s cubic-bezier(0.16, 1, 0.3, 1)'
-              }}
-            >
-              {/* Alert Icon */}
-              <div style={{ display: 'inline-grid', placeItems: 'center', width: '64px', height: '64px', borderRadius: '50%', background: 'rgba(239, 68, 68, 0.15)', color: '#EF4444', marginBottom: '16px', border: '1px solid rgba(239, 68, 68, 0.3)' }}>
-                <AlertTriangle size={32} style={{ animation: 'pulse 2s infinite' }} />
-              </div>
-
-              {/* Title */}
-              <h2 style={{ margin: '0 0 12px 0', fontSize: '20px', fontWeight: 800, color: '#EF4444' }}>
-                ⚠️ 永久刪除旅程警告
-              </h2>
-
-              {/* Warning Content */}
-              <p style={{ margin: '0 0 20px 0', fontSize: '15px', color: 'rgba(255, 255, 255, 0.9)', lineHeight: 1.6, textAlign: 'left' }}>
-                確定從本機移除旅程<strong>「{targetTrip.name}」</strong>嗎？
-                <br />
-                <span style={{ color: '#EF4444', fontWeight: 'bold', display: 'block', marginTop: '8px' }}>
-                  ❌ 此操作將會連帶刪除該旅程下所有關聯嘅 {deleteCount} 筆消費紀錄！
-                </span>
-                <span style={{ color: 'rgba(255, 255, 255, 0.7)', fontSize: '13px', display: 'block', marginTop: '4px' }}>
-                  開支刪除會同步至雲端，無法復原。旅程本身只從本機移除。
-                </span>
-              </p>
-
-              {/* Buttons */}
-              <div style={{ display: 'flex', gap: '12px', marginTop: '24px' }}>
-                <button 
-                  type="button" 
-                  onClick={() => setShowDeleteConfirm(false)}
-                  style={{ 
-                    flex: 1, 
-                    padding: '10px 16px', 
-                    borderRadius: '10px', 
-                    border: '1px solid rgba(255, 255, 255, 0.15)', 
-                    background: 'rgba(255, 255, 255, 0.05)', 
-                    color: '#fff', 
-                    fontSize: '14px', 
-                    fontWeight: 600, 
-                    cursor: 'pointer',
-                    transition: 'all 0.2s'
-                  }}
-                  onMouseOver={(e) => e.currentTarget.style.background = 'rgba(255, 255, 255, 0.1)'}
-                  onMouseOut={(e) => e.currentTarget.style.background = 'rgba(255, 255, 255, 0.05)'}
-                >
-                  取消
-                </button>
-                <button 
-                  type="button" 
-                  onClick={handleDeleteManagedTrip}
-                  style={{ 
-                    flex: 1, 
-                    padding: '10px 16px', 
-                    borderRadius: '10px', 
-                    border: 'none', 
-                    background: '#EF4444', 
-                    color: '#fff', 
-                    fontSize: '14px', 
-                    fontWeight: 700, 
-                    cursor: 'pointer',
-                    boxShadow: '0 4px 12px rgba(239, 68, 68, 0.3)',
-                    transition: 'all 0.2s'
-                  }}
-                  onMouseOver={(e) => e.currentTarget.style.background = '#DC2626'}
-                  onMouseOut={(e) => e.currentTarget.style.background = '#EF4444'}
-                >
-                  確認永久刪除 🗑️
-                </button>
-              </div>
-            </div>
-          </div>
-        );
-      })()}
 
       {status && <Toast tone={/失敗|未連線|暫停|請輸入/.test(status) ? 'warning' : 'success'}>{status}</Toast>}
       </div>

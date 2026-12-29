@@ -476,8 +476,21 @@ test('calendar shows activities immediately and handles overlaps and untimed pla
   await page.reload(); await planner(page, '日曆');
   await expect(page.getByRole('button', { name: /2026-12-03 08:30 示例航班/ })).toBeInViewport();
   const blocks = page.locator('.journey-calendar-day').first().locator('.planner-time-block');
-  const a = await blocks.nth(0).boundingBox(), b = await blocks.nth(1).boundingBox();
-  expect(a.x + a.width).toBeLessThanOrEqual(b.x);
+  // The selected day scrolls into place on the next animation frame. Never
+  // compare the first lane before the scroll with the second lane after it.
+  const samples = await blocks.evaluateAll(async ([a, b]) => {
+    const frames = [];
+    for (let frame = 0; frame < 4; frame++) {
+      const left = a.getBoundingClientRect(), right = b.getBoundingClientRect();
+      frames.push({ gap: right.left - left.right, width: Math.min(left.width, right.width) });
+      await new Promise(resolve => requestAnimationFrame(resolve));
+    }
+    return frames;
+  });
+  for (const { gap, width } of samples) {
+    expect(width).toBeGreaterThan(0);
+    expect(gap).toBeGreaterThanOrEqual(0);
+  }
   await expect(page.getByRole('region',{name:'多日行事曆'}).getByText('待安排測試')).toHaveCount(0);
   await expect(page.getByRole('button', { name: /跨夜測試，45 分鐘/ })).toHaveCount(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

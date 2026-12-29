@@ -119,7 +119,68 @@ for (const client of clients) {
     }
     assert.equal(writes, lines.length);
     assert.equal(profileCalls, 1);
-    console.log(client + ': receipt RPC and personal mirror adapters passed; no live connections');
+    const { mergePulledData, filterSupersededTripQueue } = await load('lib/syncMerge');
+    const trip2 = { ...trip, id: 'other', name: 'Other', active: false, currencies: ['KRW'], budget: 35000 };
+    const subsequent = { ...trip, archived: true, updatedAt: 40, itineraryVersion: 2, version: 2 };
+    const before = { ...state, receipts: [{ ...base, tripId }], trips: [trip, trip2], peopleByTripId: { other: [{ id: 'only' }] } };
+    const switched = mergePulledData(before, [], [subsequent]);
+    assert.equal(switched.activeTripId, 'other');
+    assert.equal(switched.persons[0].id, 'only');
+    assert.equal(switched.budget, 35000);
+    assert.equal(switched.tripCurrency, 'KRW');
+    assert.equal(switched.receipts[0].tripId, tripId);
+    const syncQueue = [{ type: 'trip', entityId: tripId, status: 'queued', payload: { archiveFrom: false } }];
+    const local = { ...trip, archived: true, version: 2, itineraryVersion: 1 };
+    const competing = { ...trip, archived: false, version: 3, itineraryVersion: 2, updatedAt: 30, sharing: { role: 'viewer' } };
+    const retained = mergePulledData({ ...switched, trips: [local, trip2], syncQueue }, [], [competing]);
+    assert.equal(retained.trips[0].archived, true);
+    assert.equal(retained.trips[0].sharing.role, 'viewer');
+    assert.equal(retained.trips[0].itineraryVersion, 1);
+    assert.deepEqual(filterSupersededTripQueue(syncQueue, [local], [competing]), syncQueue);
+
+    const { upsertSupabaseTrip } = await load('lib/supabase');
+    let role = 'admin', race = false, compare = false, patches = 0;
+    const remote = { id: trip.supabaseId, owner_id: uuid(8), version: 1, name: trip.name, archived: false,
+      itinerary_version: 1, itinerary: trip.itinerary, start_date: trip.startDate, end_date: trip.endDate };
+    globalThis.fetch = async (input, init) => {
+      const req = new Request(input, init);
+      const url = new URL(req.url);
+      assert.equal(url.origin, origin);
+      if (url.pathname.endsWith('/trip_members')) {
+        assert.equal(req.method, 'GET');
+        assert.equal(url.searchParams.get('user_id'), 'eq.' + user.id);
+        assert.equal(url.searchParams.get('trip_id'), 'eq.' + trip.supabaseId);
+        return Response.json([{ role, status: 'active' }]);
+      }
+      assert.equal(url.pathname, '/rest/v1/trips');
+      assert.equal(url.searchParams.get('id'), 'eq.' + trip.supabaseId);
+      if (req.method === 'GET') return Response.json([remote]);
+      assert.equal(req.method, 'PATCH');
+      patches++;
+      assert.equal(url.searchParams.get('version'), 'eq.1');
+      assert.equal(url.searchParams.get('archived'), 'eq.false');
+      const patch = await req.json();
+      assert.equal(patch.archived, true);
+      assert(!('itinerary' in patch));
+      compare = true;
+      if (race) return Response.json({ code: 'PGRST116', message: 'no matching row' }, { status: 406 });
+      return Response.json({ ...remote, ...patch });
+    };
+    const admin = { ...local, sharing: { role: 'admin', members: [], invites: [], backends: [] } };
+    await assert.rejects(upsertSupabaseTrip(session, state, admin), /40001/);
+    role = 'editor';
+    await assert.rejects(upsertSupabaseTrip(session, { ...state, syncQueue }, admin), /權限/);
+    assert.equal(patches, 0);
+    role = 'admin';
+    race = true;
+    await assert.rejects(upsertSupabaseTrip(session, { ...state, syncQueue }, admin), /40001/);
+    assert.equal(patches, 1, 'CAS failure must not trigger the legacy/rehome fallback');
+    race = false;
+    const archived = await upsertSupabaseTrip(session, { ...state, syncQueue }, admin);
+    assert.equal(archived.archived, true);
+    assert.equal(patches, 2);
+    assert.ok(compare);
+    console.log(client + ': archive CAS, receipt RPC and personal mirror adapters passed; no live connections');
   } finally {
     await server?.close();
     globalThis.fetch = originalFetch;

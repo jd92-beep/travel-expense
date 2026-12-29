@@ -2,7 +2,7 @@ import { currencyOfTrip } from './trip-currency';
 // One revocation rule for both clients. Call only after an authenticated,
 // complete trip list. In particular, an offline / disabled service returning
 // [] must not be treated as a successful empty cloud ledger.
-type CachedTrip = {
+export type CachedTrip = {
   id: string;
   supabaseId?: string;
   name: string;
@@ -17,7 +17,7 @@ type CachedTrip = {
   itinerary?: Array<{ date: string; spots?: Array<{ id?: string; spotId?: string }> }>;
 };
 
-type CachedLedger = {
+export type CachedLedger = {
   tripAccessRevision?: number;
   activeTripId?: string;
   trips?: CachedTrip[];
@@ -72,7 +72,18 @@ export function pruneRevokedTrips<S extends CachedLedger>(
   const removed = (state.trips || []).filter(trip =>
     trip.supabaseId && !authorized.has(trip.supabaseId) && !created.has(trip.supabaseId));
   if (!removed.length) return { state, removed: [] };
+  return withoutTrips(state, current, removed, defaultPeople);
+}
 
+// No network side effects or fabricated receipt tombstones. Local disposal
+// has separate eligibility checks in trip-lifecycle; keep cleanup identical.
+export function discardTripLedger<S extends CachedLedger>(state: S, id: string, defaults: S['persons']): S {
+  const trip = state.trips?.find(t => t.id === id);
+  if (!trip || trip.sharing || trip.supabaseId) return state;
+  return withoutTrips(state, state, [trip], defaults).state;
+}
+
+function withoutTrips<S extends CachedLedger>(state: S, current: S, removed: CachedTrip[], defaultPeople: S['persons']) {
   const revoked = new Set(removed.map(trip => trip.id));
   const remaining = (state.trips || []).filter(trip => !revoked.has(trip.id));
   const active = remaining.find(trip => trip.id === state.activeTripId && !trip.archived)
@@ -94,6 +105,13 @@ export function pruneRevokedTrips<S extends CachedLedger>(
   for (const row of receipts) stores.delete(row.store);
   const spotKeys = new Set(removed.flatMap(trip => (trip.itinerary || []).flatMap(day =>
     (day.spots || []).flatMap((spot, i) => [spot.spotId, spot.id, day.date + '_' + i]))));
+  // Date/index keys were shared in older backups. Never erase the retained
+  // trip's override just because two journeys took place on the same date.
+  if (removed.every(t => !t.supabaseId)) for (const trip of remaining) {
+    for (const day of trip.itinerary || []) (day.spots || []).forEach((spot, i) => {
+      for (const key of [spot.spotId, spot.id, day.date + '_' + i]) spotKeys.delete(key);
+    });
+  }
   const next = {
     ...state,
     tripAccessRevision: tripAccessRevision(current) + 1,

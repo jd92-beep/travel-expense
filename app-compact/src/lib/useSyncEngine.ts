@@ -1,3 +1,4 @@
+import { legacyTripDelete } from '../../../contracts/trip-lifecycle';
 import { deliverGuide, guideFailure, mergePushedTrip } from '../../../contracts/guide-delivery';
 import { useGuideDispatch } from '../../../contracts/ui/useGuideDispatch';
 import { mergeAccountingSnapshots } from '../../../contracts/ledger-people';
@@ -383,6 +384,7 @@ export function useSyncEngine(
       } : undefined;
     }
     if (item.type === 'delete-receipt') {
+      if (legacyTripDelete(current, item)) return { kind: 'terminal-error', error: '舊版移除旅程時產生嘅刪除要求已攔截。未有刪除雲端開支。' };
       const tombstone = {
         id: item.entityId,
         store: '',

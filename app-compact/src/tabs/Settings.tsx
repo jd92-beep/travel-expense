@@ -431,7 +431,7 @@ export function Settings({
       />
       <PeopleSection ctx={ctx} />
       <AiModelsSection ctx={ctx} />
-      <TripManagerSection ctx={ctx} openTripDraft={(draft) => { setTripDraft(draft); setTripDraftModalOpen(true); }} />
+      <TripManagerSection ctx={ctx} scope={storageScope} openTripDraft={(draft) => { setTripDraft(draft); setTripDraftModalOpen(true); }} />
       <ExchangeRateSection ctx={ctx} />
       <TripSharingSection ctx={ctx} sharingSession={sharingSession} />
       <TripUpdateSection

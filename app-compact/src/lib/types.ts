@@ -361,6 +361,8 @@ export interface SyncQueueItem {
   createdAt: number;
   updatedAt: number;
   payload?: {
+    /** Original archive state for an explicit, reversible status edit. */
+    archiveFrom?: boolean;
     guideParty?: boolean;
     party?: import('../../../contracts/ledger-people').PartyDelta;
     notionPageId?: string;

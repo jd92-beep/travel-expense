@@ -1,3 +1,4 @@
+import { archiveConflict, checkArchiveChange, tripWriteConditions } from '../../../contracts/trip-lifecycle';
 import { deleteConfirmedAccount, ExitIssue } from '../../../contracts/account-exit';
 import {
   cleanInviteRole, cleanMemberRole, prepareSharing, type MemberRow, type InviteRow, type BackendRow,
@@ -931,7 +932,7 @@ export async function upsertSupabaseTrip(session: Session, state: AppState, trip
   let activeRow: Record<string, any> = row;
   const contractLookup = await withTimeout(supabase
     .from('trips')
-    .select('id,itinerary_version,version,itinerary,start_date,end_date,legacy_source_id,notion_page_id')
+    .select('id,owner_id,archived,itinerary_version,version,itinerary,start_date,end_date,legacy_source_id,notion_page_id')
     .eq('id', id)
     .maybeSingle());
   if (contractLookup.error && !isMissingItineraryContractError(contractLookup.error)) {
@@ -949,6 +950,14 @@ export async function upsertSupabaseTrip(session: Session, state: AppState, trip
     if (rehomedId) row.notion_page_id = contractRow.notion_page_id || null;
   }
   const isNewOwnedTrip = !contractLookup.error && !contractRow && !explicitSharedTrip;
+  const archiveFrom = state.syncQueue?.find(q => q.type === 'trip' && q.entityId === trip.id)?.payload?.archiveFrom;
+  if (archiveFrom !== undefined && contractLookup.error) throw contractLookup.error;
+  await checkArchiveChange(trip, archiveFrom, userId, contractRow, async () => {
+    const member = await withTimeout(supabase.from('trip_members').select('role,status')
+      .eq('trip_id', id).eq('user_id', userId).maybeSingle());
+    if (member.error) throw member.error;
+    return member.data?.status === 'active' && member.data?.role === 'admin';
+  });
   if (isNewOwnedTrip) {
     const insertResult = await withTimeout(supabase.from('trips').insert(row));
     data = insertResult.error ? null : row;
@@ -996,10 +1005,11 @@ export async function upsertSupabaseTrip(session: Session, state: AppState, trip
       Number(itineraryResult?.version) || 1,
       Number(contractRow?.version) || 1,
     );
+    const conditions = tripWriteConditions(id, contractRow, itineraryResult);
     let metadataResult = await withTimeout(supabase
       .from('trips')
       .update(metadataUpdate)
-      .eq('id', id)
+      .match(conditions)
       .select('*')
       .single());
     if (metadataResult.error && /country_code|theme_key|weather_region|trip_intelligence|schema cache|column/i.test(metadataResult.error.message || '')) {
@@ -1014,29 +1024,36 @@ export async function upsertSupabaseTrip(session: Session, state: AppState, trip
       metadataResult = await withTimeout(supabase
         .from('trips')
         .update(legacyMetadataUpdate)
-        .eq('id', id)
+        .match(conditions)
         .select('*')
         .single());
+    }
+    if (metadataResult.error?.code === 'PGRST116' || (!metadataResult.error && !metadataResult.data)) {
+      throw new Error(archiveConflict);
     }
     data = metadataResult.data as Record<string, any> | null;
     error = metadataResult.error;
   } else {
+    // A legacy server without a versioned itinerary must not have its
+    // archive flag overwritten as a side effect of an unrelated edit.
+    const { archived: _archived, ...legacyUpdate } = row;
+    const { archived: _sharedArchive, ...legacyShared } = sharedTripUpdate;
     const directResult = explicitSharedTrip
       ? await withTimeout(supabase
         .from('trips')
-        .update(sharedTripUpdate)
+        .update(legacyShared)
         .eq('id', id)
         .select('*')
         .single())
       : await withTimeout(supabase
         .from('trips')
-        .upsert(row, { onConflict: 'id' })
+        .upsert(legacyUpdate, { onConflict: 'id' })
         .select('*')
         .single());
     data = directResult.data as Record<string, any> | null;
     error = directResult.error;
   }
-  if (error && /country_code|theme_key|weather_region|trip_intelligence|schema cache|column/i.test(error.message || '')) {
+  if (error && !contractRow && /country_code|theme_key|weather_region|trip_intelligence|schema cache|column/i.test(error.message || '')) {
     const {
       country_code: _countryCode,
       theme_key: _themeKey,
@@ -1052,18 +1069,20 @@ export async function upsertSupabaseTrip(session: Session, state: AppState, trip
       created_at: _legacyCreatedAt,
       ...legacySharedUpdate
     } = legacyRow;
+    const { archived: _legacyArchived, ...existingLegacy } = legacyRow;
+    const { archived: _legacySharedArchived, ...existingShared } = legacySharedUpdate;
     const fallback = isNewOwnedTrip
       ? await withTimeout(supabase.from('trips').insert(legacyRow))
       : explicitSharedTrip
       ? await withTimeout(supabase
         .from('trips')
-        .update(legacySharedUpdate)
+        .update(existingShared)
         .eq('id', id)
         .select('*')
         .single())
       : await withTimeout(supabase
         .from('trips')
-        .upsert(legacyRow, { onConflict: 'id' })
+        .upsert(existingLegacy, { onConflict: 'id' })
         .select('*')
         .single());
     data = fallback.data || (isNewOwnedTrip ? legacyRow : null);
@@ -1078,7 +1097,7 @@ export async function upsertSupabaseTrip(session: Session, state: AppState, trip
     // A timeout, schema error or version conflict is not a revoked trip. Preserve
     // the real error so the queue does not block all of this trip's siblings.
     if (!isTripAccessError(error)) throw error;
-    if (!explicitSharedTrip && !freshGuide) {
+    if (!explicitSharedTrip && !freshGuide && archiveFrom === undefined) {
       // Contested identity: this id/legacy-source collides with a row owned by ANOTHER
       // account (real-world case: the trip was created while a different account's session
       // was logged in during device setup). The local client has no sharing metadata saying
