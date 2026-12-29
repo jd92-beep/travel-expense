@@ -1,3 +1,4 @@
+import { currencyOfTrip } from '../../../../contracts/trip-currency';
 import { newMemberWeight } from '../../../../contracts/ledger-money';
 import { Copy, LogOut, Mail, RotateCcw, Trash2, UserMinus, Users } from 'lucide-react';
 import { useState } from 'react';
@@ -275,7 +276,7 @@ export function TripSharingSection({ ctx, sharingSession }: { ctx: SettingsConte
             tripName: nextActive.name,
             tripDateRange: { start: nextActive.startDate, end: nextActive.endDate },
             budget: nextActive.budget ?? 0,
-            tripCurrency: nextActive.currencies?.find((code) => code !== 'HKD') || prev.tripCurrency,
+            tripCurrency: currencyOfTrip(nextActive, prev.tripCurrency),
             customItinerary: nextActive.itinerary || [],
             persons: nextPeople,
             shareRatios: nextRatios,

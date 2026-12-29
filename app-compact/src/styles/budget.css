@@ -1,0 +1,140 @@
+/* The trip postcard keeps all operational copy off the illustration. */
+.journey-postcard {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  overflow: hidden;
+  background: var(--journey-surface);
+  border: 1px solid var(--journey-rule);
+  border-radius: 18px;
+  container: postcard / inline-size;
+}
+.journey-postcard .journey-cover { border-radius: 0; }
+html:root[data-app-theme] .journey-shell .journey-postcard .journey-cover img {
+  height: clamp(96px, 13vh, 156px);
+}
+.journey-shell .journey-overview .journey-hero-heading { margin-bottom: 12px; }
+.journey-shell .trip-pocket {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 16px 16px 4px;
+  color: var(--journey-ink);
+  background-color: var(--journey-surface);
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+  line-height: 1.35;
+}
+.trip-pocket .pocket-lead, .pocket-tools {
+  display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 6px 10px;
+}
+.pocket-focus { display: grid; min-width: 0; gap: 2px; }
+.trip-pocket .pocket-focus span { font-size: 15px; color: var(--journey-ink); font-weight: 600; }
+.trip-pocket .pocket-focus small { font-size: 14px; font-weight: 400; color: var(--journey-muted); }
+.trip-pocket .pocket-focus strong {
+  font-size: clamp(25px,7.65cqw,38px); font-weight: 700; line-height: 1.22; letter-spacing: -.032em;
+  color: var(--journey-ink); overflow-wrap: anywhere;
+}
+.trip-pocket [data-large=true] strong { font-size: clamp(20px,5.65cqw,29px); }
+.journey-shell .trip-pocket .is-deficit { color: var(--journey-danger); }
+.journey-shell :is(.pocket-action, .pocket-add, .pocket-currency button, .pocket-form button, .pocket-help summary) {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px;
+  padding: 0 5px; margin: 0; gap: 4px; line-height: 1.25; font: inherit; font-size: 14px;
+  font-weight: 600; text-decoration: none; cursor: pointer; border: 0; background: none;
+  color: var(--journey-accent); box-shadow: none; border-radius: 10px;
+}
+html:root[data-app-theme] .journey-shell .trip-pocket .pocket-add,
+html:root[data-app-theme] .journey-shell .pocket-form .pocket-submit {
+  padding-inline: 13px; border-radius: 12px; color: var(--journey-on-accent) !important;
+  background: var(--journey-accent) !important; font-size: 15px;
+}
+.journey-shell .trip-pocket .pocket-action { color: var(--journey-ink); }
+.journey-shell .trip-pocket .pocket-action svg { color: var(--journey-accent); }
+.journey-shell .pocket-form button:disabled { opacity: .55; cursor: not-allowed; }
+.pocket-track { height: 6px; border-radius: 6px; background: var(--journey-tint); overflow: hidden; }
+.pocket-track > div { height: 100%; background-color: var(--journey-accent); border-radius: inherit; }
+.pocket-track > div.is-deficit { background-color: var(--journey-danger); }
+.trip-pocket .pocket-totals { display: flex; justify-content: space-between; gap: 8px; margin: 0; padding: 0; }
+.trip-pocket .pocket-totals > div { min-width: 0; display: grid; align-content: start; gap: 3px; }
+.trip-pocket .pocket-totals dt { color: var(--journey-muted); font-size: 13px; overflow-wrap: anywhere; }
+.trip-pocket .pocket-totals dd {
+  margin: 0; line-height: 1.3; font-weight: 650; font-size: clamp(14px,3.9cqw,17px);
+  color: var(--journey-ink); overflow-wrap: anywhere;
+}
+.trip-pocket .pocket-totals > div:last-child { text-align: right; }
+.journey-shell .trip-pocket > p, .journey-shell .pocket-help p {
+  margin: 0; text-align: start; font-size: 14px; line-height: 1.55; color: var(--journey-muted);
+}
+.pocket-tools { padding-top: 6px; border-top: 1px solid var(--journey-rule); }
+.journey-shell .pocket-currency {
+  display: inline-flex; flex-wrap: wrap; flex-direction: row; flex: 0 1 auto;
+  max-width: 100%; background: var(--journey-tint); border-radius: 11px; line-height: 1.2;
+}
+.journey-shell .pocket-currency button { color: var(--journey-ink); min-width: 51px; }
+html:root[data-app-theme] .journey-shell .pocket-currency button.is-active {
+  background: var(--journey-accent) !important; color: var(--journey-on-accent) !important;
+}
+.pocket-single { line-height: 44px; color: var(--journey-muted); }
+.journey-shell .pocket-help { min-width: 0; padding: 0; margin: -12px 0 0; color: var(--journey-ink); }
+.journey-shell .pocket-help summary { color: var(--journey-muted); padding: 0; font-weight: 500; }
+.pocket-help summary::-webkit-details-marker { display: none; }
+.journey-shell .pocket-help p { margin-bottom: 10px; }
+.journey-shell .pocket-form {
+  min-width: 0; flex: 1 0 100%; display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px 44px; align-items: end; gap: 6px;
+  font-size: 14px; font-weight: 500; text-align: start;
+}
+.journey-shell .pocket-form label { display: grid; gap: 6px; color: var(--journey-ink); }
+.journey-shell .pocket-form label input {
+  display: block; width: 100%; min-width: 0; min-height: 44px; padding: 8px;
+  font-size: 16px; color: var(--journey-ink); border-radius: 8px;
+  border: 1px solid var(--journey-muted); background-color: var(--journey-surface);
+}
+.journey-shell .pocket-form small { grid-column: 1/-1; font-size: 14px; color: var(--journey-muted); }
+.journey-shell .pocket-form small[data-invalid=true] { color: var(--journey-danger); }
+.journey-shell :is(.trip-pocket,.pocket-form,.pocket-currency,.pocket-help) :focus-visible {
+  outline: 2px solid var(--journey-accent); outline-offset: 2px;
+}
+@container postcard (width < 430px) {
+  .trip-pocket .pocket-totals[data-wide=true] { display: grid; grid-template-columns: minmax(0,1fr); }
+  .trip-pocket .pocket-totals[data-wide=true] > div {
+    display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
+  }
+  .trip-pocket .pocket-totals[data-wide=true] dt { flex-shrink: 0; }
+  .trip-pocket .pocket-totals[data-wide=true] dd { text-align: right; }
+}
+@container postcard (width < 318px) {
+  .journey-shell .trip-pocket { padding-inline: 11px; }
+  .trip-pocket .pocket-tools { column-gap: 4px; }
+  .trip-pocket .pocket-action { padding: 0; }
+  .trip-pocket .pocket-currency button { min-width: 46px; }
+}
+@media (min-width: 840px) {
+  .journey-postcard { grid-template-columns: minmax(0, .83fr) minmax(390px, 1.17fr); }
+  html:root[data-app-theme] .journey-shell .journey-postcard .journey-cover img {
+    position: absolute; inset: 0; height: 100%;
+  }
+  .journey-shell .trip-pocket { padding: 24px 24px 8px; gap: 16px; align-content: center; }
+}
+@media (hover: hover) {
+  .journey-shell :is(.pocket-action, .pocket-currency button, .pocket-help summary):hover { text-decoration: underline; }
+  .journey-shell .pocket-add:hover { filter: brightness(1.12); }
+}
+
+.journey-shell .pocket-tools { gap: 6px 2px; }
+.journey-shell .pocket-tools .pocket-help { margin: 0; }
+.journey-shell .pocket-tools .pocket-help:not([open]) summary span { display: none; }
+.journey-shell .pocket-tools .pocket-help[open] { flex-basis: 100%; }
+.journey-shell .spending-compass .pocket-help { margin-top: 14px; padding-top: 4px; border-top: 1px solid var(--journey-rule); }
+.journey-shell .spending-compass .preview-budget-total:has(.pocket-form) { grid-column: 1/-1 !important; }
+.journey-shell .spending-compass .pocket-form { flex-basis: auto; width: 100%; }
+.journey-shell .spending-compass .pocket-form > button { min-height: 44px !important; width: 44px !important; }
+.journey-shell .stats-tab .pace-scope { margin: 0 0 8px; font-size: 14px; color: var(--journey-muted); }
+@container postcard (width < 344px) {
+  .journey-shell .pocket-tools .pocket-action { padding-inline: 0; }
+  .journey-shell .pocket-action svg { display: none; }
+}
+@media (max-height: 700px) and (max-width: 600px) {
+  html:root[data-app-theme] .journey-shell .journey-postcard .journey-cover img { height: 84px; }
+  .journey-shell .trip-pocket { padding-top: 12px; gap: 9px; }
+}

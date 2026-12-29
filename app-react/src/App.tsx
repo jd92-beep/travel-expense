@@ -1,3 +1,4 @@
+import { currencyOfTrip } from '../../contracts/trip-currency';
 import { clearAccountAiData, prepareGoogleAiSession } from './lib/credentialBroker';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
@@ -133,7 +134,7 @@ function AccountApp({ storageScope, supabaseAuth, effectiveSupabaseSession }: {
         tripName: visibleTrip.name,
         tripDateRange: { start: visibleTrip.startDate, end: visibleTrip.endDate },
         budget: visibleTrip.budget ?? prev.budget,
-        tripCurrency: visibleTrip.currencies?.find((currency) => currency !== 'HKD') || prev.tripCurrency,
+        tripCurrency: currencyOfTrip(visibleTrip, prev.tripCurrency),
         customItinerary: visibleTrip.itinerary || [],
         persons,
         shareRatios,
@@ -148,7 +149,7 @@ function AccountApp({ storageScope, supabaseAuth, effectiveSupabaseSession }: {
         tripName: trip.name,
         tripDateRange: { start: trip.startDate, end: trip.endDate },
         budget: trip.budget ?? prev.budget,
-        tripCurrency: trip.currencies?.find((currency) => currency !== 'HKD') || prev.tripCurrency,
+        tripCurrency: currencyOfTrip(trip, prev.tripCurrency),
         customItinerary: trip.itinerary || [],
         persons,
         shareRatios,

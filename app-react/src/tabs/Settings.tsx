@@ -1,3 +1,7 @@
+import { BudgetFields } from '../../../contracts/ui/BudgetFields';
+import { amountEntry } from '../../../contracts/repayment';
+import { tripEditKey } from '../../../contracts/trip-currency';
+import { currencyOfTrip } from '../../../contracts/trip-currency';
 import { moneyText, newMemberWeight } from '../../../contracts/ledger-money';
 import { refersToPerson } from '../../../contracts/settlement';
 import { peopleForSwitch, resolvedWeights } from '../../../contracts/ledger-people';
@@ -10,7 +14,7 @@ import { useEffect, useRef, useState, version as reactVersion } from 'react';
 import { AccordionCard } from '../components/AccordionCard';
 import { AvatarBadge } from '../components/AvatarBadge';
 import { parseTripParagraph, testGoogleBackupConnection, testKimiConnection } from '../lib/ai';
-import { activeTrip, createTripProfile, migrateAppState, scopedReceiptsForTrip } from '../domain/trip/normalize';
+import { activeTrip, createTripProfile, migrateAppState, normalizeTripIntelligence, scopedReceiptsForTrip } from '../domain/trip/normalize';
 import { AI_MODELS, APP_VERSION, DEFAULT_TRIP_UPDATE_MODEL_ID, ITINERARY } from '../lib/constants';
 import {
   brokerHealth,
@@ -273,14 +277,18 @@ export function Settings({
   const [managerTripId, setManagerTripId] = useState(currentTrip.id);
   const managedTrip = trips.find(t => t.id === managerTripId) || currentTrip;
 
+  const mgrDirtyRef = useRef(false);
   const [mgrName, setMgrName] = useState(managedTrip.name);
   const [mgrDest, setMgrDest] = useState(managedTrip.destinationSummary || '');
   const [mgrStart, setMgrStart] = useState(managedTrip.startDate || '');
   const [mgrEnd, setMgrEnd] = useState(managedTrip.endDate || '');
   const [mgrBudget, setMgrBudget] = useState(String(managedTrip.budget || 0));
-  const [mgrCurrency, setMgrCurrency] = useState(managedTrip.currencies.find(c => c !== 'HKD') || 'JPY');
+  const [mgrCurrency, setMgrCurrency] = useState(currencyOfTrip(managedTrip, 'JPY'));
   const [mgrArchived, setMgrArchived] = useState(!!managedTrip.archived);
-  const managedTripVersionKey = `${managedTrip.id}:${managedTrip.updatedAt || 0}:${managedTrip.version || 0}`;
+  const managedTripVersionKey = tripEditKey(managedTrip);
+  const [draftBase, setDraftBase] = useState(managedTripVersionKey);
+  const readOnlyTrip = managedTrip.sharing?.role === 'viewer' || managedTrip.id !== managerTripId;
+  const staleTrip = managedTripVersionKey !== draftBase;
   const [newManagedTripName, setNewManagedTripName] = useState('');
   const [newManagedTripDest, setNewManagedTripDest] = useState('');
   const [newManagedTripStart, setNewManagedTripStart] = useState('');
@@ -292,31 +300,35 @@ export function Settings({
   const handleSelectManagedTrip = (tripId: string) => {
     const target = trips.find(t => t.id === tripId);
     if (!target) return;
+    mgrDirtyRef.current = false;
+    setDraftBase(tripEditKey(target));
     setManagerTripId(tripId);
     setMgrName(target.name);
     setMgrDest(target.destinationSummary || '');
     setMgrStart(target.startDate || '');
     setMgrEnd(target.endDate || '');
     setMgrBudget(String(target.budget || 0));
-    setMgrCurrency(target.currencies.find(c => c !== 'HKD') || 'JPY');
+    setMgrCurrency(currencyOfTrip(target, 'JPY'));
     setMgrArchived(!!target.archived);
   };
 
   // Keep managed trip in sync when active trip changes
   useEffect(() => {
-    handleSelectManagedTrip(currentTrip.id);
+    if (!mgrDirtyRef.current) handleSelectManagedTrip(currentTrip.id);
   }, [currentTrip.id]);
 
   // Keep form fields updated if the underlying trip in the list is updated
   useEffect(() => {
+    if (mgrDirtyRef.current) return;
     const target = trips.find(t => t.id === managerTripId);
     if (target) {
+      setDraftBase(tripEditKey(target));
       setMgrName(target.name);
       setMgrDest(target.destinationSummary || '');
       setMgrStart(target.startDate || '');
       setMgrEnd(target.endDate || '');
       setMgrBudget(String(target.budget || 0));
-      setMgrCurrency(target.currencies.find(c => c !== 'HKD') || 'JPY');
+      setMgrCurrency(currencyOfTrip(target, 'JPY'));
       setMgrArchived(!!target.archived);
     }
   }, [managerTripId, managedTripVersionKey]);
@@ -783,7 +795,7 @@ export function Settings({
       trips: trips.map((item) => item.id === selectedTrip.id ? selectedTrip : { ...item, active: false }),
       tripName: selectedTrip.name,
       tripDateRange: { start: selectedTrip.startDate, end: selectedTrip.endDate },
-      tripCurrency: selectedTrip.currencies.find((code) => code !== 'HKD') || state.tripCurrency,
+      tripCurrency: currencyOfTrip(selectedTrip, state.tripCurrency),
       budget: selectedTrip.budget ?? 0,
       customItinerary: selectedTrip.itinerary,
     });
@@ -803,7 +815,7 @@ export function Settings({
         trips: tripsNext,
         tripName: draft.trip.name,
         tripDateRange: { start: draft.trip.startDate, end: draft.trip.endDate },
-        tripCurrency: draft.trip.currencies.find((code) => code !== 'HKD') || prev.tripCurrency,
+        tripCurrency: currencyOfTrip(draft.trip, prev.tripCurrency),
         budget: draft.trip.budget ?? (draft.trip.id === prev.activeTripId ? prev.budget : 0),
         customItinerary: draft.trip.itinerary,
         syncQueue: [...(prev.syncQueue || []), {
@@ -847,7 +859,7 @@ export function Settings({
         activeTripId: nextActive.id,
         tripName: nextActive.name,
         tripDateRange: { start: nextActive.startDate, end: nextActive.endDate },
-        tripCurrency: nextActive.currencies.find((code) => code !== 'HKD') || prev.tripCurrency,
+        tripCurrency: currencyOfTrip(nextActive, prev.tripCurrency),
         budget: nextActive.budget ?? 0,
         customItinerary: nextActive.itinerary,
       };
@@ -860,14 +872,18 @@ export function Settings({
       trips: trips.map((trip) => trip.id === currentTrip.id ? nextTrip : trip),
       tripName: nextTrip.name,
       tripDateRange: { start: nextTrip.startDate, end: nextTrip.endDate },
-      tripCurrency: nextTrip.currencies.find((code) => code !== 'HKD') || state.tripCurrency,
+      tripCurrency: currencyOfTrip(nextTrip, state.tripCurrency),
       customItinerary: nextTrip.itinerary,
     });
   }
 
   function handleSaveManagedTrip() {
     const target = trips.find(t => t.id === managerTripId);
-    if (!target) return;
+    if (!target || readOnlyTrip || staleTrip) return;
+    if (mgrStart && mgrEnd && mgrEnd < mgrStart) {
+      setStatus('結束日期唔可以早過開始日期');
+      return;
+    }
 
     if (mgrArchived) {
       const activeTripsLeft = trips.filter(t => !t.archived && t.id !== managerTripId);
@@ -877,7 +893,11 @@ export function Settings({
       }
     }
 
-    const nextBudget = clampFinite(mgrBudget, 0);
+    const nextBudget = amountEntry(mgrBudget, mgrCurrency);
+    if (nextBudget === null) {
+      setStatus('請輸入有效的 ' + mgrCurrency + ' 預算，或輸入 0 移除預算。');
+      return;
+    }
     const nextTrip: TripProfile = {
       ...target,
       name: mgrName.trim() || target.name,
@@ -885,7 +905,9 @@ export function Settings({
       startDate: mgrStart || target.startDate,
       endDate: mgrEnd || target.endDate,
       budget: nextBudget,
-      currencies: Array.from(new Set(['HKD', mgrCurrency])),
+      currencies: Array.from(new Set(['HKD', mgrCurrency, ...(target.currencies || [])])),
+      intelligence: normalizeTripIntelligence({ ...target.intelligence, primaryCurrency: mgrCurrency, source: 'manual', updatedAt: Date.now() },
+        mgrDest.trim() || target.destinationSummary, mgrCurrency, target.timezones?.[0]),
       archived: mgrArchived,
       version: target.version + 1,
       updatedAt: Date.now(),
@@ -893,6 +915,8 @@ export function Settings({
 
     setState((prev) => {
       const prevTrips = prev.trips?.length ? prev.trips : [activeTrip(prev)];
+      const latest = prevTrips.find(t => t.id === managerTripId);
+      if (!latest || latest.sharing?.role === 'viewer' || tripEditKey(latest) !== draftBase) return prev;
       const updatedTrips = prevTrips.map((t) => t.id === managerTripId ? nextTrip : t);
       
       const isActive = managerTripId === prev.activeTripId;
@@ -914,7 +938,7 @@ export function Settings({
           patch.activeTripId = nextActive.id;
           patch.tripName = nextActive.name;
           patch.tripDateRange = { start: nextActive.startDate, end: nextActive.endDate };
-          patch.tripCurrency = nextActive.currencies.find((c) => c !== 'HKD') || prev.tripCurrency;
+          patch.tripCurrency = currencyOfTrip(nextActive, prev.tripCurrency);
           patch.budget = nextActive.budget || 0;
           patch.customItinerary = nextActive.itinerary;
           patch.trips = updatedTrips.map((t) => ({ ...t, active: t.id === nextActive.id }));
@@ -947,7 +971,8 @@ export function Settings({
       });
     });
 
-    setStatus(`🎉 成功儲存旅程「${nextTrip.name}」嘅修改，並已加入 Notion 同步隊列！`);
+    mgrDirtyRef.current = false;
+    setStatus('已更新「' + nextTrip.name + '」，等候同步。');
   }
 
   function handleDeleteManagedTrip() {
@@ -984,7 +1009,7 @@ export function Settings({
           patch.activeTripId = nextActive.id;
           patch.tripName = nextActive.name;
           patch.tripDateRange = { start: nextActive.startDate, end: nextActive.endDate };
-          patch.tripCurrency = nextActive.currencies.find((c) => c !== 'HKD') || prev.tripCurrency;
+          patch.tripCurrency = currencyOfTrip(nextActive, prev.tripCurrency);
           patch.budget = nextActive.budget || 0;
           patch.customItinerary = nextActive.itinerary;
           patch.trips = updatedTrips.map((t) => ({ ...t, active: t.id === nextActive.id }));
@@ -1056,13 +1081,22 @@ export function Settings({
       setStatus('請先輸入新旅程名稱');
       return;
     }
+    if (newManagedTripStart && newManagedTripEnd && newManagedTripEnd < newManagedTripStart) {
+      setStatus('結束日期唔可以早過開始日期');
+      return;
+    }
+    const budget = newManagedTripBudget.trim() ? amountEntry(newManagedTripBudget, newManagedTripCurrency) : 0;
+    if (budget == null) {
+      setStatus('請輸入正確的 ' + newManagedTripCurrency + ' 預算，或留空稍後設定。');
+      return;
+    }
     const now = Date.now();
     const newTrip = createTripProfile({
       name,
-      destinationSummary: newManagedTripDest || 'Japan',
+      destinationSummary: newManagedTripDest || name,
       startDate: newManagedTripStart,
       endDate: newManagedTripEnd,
-      budget: newManagedTripBudget.trim() ? Number(newManagedTripBudget) : 150000,
+      budget,
       currency: newManagedTripCurrency,
       now,
     });
@@ -1094,19 +1128,21 @@ export function Settings({
         activeTripId: newTrip.id,
         tripName: newTrip.name,
         tripDateRange: { start: newTrip.startDate, end: newTrip.endDate },
-        tripCurrency: newTrip.currencies.find((code) => code !== 'HKD') || prev.tripCurrency,
+        tripCurrency: currencyOfTrip(newTrip, prev.tripCurrency),
         budget: newTrip.budget || 0,
         customItinerary: newTrip.itinerary,
         syncQueue: [...latest.values()],
       });
     });
+    mgrDirtyRef.current = false;
+    setDraftBase(tripEditKey(newTrip));
     setManagerTripId(newTrip.id);
     setMgrName(newTrip.name);
     setMgrDest(newTrip.destinationSummary || '');
     setMgrStart(newTrip.startDate || '');
     setMgrEnd(newTrip.endDate || '');
     setMgrBudget(String(newTrip.budget || 0));
-    setMgrCurrency(newTrip.currencies.find((c) => c !== 'HKD') || 'JPY');
+    setMgrCurrency(currencyOfTrip(newTrip, 'JPY'));
     setMgrArchived(false);
     setNewManagedTripName('');
     setNewManagedTripDest('');
@@ -1334,7 +1370,7 @@ export function Settings({
           </div>
           <div className="form-grid">
             <label>預算
-              <input type="number" min="0" step="1" value={newManagedTripBudget} onChange={(e) => setNewManagedTripBudget(e.target.value)} placeholder="例如：150000" />
+              <input type="text" inputMode="decimal" maxLength={24} value={newManagedTripBudget} onChange={(e) => setNewManagedTripBudget(e.target.value)} placeholder="選填，稍後可設定" />
             </label>
             <label>目的地貨幣
               <select value={newManagedTripCurrency} onChange={(e) => setNewManagedTripCurrency(e.target.value)}>
@@ -1349,6 +1385,13 @@ export function Settings({
           </div>
         </div>
 
+        {readOnlyTrip && <p role="status">你只能查看此旅程。</p>}
+        {staleTrip && <div role="status">
+          旅程已更新。為免覆蓋新資料，請先保留你的修改，再載入最新版本。
+          <button type="button" className="secondary" onClick={() => handleSelectManagedTrip(managedTrip.id)}>載入最新版本</button>
+        </div>}
+        <fieldset disabled={readOnlyTrip} style={{ minWidth: 0, border: 0, margin: 0, padding: 0, display: 'grid', gap: 12 }}
+          onChangeCapture={() => { mgrDirtyRef.current = true; }}>
         <div className="form-grid">
           <label>旅程名
             <input value={mgrName} onChange={(e) => setMgrName(e.target.value)} placeholder="例如：名古屋 2026" />
@@ -1366,31 +1409,9 @@ export function Settings({
           </label>
         </div>
         <div className="form-grid">
-          <label>預算 (目的地貨幣)
-            <input 
-              type="number" 
-              min="0" 
-              step="1" 
-              value={mgrBudget} 
-              onChange={(e) => {
-                setMgrBudget(e.target.value);
-              }} 
-              placeholder="例如：200000"
-            />
-          </label>
-          <label>預算 (HKD)
-            <input 
-              type="number" 
-              min="0" 
-              step="1" 
-              value={Math.round((Number(mgrBudget) || 0) / Math.max(0.1, Number(state.rate) || 20.36))} 
-              onChange={(e) => {
-                const val = parseFloat(e.target.value);
-                const safe = Number.isFinite(val) && val >= 0 ? val : 0;
-                setMgrBudget(String(Math.round(safe * Math.max(0.1, Number(state.rate) || 20.36))));
-              }} 
-            />
-          </label>
+          <BudgetFields key={draftBase + mgrCurrency} state={state} currency={mgrCurrency}
+          originalCurrency={currencyOfTrip(managedTrip)} original={managedTrip.budget || 0}
+          text={mgrBudget} onChange={value => { mgrDirtyRef.current = true; setMgrBudget(value); }} />
         </div>
         <div className="form-grid">
           <label>目的地貨幣
@@ -1406,17 +1427,19 @@ export function Settings({
           </label>
         </div>
 
+        </fieldset>
         <div style={{ marginTop: '1.5rem', display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
           <button 
             className="primary" 
             type="button" 
-            onClick={handleSaveManagedTrip}
+            disabled={readOnlyTrip || staleTrip || amountEntry(mgrBudget, mgrCurrency) == null} onClick={handleSaveManagedTrip}
             style={{ flex: 1, minWidth: '150px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', padding: '0.75rem' }}
           >
             <CheckCircle2 size={18} /> 儲存旅程修改
           </button>
           <button 
             type="button" 
+            disabled={!!managedTrip.sharing && !['owner', 'admin'].includes(managedTrip.sharing.role)}
             onClick={() => setShowDeleteConfirm(true)}
             style={{ 
               flex: 1, 

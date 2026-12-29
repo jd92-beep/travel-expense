@@ -324,12 +324,12 @@ await property('calendar preserves overnight elapsed time, timezone aliases and 
   assert.ok(document.replace(/\r\n /g, '').includes('SUMMARY:' + spot.name.replace(/,/g, '\\,')));
 });
 
-await property('budget divisor uses the itinerary or inclusive dates and respects the trip phase', s => {
+await property('budget divisor uses inclusive dates even with a partial itinerary and respects the trip phase', s => {
   const start = s.int(2, 15), count = s.int(1, 10);
   const current = state(trip('a', { startDate: date(start), endDate: date(start + count - 1) }));
   current.budget = s.int(0, 999999);
   const days = s.list(s.int(0, 15), i => ({ day: i + 1, date: date(i + 1), spots: [], region: '' }));
-  assert.equal(dailyBudgetAmount(current, days), Math.round(current.budget / (days.length || count)));
+  assert.equal(dailyBudgetAmount(current, days), Math.round(current.budget / count));
   const selected = s.int(start - 1, start + count);
   assert.equal(getTripPhase(current, date(selected)), selected < start ? 'prep' : selected >= start + count ? 'post' : 'trip');
 });

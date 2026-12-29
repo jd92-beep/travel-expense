@@ -1,68 +1,80 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction } from 'react';
+import { budgetSnapshot, expenseBuckets, hasLargeCost, summarizeExpenses } from '../../../contracts/ledger-budget';
+import { ExpensePace } from '../../../contracts/ui/ExpensePace';
+import '../../../contracts/ui/expense-pace.css';
+import { BudgetCurrency, BudgetEditor, BudgetHelp, useTripBudget } from '../components/journey/TripBudget';
+import { useEffect, useMemo, useRef, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { motion } from 'motion/react';
-import { ArrowLeft, BarChart3, ChevronRight, Info, Pencil, PieChart, ReceiptText, TrendingUp, Trophy, Users, WalletCards } from 'lucide-react';
+import { ArrowLeft, BarChart3, PieChart, ReceiptText, TrendingUp, Trophy, Users, WalletCards } from 'lucide-react';
 import { CATEGORIES, PAYMENTS } from '../lib/constants';
 import { activeTrip, scopedReceiptsForTrip } from '../domain/trip/normalize';
-import { enqueueChange } from '../lib/changeJournal';
-import { budgetDayCount, categoryById, computeSettlements, dailyBudgetAmount, displayStore, fmt, getItinerary, getPersons, getReceiptHkdAmount, getReceiptTripAmount, getResolvedTripCurrency, todayForReceipts } from '../lib/domain';
-import type { AppState, CategoryId, PaymentId, Receipt } from '../lib/types';
-import { amountToHkd, formatCurrencyAmount, hkdToCurrency } from '../lib/currency';
+import { categoryById, computeSettlements, displayStore, getItinerary, getPersons } from '../lib/domain';
+import type { AppState, Receipt } from '../lib/types';
+import { amountToHkd, formatCurrencyAmount } from '../lib/currency';
 import { needsTranslation, splitInlineTranslation, translateStoreNames } from '../lib/storeTranslation';
-import { EmptyState, GlassCard, StatusPill, TickerMoney } from '../components/ui';
+import { EmptyState, GlassCard, StatusPill } from '../components/ui';
 import { AvatarBadge } from '../components/AvatarBadge';
 import { VisualIcon } from '../components/VisualIcon';
 import { categoryIconId } from '../lib/iconManifest';
 import { SettlementPlan } from '../../../contracts/ui/SettlementPlan';
 import { isExpenseReceipt } from '../../../contracts/settlement';
-import { moneyText } from '../../../contracts/ledger-money';
+import { moneyText, majorUnits, minorUnits } from '../../../contracts/ledger-money';
 import '../styles/stats.css';
 
-type StatBucket = { id: string; name: string; color: string; total: number; icon?: string };
+type Model = ReturnType<typeof useTripBudget>;
 
-export function Stats({ state, setState, updateState, onTab, onReturnToItinerary, onRecord }: {
+export function Stats({ state, setState, updateState, onReturnToItinerary, onRecord }: {
   state: AppState; setState?: Dispatch<SetStateAction<AppState>>;
   updateState: (patch: Partial<AppState>) => void; onTab?: (tab: any) => void;
   onReturnToItinerary?: () => void; onRecord?: (row: Receipt) => void;
 }) {
   const trip = activeTrip(state);
-  const scopedState = { ...state, receipts: scopedReceiptsForTrip(state, trip).filter(isExpenseReceipt) };
+  const rows = useMemo(() => scopedReceiptsForTrip(state, trip).filter(isExpenseReceipt), [state, trip]);
   const settlement = useMemo(() => computeSettlements(state), [state]);
   const blocked = settlement.problems.length > 0;
   const exact = (n: number) => (settlement.currency === 'JPY' ? '¥' : settlement.currency + ' ') + moneyText(n, settlement.currency);
   const persons = getPersons(state);
-  const itinerary = getItinerary(state);
-  const resolvedTripCurrency = getResolvedTripCurrency(state, trip);
+  const itinerary = useMemo(() => getItinerary(state), [state]);
+  const model = useTripBudget(state, rows, itinerary);
+  const { primary: resolvedTripCurrency, today, summary } = model;
   const toHkd = (amt: number) => amountToHkd(amt, resolvedTripCurrency, state);
-  const analysisReceipts = scopedState.receipts.filter((r) => state.statsIncludeTransportLodging || !isBigTripItem(r));
-  const catTotals = categoryTotals(analysisReceipts, state, resolvedTripCurrency);
-  const payTotals = paymentTotals(analysisReceipts, state, resolvedTripCurrency);
-  const analysisTotal = analysisReceipts.reduce((s, r) => s + getReceiptTripAmount(r, state, resolvedTripCurrency), 0);
-  const trueTotal = scopedState.receipts.reduce((s, r) => s + getReceiptTripAmount(r, state, resolvedTripCurrency), 0);
+  const allTrip = useMemo(() => model.currency === resolvedTripCurrency ? summary : summarizeExpenses(rows, state, resolvedTripCurrency), [model.currency, summary, rows, state, resolvedTripCurrency]);
+  const allHkd = model.currency === 'HKD' ? summary : summarizeExpenses(rows, state, 'HKD');
+  const analysisReceipts = state.statsIncludeTransportLodging ? rows : rows.filter(r => !hasLargeCost(r));
+  const analysis = analysisReceipts === rows ? allTrip : summarizeExpenses(analysisReceipts, state, resolvedTripCurrency);
+  const hkd = analysisReceipts === rows ? allHkd : summarizeExpenses(analysisReceipts, state, 'HKD');
+  const catTotals = expenseBuckets(CATEGORIES, analysis, hkd, 'categories');
+  const payTotals = expenseBuckets(PAYMENTS, analysis, hkd, 'payments');
+  const maximum = (values: number[]) => Math.max(1, ...values.map(Math.abs));
+  const maxCategory = maximum(catTotals.map(c => c.total));
+  const maxPayment = maximum(payTotals.map(p => p.total));
   const maxPersonTotal = Math.max(1, ...settlement.paidByPerson.map(Math.abs));
   // Shared-trip attribution: which app member recorded/paid how much. Keyed by ownerId so
   // 'You' vs each trip-mate is explicit; receipts without an owner (pre-sharing locals)
   // group under 本機紀錄 so the bar set still sums to the visible total.
   const memberContributions = useMemo(() => {
     if (!trip.sharing?.isShared) return [];
-    const byOwner = new Map<string, { owner: string; label: string; count: number; total: number }>();
-    for (const r of scopedState.receipts) {
+    const byOwner = new Map<string, { owner: string; label: string; count: number; total: number; hkd: number }>();
+    for (const r of rows) {
       const key = r.ownerId || 'local';
       const label = r.ownerId
         ? (r.createdByLabel === 'You' ? '你' : (r.createdByLabel || '旅伴'))
         : '本機紀錄';
-      const entry = byOwner.get(key) || { owner: key, label, count: 0, total: 0 };
+      const entry = byOwner.get(key) || { owner: key, label, count: 0, total: 0, hkd: 0 };
       entry.count += 1;
-      entry.total += getReceiptTripAmount(r, state, resolvedTripCurrency);
+      entry.total += minorUnits(allTrip.amounts.get(r) || 0, resolvedTripCurrency);
+      entry.hkd += minorUnits(allHkd.amounts.get(r) || 0, 'HKD');
       byOwner.set(key, entry);
     }
-    return [...byOwner.values()].sort((a, b) => b.total - a.total);
-  }, [trip.sharing?.isShared, scopedState.receipts, state, resolvedTripCurrency]);
-  const maxMemberTotal = Math.max(1, ...memberContributions.map((entry) => entry.total));
+    return [...byOwner.values()].sort((a, b) => b.total - a.total).map(e => ({
+      ...e, total: majorUnits(e.total, resolvedTripCurrency), hkd: majorUnits(e.hkd, 'HKD'),
+    }));
+  }, [trip.sharing?.isShared, rows, allTrip, allHkd, resolvedTripCurrency]);
+  const maxMemberTotal = maximum(memberContributions.map(entry => entry.total));
   const MEMBER_COLORS = ['#1E4D6B', '#8B4A6B', '#2D6E48', '#9A6A1B', '#5b4a68', '#C23B5E'];
-  const topReceipts = scopedState.receipts
-    .filter((r) => state.top10IncludeBigItems || !isFlightOrHotelItem(r))
+  const topReceipts = rows
+    .filter(r => (allTrip.amounts.get(r) || 0) > 0 && (state.top10IncludeBigItems || !isFlightOrHotelItem(r)))
     .slice()
-    .sort((a, b) => getReceiptHkdAmount(b, state) - getReceiptHkdAmount(a, state))
+    .sort((a, b) => (allTrip.amounts.get(b) || 0) - (allTrip.amounts.get(a) || 0))
     .slice(0, 10);
   const topStoreDisplay = useMemo(() => topReceipts.map((r) => {
     const rawName = displayStore(r);
@@ -126,25 +138,11 @@ export function Stats({ state, setState, updateState, onTab, onReturnToItinerary
     // when updateState() above triggers a re-render with the same names.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [topNamesKey]);
-  const trend = Object.entries(analysisReceipts.reduce<Record<string, number>>((acc, r) => {
-    acc[r.date] = (acc[r.date] || 0) + getReceiptTripAmount(r, state, resolvedTripCurrency);
-    return acc;
-  }, {})).sort(([a], [b]) => a.localeCompare(b));
-  // Shared with Dashboard via domain.ts so Home and Stats always show the same dailyBudget.
-  const tripDayCount = budgetDayCount(state, itinerary, trend.length);
-  const dailyBudget = dailyBudgetAmount(state, itinerary, trend.length);
-  const dailyAverage = Math.round(trueTotal / tripDayCount);
+  const { trend } = analysis;
+  const { daily: dailyBudget } = budgetSnapshot(allTrip, state, resolvedTripCurrency, { ...trip, itinerary }, today);
+  const maxDay = maximum(trend.map(([, n]) => n));
   const overBudgetDays = trend.filter(([, total]) => dailyBudget > 0 && total > dailyBudget).length;
-  const budgetStory = buildBudgetStoryCards({
-    budget: Number(state.budget) || 0,
-    analysisTotal,
-    tripDayCount,
-    trend,
-    itinerary,
-    resolvedTripCurrency,
-    toHkd,
-    today: todayForReceipts(state, itinerary),
-  });
+  const budgetStory = buildBudgetStoryCards(model);
 
   return (
     <section className="japanese-washi-bg w-full min-h-screen px-4 pb-28 pt-6 relative overflow-y-auto stats-tab stats-cockpit stats-screen preview-stats-screen">
@@ -156,20 +154,31 @@ export function Stats({ state, setState, updateState, onTab, onReturnToItinerary
         <div className="stats-command-title-row">
           <h2 className="stats-command-title">預算使用分析</h2>
           <span className="stats-record-pill">
-            <StatusPill tone="info" icon={<ReceiptText size={14} />}>{analysisReceipts.length} 筆紀錄</StatusPill>
+            <StatusPill tone="info" icon={<ReceiptText size={14} />}>{rows.length} 筆紀錄</StatusPill>
           </span>
         </div>
-        <SpendingCompass categories={catTotals} dailyBudget={dailyBudget} dailyAverage={dailyAverage} state={state} setState={setState} updateState={updateState} onTab={onTab} />
+        <SpendingCompass model={model} state={state} setState={setState} updateState={updateState} />
       </GlassCard>
 
       <DataPanel
         className="trend-panel preview-daily-pace"
         icon={<TrendingUp size={19} />}
         title="每日開支走勢"
-        status={<StatusPill tone={overBudgetDays ? 'warning' : 'ok'}>{overBudgetDays ? `${overBudgetDays} 日超支` : '未超支'}</StatusPill>}
+        status={<StatusPill tone={!trend.length || !dailyBudget ? 'neutral' : overBudgetDays ? 'warning' : 'ok'}>
+          {!trend.length ? '未有紀錄' : !dailyBudget ? '未有預算線' : overBudgetDays ? overBudgetDays + ' 日超支' : '未超支'}
+        </StatusPill>}
       >
-        {trend.length ? <BudgetPaceChart trend={trend} dailyBudget={dailyBudget} dailyAverage={dailyAverage} state={state} /> : null}
-        {trend.length ? <details className="journey-data-details"><summary>查看每日開支數字</summary>{trend.map(([date, total]) => <Bar key={date} label={date} value={total} state={{ ...scopedState, receipts: analysisReceipts }} color={dailyBudget > 0 && total > dailyBudget ? '#C23B5E' : '#2d5a8e'} />)}</details> : <EmptyState title="未有紀錄" description="記錄多日開支即可查看趨勢。" />}
+        <p className="pace-scope">{state.statsIncludeTransportLodging ? '全部支出' : '不計機票、交通及住宿'} · {analysisReceipts.length} 筆紀錄</p>
+        {analysis.unpriced > 0 && <p role="status">{analysis.unpriced} 筆未能換算，圖表不包括這些紀錄。</p>}
+        {analysis.dates.has('') && <p className="pace-scope">未設定日期：{formatCurrencyAmount(analysis.dates.get('')!, resolvedTripCurrency)}（不列入走勢）</p>}
+        {trend.length > 0 && <>
+          <ExpensePace trend={trend} daily={dailyBudget} currency={resolvedTripCurrency} hkdByDay={hkd.dates} />
+          <details className="journey-data-details"><summary>查看每日開支數字</summary>
+            {trend.map(([date, total]) => <Bar key={date} label={date} value={total} currency={resolvedTripCurrency}
+              hkd={hkd.dates.get(date)} max={maxDay} color={dailyBudget > 0 && total > dailyBudget ? '#C23B5E' : '#2d5a8e'} />)}
+          </details>
+        </>}
+        {!trend.length && <EmptyState title="未有紀錄" description="記錄有日期的開支即可查看趨勢。" />}
       </DataPanel>
 
       <section className="stats-story-grid" aria-label="Budget story cards">
@@ -194,7 +203,7 @@ export function Stats({ state, setState, updateState, onTab, onReturnToItinerary
         title="分帳結算"
         status={<StatusPill tone={blocked || settlement.transfers.length ? 'warning' : 'ok'}>{blocked ? '待核對' : settlement.transfers.length ? '需要結算' : '不用轉帳'}</StatusPill>}
       >
-        <SettlementPlan key={trip.id} settlement={settlement} tripId={trip.id} today={todayForReceipts(state)}
+        <SettlementPlan key={trip.id} settlement={settlement} tripId={trip.id} today={today}
           toHkd={toHkd}
           onRecord={trip.sharing?.role === 'viewer' ? undefined : onRecord}
           avatar={person => <AvatarBadge person={person} size="sm" />}
@@ -203,7 +212,7 @@ export function Stats({ state, setState, updateState, onTab, onReturnToItinerary
 
       <DataPanel className="payer-panel" icon={<WalletCards size={19} />} title="付款人" status={<StatusPill tone="neutral">全部紀錄</StatusPill>}>
         {persons.map((p, i) => (
-          <Bar key={p.id} label={p.name} leading={<AvatarBadge person={p} size="sm" />} value={settlement.paidByPerson[i]} max={maxPersonTotal} state={scopedState} color={p.color} />
+          <Bar key={p.id} label={p.name} leading={<AvatarBadge person={p} size="sm" />} value={settlement.paidByPerson[i]} max={maxPersonTotal} currency={resolvedTripCurrency} hkd={toHkd(settlement.paidByPerson[i])} estimated color={p.color} />
         ))}
         {settlement.crossPrivate.length > 0 && (
           <div className="mini-list">
@@ -219,7 +228,7 @@ export function Stats({ state, setState, updateState, onTab, onReturnToItinerary
                 label={`${entry.label} · ${entry.count} 筆`}
                 value={entry.total}
                 max={maxMemberTotal}
-                state={scopedState}
+                currency={resolvedTripCurrency} hkd={entry.hkd}
                 color={MEMBER_COLORS[idx % MEMBER_COLORS.length]}
               />
             ))}
@@ -228,11 +237,11 @@ export function Stats({ state, setState, updateState, onTab, onReturnToItinerary
       </DataPanel>
 
       <DataPanel className="category-panel" icon={<PieChart size={19} />} title="類別" status={<StatusPill tone="neutral">{state.statsIncludeTransportLodging ? '包含大額' : '日常支出'}</StatusPill>}>
-        {catTotals.length ? catTotals.map((c) => <Bar key={c.id} label={c.name} leading={<VisualIcon id={categoryIconId(c.id)} label={c.name} size="sm" />} value={c.total} state={{ ...scopedState, receipts: analysisReceipts }} color={c.color} />) : <EmptyState title="未有紀錄" description="記帳後會顯示類別分佈。" />}
+        {catTotals.length ? catTotals.map((c) => <Bar key={c.id} label={c.name} leading={<VisualIcon id={categoryIconId(c.id)} label={c.name} size="sm" />} value={c.total} currency={resolvedTripCurrency} hkd={c.totalHkd} max={maxCategory} color={c.color} />) : <EmptyState title="未有紀錄" description="記帳後會顯示類別分佈。" />}
       </DataPanel>
 
       <DataPanel className="payment-panel" icon={<BarChart3 size={19} />} title="支付方式" status={<StatusPill tone="neutral">{payTotals.length} 種方式</StatusPill>}>
-        {payTotals.length ? payTotals.map((p) => <Bar key={p.id} label={p.name} value={p.total} state={{ ...scopedState, receipts: analysisReceipts }} color={p.color} />) : <EmptyState title="未有紀錄" description="按付款方式統計。" />}
+        {payTotals.length ? payTotals.map((p) => <Bar key={p.id} label={p.name} value={p.total} currency={resolvedTripCurrency} hkd={p.totalHkd} max={maxPayment} color={p.color} />) : <EmptyState title="未有紀錄" description="按付款方式統計。" />}
       </DataPanel>
 
       <DataPanel
@@ -261,7 +270,7 @@ export function Stats({ state, setState, updateState, onTab, onReturnToItinerary
       <GlassCard className="stats-controls stats-glass" tone="control">
         <div>
           <h2>統一口徑</h2>
-          <p>同主頁及設定共用。分帳仍計算全部收據。</p>
+          <p>只影響每日走勢、類別、支付方式和主頁的今日支出。總預算及分帳仍計算全部已確認開支。</p>
         </div>
         <div className="stats-toggle-row">
           <label className="check-row inline-check stats-switch">
@@ -276,288 +285,89 @@ export function Stats({ state, setState, updateState, onTab, onReturnToItinerary
   );
 }
 
-function SpendingCompass({ categories, dailyBudget, dailyAverage, state, setState, updateState, onTab }: { categories: StatBucket[]; dailyBudget: number; dailyAverage: number; state: AppState; setState?: Dispatch<SetStateAction<AppState>>; updateState: (patch: Partial<AppState>) => void; onTab?: (tab: any) => void }) {
-  const [isEditingBudget, setIsEditingBudget] = useState(false);
-  const [editBudgetVal, setEditBudgetVal] = useState('');
-  const trip = activeTrip(state);
-  const resolvedTripCurrency = getResolvedTripCurrency(state, trip);
-
-  const scopedReceipts = scopedReceiptsForTrip(state, trip);
-  const totalTrip = scopedReceipts.reduce((s, r) => s + getReceiptTripAmount(r, state, resolvedTripCurrency), 0);
-  const totalHkd = scopedReceipts.reduce((s, r) => s + getReceiptHkdAmount(r, state), 0);
-
-  // Multi-currency chips: HKD + every currency this trip actually uses (trip.currencies +
-  // per-receipt currencies from mixed-currency legs, e.g. a Europe trip paying CHF/EUR/CZK).
-  // Single-currency trips naturally degrade to the old binary [HKD, tripCurrency] pair.
-  // Capped at 6 chips total to keep the pill row usable on phones.
-  const chipCurrencies = (() => {
-    const seen = new Set<string>();
-    const chips: string[] = [];
-    for (const code of ['HKD', resolvedTripCurrency, ...(trip.currencies || []), ...scopedReceipts.map((r) => r.currency || r.originalCurrency || '')]) {
-      const c = String(code || '').toUpperCase();
-      if (!c || seen.has(c)) continue;
-      seen.add(c);
-      chips.push(c);
-      if (chips.length >= 6) break;
-    }
-    return chips;
-  })();
-  const storedDisplayCurrency = state.displayCurrency || 'HKD';
-  // A stale selection (e.g. after switching trips) falls back to HKD gracefully.
-  const displayCurrency = chipCurrencies.includes(storedDisplayCurrency) ? storedDisplayCurrency : 'HKD';
-
-  // Convert an amount denominated in the trip currency into the selected display currency
-  // (identity for the trip currency itself; everything else round-trips through the HKD anchor).
-  const tripAmtToDisplay = (amt: number) => displayCurrency === resolvedTripCurrency
-    ? amt
-    : Math.round(hkdToCurrency(amountToHkd(amt, resolvedTripCurrency, state), displayCurrency, state));
-
-  const activeTotal = displayCurrency === 'HKD'
-    ? totalHkd
-    : (displayCurrency === resolvedTripCurrency
-      ? totalTrip
-      : scopedReceipts.reduce((s, r) => s + getReceiptTripAmount(r, state, displayCurrency), 0));
-  const activeBudget = tripAmtToDisplay(Number(state.budget) || 0);
-
-  const slices = categorySlices(categories, totalTrip);
-  const top = slices[0];
-  const safeBudget = Math.max(0, activeBudget);
-  const usedPercent = safeBudget > 0 ? Math.round(activeTotal / safeBudget * 100) : 0;
-  const shownPercent = safeBudget > 0 ? `${usedPercent}%` : '--';
-  const remaining = Math.max(0, safeBudget - activeTotal);
-  const overBudget = safeBudget > 0 && activeTotal > safeBudget;
-  const ring = `conic-gradient(${overBudget ? 'var(--journey-danger)' : 'var(--fn-stats-fill, var(--journey-accent))'} 0deg ${Math.max(0, Math.min(100, usedPercent)) * 3.6}deg, var(--journey-rule) 0deg 360deg)`;
-  const delta = overBudget ? activeTotal - safeBudget : remaining;
-
-  const fmtValue = (amt: number) => {
-    return formatCurrencyAmount(amt, displayCurrency);
-  };
-
-  const activeDailyBudget = tripAmtToDisplay(dailyBudget);
-  const activeDailyAverage = tripAmtToDisplay(dailyAverage);
-  const activeTopTotal = top ? tripAmtToDisplay(top.total) : 0;
-
-  const handleUpdateBudget = (newBudgetVal: string) => {
-    const rawInput = Number(newBudgetVal) || 0;
-    // The budget is stored denominated in the trip currency; convert the input from
-    // whatever display currency is active (identity for the trip currency, HKD-anchored
-    // round-trip for HKD and any third currency chip).
-    let newBudget: number;
-    if (displayCurrency === resolvedTripCurrency) {
-      newBudget = rawInput;
-    } else {
-      // No-op edit (typed equals the displayed rounded figure) keeps the stored budget —
-      // a display-rounded round-trip would otherwise drift it on every save.
-      const displayed = Math.round(tripAmtToDisplay(Number(state.budget) || 0));
-      newBudget = rawInput === displayed
-        ? (Number(state.budget) || 0)
-        : Math.round(hkdToCurrency(amountToHkd(rawInput, displayCurrency, state), resolvedTripCurrency, state));
-    }
-    if (setState) {
-      const now = Date.now();
-      const nextTrip = {
-        ...trip,
-        budget: newBudget,
-        version: (trip.version || 0) + 1,
-        updatedAt: now,
-      };
-
-      setState((prev: AppState) => ({
-        ...prev,
-        budget: newBudget,
-        trips: (prev.trips || []).map((t) => t.id === trip.id ? nextTrip : t),
-        syncQueue: enqueueChange(prev.syncQueue, {
-          type: 'trip',
-          entityId: trip.id,
-          op: 'update',
-          payload: {
-            tripId: trip.id,
-            sourceId: nextTrip.sourceId || `trip_${nextTrip.id}`,
-            updatedAt: nextTrip.updatedAt,
-          },
-        }),
-      }));
-    } else {
-      updateState({ budget: newBudget });
-    }
-    setIsEditingBudget(false);
-  };
-
+function SpendingCompass({ model, state, setState, updateState }: {
+  model: Model; state: AppState; setState?: Dispatch<SetStateAction<AppState>>; updateState: (patch: Partial<AppState>) => void;
+}) {
+  const { budget: b, summary, currency } = model;
+  const fmtValue = (value: number) => formatCurrencyAmount(value, currency);
+  const shownPercent = b.enabled ? b.percentage : '—';
+  const used = b.unpriced ? '—' : fmtValue(b.spent);
+  const total = b.original > 0 ? b.budget > 0 ? fmtValue(b.budget) : '無法換算' : '未設定';
+  const top = expenseBuckets(CATEGORIES, summary, summary, 'categories').filter(c => c.total > 0)
+    .sort((a, b) => b.total - a.total)[0];
+  const activeColor = b.over ? 'var(--journey-danger)' : 'var(--fn-stats-fill, var(--journey-accent))';
+  const ring = 'conic-gradient(' + activeColor + ' 0deg ' + b.progress * 3.6 + 'deg, var(--journey-rule) 0deg 360deg)';
   return (
-    <div className={`spending-compass ${overBudget ? 'is-over-budget' : ''}`.trim()} aria-label={`預算使用分析，已用 ${shownPercent}，支出 ${fmtValue(activeTotal)}，預算 ${fmtValue(safeBudget)}`} style={{ '--compass-ring': ring } as CSSProperties}>
+    <div className={'spending-compass' + (b.over ? ' is-over-budget' : '')} aria-label={'預算使用分析，已用 ' + shownPercent + '，支出 ' + used + '，預算 ' + total} style={{ '--compass-ring': ring } as CSSProperties}>
       <div className="preview-budget-heading">
-        <span>預算羅盤</span>
-        <Info size={17} aria-hidden="true" />
-        <div className="preview-budget-currency" role="group" aria-label="顯示貨幣">
-          {chipCurrencies.map((code) => (
-            <button
-              key={code}
-              type="button"
-              className={displayCurrency === code ? 'is-active' : ''}
-              onClick={() => updateState({ displayCurrency: code })}
-              style={{ cursor: 'pointer' }}
-            >
-              {code}
-            </button>
-          ))}
-        </div>
+        <span>全程預算</span>
+        <BudgetCurrency model={model} updateState={updateState} className="preview-budget-currency" />
       </div>
+      {b.unavailable && <p role="status">{b.unpriced ? b.unpriced + ' 筆開支未能換算，請檢查匯率。' : '請切換到 ' + model.primary + '。'}</p>}
       <div className="preview-budget-overview">
         <div className="preview-budget-main">
           <div className="spending-compass-ring" aria-hidden="true">
             <div className="spending-compass-copy">
               <span>預算使用</span>
-              <strong>{safeBudget > 0 ? <TickerMoney text={usedPercent > 9999 ? '>9999%' : usedPercent < -999 ? '<-999%' : shownPercent} /> : shownPercent}</strong>
-              <small>{safeBudget > 0 ? (overBudget ? '已超預算' : '已使用') : '未設定預算'}</small>
-              {/* The exact value remains in the adjacent KPI and accessible summary. */}
-              {fmtValue(activeTotal).length <= 13 && <b><TickerMoney text={fmtValue(activeTotal)} /></b>}
+              <strong>{b.percent > 9999 ? '>9999%' : b.percent < -999 ? '<-999%' : shownPercent}</strong>
+              <small>{b.unavailable ? '無法換算' : !b.enabled ? '未設定預算' : b.over ? '已超預算' : b.spent < 0 ? '淨退款' : '已使用'}</small>
+              {used.length <= 13 && <b>{used}</b>}
             </div>
           </div>
           <div className="spending-compass-legend" aria-label="預算比例">
-            <span className="spending-compass-slice" style={{ '--slice-color': overBudget ? 'var(--journey-danger)' : 'var(--fn-stats-fill, var(--journey-accent))' } as CSSProperties}><i aria-hidden="true" />已使用</span>
+            <span className="spending-compass-slice" style={{ '--slice-color': activeColor } as CSSProperties}><i aria-hidden="true" />已使用</span>
             <span className="spending-compass-slice" style={{ '--slice-color': 'var(--journey-rule)' } as CSSProperties}><i aria-hidden="true" />尚餘預算</span>
           </div>
         </div>
         <div className="preview-budget-side">
           <div className="preview-budget-total">
             <span>總預算</span>
-            {isEditingBudget ? (
-              <div className="flex items-center gap-1">
-                <input
-                  type="number"
-                  className="w-20 text-sm px-1 py-0.5 rounded border border-gray-300 text-slate-800"
-                  aria-label="預算金額"
-                  value={editBudgetVal}
-                  onChange={(e) => setEditBudgetVal(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      handleUpdateBudget(editBudgetVal);
-                    }
-                  }}
-                  autoFocus
-                />
-                <button
-                  type="button"
-                  className="text-xs bg-slate-800 text-white px-2 py-0.5 rounded"
-                  onClick={() => {
-                    handleUpdateBudget(editBudgetVal);
-                  }}
-                >
-                  儲存
-                </button>
-              </div>
-            ) : (
-              <>
-                <strong>{safeBudget > 0 ? fmtValue(safeBudget) : '未設定'}</strong>
-                <button
-                  type="button"
-                  aria-label="編輯預算"
-                  onClick={() => {
-                    // Show the value in the currently active display currency. `showTripCurrency`
-                    // is only "not HKD" — a third-currency chip (e.g. USD on a JPY trip) must
-                    // show a converted figure, not the raw trip-currency budget.
-                    const initVal = displayCurrency === resolvedTripCurrency
-                      ? String(state.budget || '')
-                      : String(Math.round(tripAmtToDisplay(Number(state.budget) || 0)) || '');
-                    setEditBudgetVal(initVal);
-                    setIsEditingBudget(true);
-                  }}
-                  style={{ cursor: 'pointer' }}
-                >
-                  <Pencil size={15} aria-hidden="true" /> 編輯
-                </button>
-              </>
-            )}
+            <strong>{total}</strong>
+            <BudgetEditor model={model} state={state} setState={setState} />
           </div>
-          <div className="preview-budget-row is-used">
-            <span>已用</span>
-            <strong><TickerMoney text={fmtValue(activeTotal)} /></strong>
-          </div>
-          <div className="preview-budget-row">
-            <span>{overBudget ? '超出預算' : '尚餘預算'}</span>
-            <strong><TickerMoney text={fmtValue(delta)} /></strong>
+          <div className="preview-budget-row is-used"><span>已用</span><strong>{used}</strong></div>
+          <div className="preview-budget-row"><span>{b.over ? '超出預算' : '尚餘預算'}</span>
+            <strong>{b.enabled ? fmtValue(Math.abs(b.balance)) : '—'}</strong>
           </div>
           <div className="preview-budget-row preview-budget-stack">
             <span>每日預算</span>
-            <strong>{fmtValue(activeDailyBudget)}</strong>
-            <span>日均結餘</span>
-            <strong>{fmtValue(Math.max(0, activeDailyBudget - activeDailyAverage))}</strong>
+            <strong>{b.enabled && b.count ? fmtValue(b.daily) : '—'}</strong>
+            <span>日均支出</span>
+            <strong>{b.count && !b.unpriced ? fmtValue(b.average) : '—'}</strong>
           </div>
           <div className="preview-budget-row preview-budget-stack">
-            <span>最高類別</span>
-            <strong>{top ? top.name : '未有分類'}</strong>
-            <small>{top ? fmtValue(activeTopTotal) : '新增收據後顯示'}</small>
+            <span>最高類別</span><strong>{top ? top.name : '未有支出'}</strong>
+            <small>{top ? fmtValue(top.total) : '新增收據後顯示'}</small>
           </div>
         </div>
       </div>
-      <div
-        className="preview-budget-reminder"
-        onClick={() => onTab?.('settings')}
-        style={{ cursor: 'pointer' }}
-      >
-        <span>預算提醒：每日平均使用需 ≤ {fmtValue(activeDailyBudget || 0)}</span>
-        <ChevronRight size={20} aria-hidden="true" />
-      </div>
+      <BudgetHelp model={model} />
     </div>
   );
 }
 
-type BudgetStoryInput = {
-  budget: number;
-  analysisTotal: number;
-  tripDayCount: number;
-  trend: Array<[string, number]>;
-  itinerary: ReturnType<typeof getItinerary>;
-  resolvedTripCurrency: string;
-  toHkd: (amt: number) => number;
-};
-
-function buildBudgetStoryCards({
-  budget,
-  analysisTotal,
-  tripDayCount,
-  trend,
-  itinerary,
-  resolvedTripCurrency,
-  toHkd,
-  today,
-}: BudgetStoryInput & { today?: string }) {
-  const safeBudget = Math.max(0, budget);
-  const usedPercent = safeBudget > 0 ? Math.round(analysisTotal / safeBudget * 100) : 0;
-  const remaining = Math.max(0, safeBudget - analysisTotal);
-  const remainingDays = remainingTripDays(tripDayCount, trend, itinerary, today);
-  const remainingPerDay = Math.round(remaining / remainingDays);
-
-  const formatTrip = (amt: number) => `${resolvedTripCurrency === 'JPY' ? '¥' : resolvedTripCurrency + ' '}${fmt(amt)}`;
-  const formatHkd = (amt: number) => `HK$ ${fmt(toHkd(amt))}`;
-
+function buildBudgetStoryCards({ budget: b, currency }: Model) {
+  const cash = (n: number) => formatCurrencyAmount(n, currency);
+  const during = b.phase === 'during';
+  const dated = b.daysLeft > 0;
+  const allowance = dated && b.enabled;
   return [
     {
-      id: 'used-percent',
-      label: '已用比例',
-      value: safeBudget > 0 ? `${usedPercent}%` : '未設定',
-      detail: safeBudget <= 0 ? '先到 Settings 加預算' : usedPercent >= 100 ? `超出 ${formatTrip(analysisTotal - safeBudget)}` : `尚餘 ${formatTrip(remaining)} · ${formatHkd(remaining)}`,
-      tone: usedPercent >= 100 ? 'danger' : usedPercent >= 80 ? 'warning' : 'ok',
+      id: 'used-percent', label: '已用比例',
+      value: b.unavailable ? '—' : b.enabled ? b.percentage : '未設定',
+      detail: b.unavailable ? '請檢查匯率' : !b.enabled ? '可在上方設定預算'
+        : b.over ? '超出 ' + cash(-b.balance) : '尚餘 ' + cash(b.balance),
+      tone: b.over ? 'danger' : b.percent >= 80 ? 'warning' : 'ok',
     },
     {
       id: 'remaining-day',
-      label: '剩餘／每日',
-      value: formatTrip(remainingPerDay),
-      detail: `${remainingDays} 日口徑 · 等值 ${formatHkd(remainingPerDay)}`,
-      tone: remainingPerDay <= 0 && safeBudget > 0 ? 'danger' : remainingPerDay < Math.max(1, budget / tripDayCount * 0.35) ? 'warning' : 'ok',
+      label: !allowance ? '日均支出' : b.dayOver ? '今日超出' : during ? '今日可用' : '出發後每日可用',
+      value: b.unpriced || !b.count ? '—' : cash(allowance ? b.dayOver || b.available : b.average),
+      detail: !b.count ? '未設定日期' : b.phase === 'after' ? '旅程已結束 · 共 ' + b.count + ' 日'
+        : during ? '餘 ' + b.daysLeft + ' 日，含今日' : '全程 ' + b.count + ' 日',
+      tone: b.over || b.dayOver ? 'danger' : 'ok',
     },
-  ] as const;
-}
-
-function remainingTripDays(tripDayCount: number, trend: Array<[string, number]>, itinerary: ReturnType<typeof getItinerary>, today = new Date().toISOString().slice(0, 10)) {
-  const dates = (itinerary.length ? itinerary.map((day) => day.date) : trend.map(([date]) => date)).filter(Boolean).sort();
-  if (!dates.length) return Math.max(1, tripDayCount);
-  const elapsed = today < dates[0]
-    ? 1
-    : today > dates[dates.length - 1]
-      ? tripDayCount
-      : Math.max(1, dates.filter((date) => date <= today).length);
-  return Math.max(1, tripDayCount - elapsed + 1);
+  ];
 }
 
 function TopTenToggle({ includeBigItems, onChange }: { includeBigItems: boolean; onChange: (value: boolean) => void }) {
@@ -581,120 +391,20 @@ function DataPanel({ icon, title, status, children, className = '' }: { icon: Re
   );
 }
 
-function BudgetPaceChart({ trend, dailyBudget, dailyAverage, state }: { trend: Array<[string, number]>; dailyBudget: number; dailyAverage: number; state: AppState }) {
-  const trip = activeTrip(state);
-  const resolvedTripCurrency = getResolvedTripCurrency(state, trip);
-  const toHkd = (amt: number) => amountToHkd(amt, resolvedTripCurrency, state);
-  const currencySymbol = resolvedTripCurrency === 'JPY' ? '¥' : resolvedTripCurrency + ' ';
-
-  const max = Math.max(1, dailyBudget, ...trend.map(([, total]) => total));
-  const budgetLine = dailyBudget > 0 ? Math.max(4, Math.min(96, 100 - dailyBudget / max * 100)) : 96;
-  const overDays = trend.filter(([, total]) => dailyBudget > 0 && total > dailyBudget);
-  const peak = trend.slice().sort((a, b) => b[1] - a[1])[0];
-
-  return (
-    <div className="budget-pace" aria-label={`每日開支走勢，超支 ${overDays.length} 日，日均 ${currencySymbol}${fmt(dailyAverage)}`}>
-      <div className="budget-pace-summary">
-        <span><b><TickerMoney text={overDays.length} /></b><small>超支日</small></span>
-        <span><b><TickerMoney text={`${currencySymbol}${fmt(dailyBudget)}`} /></b><small>每日預算線</small></span>
-        <span><b>{peak ? peak[0] : '-'}</b><small>最高支出日</small></span>
-      </div>
-      <div className="budget-pace-chart" style={{ '--budget-line': `${budgetLine}%` } as CSSProperties}>
-        {dailyBudget > 0 && <i className="budget-pace-line" aria-hidden="true" />}
-        {trend.map(([date, total], idx) => {
-          const over = dailyBudget > 0 && total > dailyBudget;
-          const height = Math.max(8, Math.min(100, total / max * 100));
-          const label = trend.length <= 7 ? `Day ${idx + 1}` : date.slice(5);
-          return (
-            <div className={`budget-pace-day ${over ? 'over' : 'ok'}`} key={date} title={`${date}: ${currencySymbol}${fmt(total)} / HK$ ${fmt(toHkd(total))}`}>
-              <span className="budget-pace-bar">
-                <motion.i
-                  style={{ height: `${height}%` }}
-                  initial={{ height: 0 }}
-                  animate={{ height: `${height}%` }}
-                  transition={{ duration: 0.42, delay: idx * 0.025, ease: 'easeOut' }}
-                />
-              </span>
-              <small>{label}</small>
-            </div>
-          );
-        })}
-      </div>
-      {peak && (
-        <div className={`preview-budget-selected-day ${dailyBudget > 0 && peak[1] > dailyBudget ? 'is-over' : ''}`}>
-          <span>
-            <b>{peak[0]}</b>
-            <small>最高支出日</small>
-          </span>
-          <strong>{dailyBudget > 0 ? `${Math.round(peak[1] / dailyBudget * 100)}%` : '--'}</strong>
-          <span>
-            <b>{dailyBudget > 0 && peak[1] > dailyBudget ? '超出預算' : '預算內'}</b>
-            <small>HK$ {fmt(toHkd(peak[1]))}</small>
-          </span>
-          <ChevronRight size={20} aria-hidden="true" />
-        </div>
-      )}
-    </div>
-  );
-}
-
-function isBigTripItem(receipt: Receipt): boolean {
-  return receipt.category === 'flight' || receipt.category === 'lodging' || receipt.category === 'transport';
-}
-
 function isFlightOrHotelItem(receipt: Receipt): boolean {
   return receipt.category === 'flight' || receipt.category === 'lodging';
 }
 
-function categoryTotals(receipts: Receipt[], state: AppState, currency: string): StatBucket[] {
-  const known = new Set(CATEGORIES.map((c) => c.id));
-  const totals = CATEGORIES.map((c) => ({
-    ...c,
-    total: receipts.filter((r) => r.category === c.id).reduce((s, r) => s + getReceiptTripAmount(r, state, currency), 0)
-  })).filter((x) => x.total > 0);
-  const unknownTotal = receipts.filter((r) => !known.has(r.category as CategoryId)).reduce((s, r) => s + getReceiptTripAmount(r, state, currency), 0);
-  return unknownTotal > 0 ? [...totals, { id: 'unknown', icon: '?', name: '未分類', color: '#6b7280', total: unknownTotal }] : totals;
-}
-
-function paymentTotals(receipts: Receipt[], state: AppState, currency: string): StatBucket[] {
-  const known = new Set<string>(PAYMENTS.map((p) => p.id));
-  const totals = PAYMENTS.map((p) => ({
-    ...p,
-    total: receipts.filter((r) => r.payment === p.id).reduce((s, r) => s + getReceiptTripAmount(r, state, currency), 0)
-  })).filter((x) => x.total > 0);
-  const unknownTotal = receipts.filter((r) => !known.has(r.payment as PaymentId)).reduce((s, r) => s + getReceiptTripAmount(r, state, currency), 0);
-  return unknownTotal > 0 ? [...totals, { id: 'unknown', name: '其他方式', color: '#6b7280', total: unknownTotal }] : totals;
-}
-
-function categorySlices(categories: StatBucket[], total: number): StatBucket[] {
-  if (!total) return [];
-  const sorted = categories.slice().sort((a, b) => b.total - a.total);
-  const visible = sorted.slice(0, 4);
-  const rest = sorted.slice(4).reduce((sum, item) => sum + item.total, 0);
-  return rest > 0 ? [...visible, { id: 'other-categories', name: '其他類別', color: '#8b7d6d', total: rest }] : visible;
-}
-
-function Bar({ label, leading, value, state, color, max }: { label: string; leading?: ReactNode; value: number; state: AppState; color: string; max?: number }) {
-  const trip = activeTrip(state);
-  const resolvedTripCurrency = getResolvedTripCurrency(state, trip);
-
-  const valueHkd = amountToHkd(value, resolvedTripCurrency, state);
-
-  const currencySymbol = resolvedTripCurrency === 'JPY' ? '¥' : resolvedTripCurrency + ' ';
-  const summary = `${label}: ${currencySymbol}${moneyText(value, resolvedTripCurrency)} / ≈ HK$ ${moneyText(valueHkd, 'HKD')}`;
-  const total = max || Math.max(1, state.receipts.reduce((s, r) => s + getReceiptTripAmount(r, state, resolvedTripCurrency), 0));
-
+function Bar({ label, leading, value, currency, hkd, estimated, color, max }: {
+  label: string; leading?: ReactNode; value: number; currency: string; hkd?: number; estimated?: boolean; color: string; max: number;
+}) {
+  const primary = (currency === 'JPY' ? '¥' : currency + ' ') + moneyText(value, currency);
+  const secondary = currency !== 'HKD' && hkd != null ? (estimated ? '≈ ' : '') + 'HK$ ' + moneyText(hkd, 'HKD') : '';
+  const summary = label + ': ' + primary + (secondary ? ' / ' + secondary : '');
   return (
     <div className="bar-row" title={summary} aria-label={summary}>
-      <div><span>{leading}{label}</span><b>{currencySymbol}{moneyText(value, resolvedTripCurrency)} · ≈ HK$ {moneyText(valueHkd, 'HKD')}</b></div>
-      <div className="bar-track">
-        <motion.i
-          style={{ width: `${Math.min(100, Math.abs(value) / total * 100)}%`, background: color }}
-          initial={{ width: 0 }}
-          animate={{ width: `${Math.min(100, Math.abs(value) / total * 100)}%` }}
-          transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
-        />
-      </div>
+      <div><span>{leading}{label}</span><b>{primary}{secondary && ' · ' + secondary}</b></div>
+      <div className="bar-track"><i style={{ display: 'block', width: Math.min(100, Math.abs(value) / max * 100) + '%', background: color }} /></div>
     </div>
   );
 }

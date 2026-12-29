@@ -18,11 +18,11 @@ export function RepaymentForm({ tripId, transfer, today, currency, onRecord, onC
   const check = repaymentCheck(input, currency, transfer.amount);
   const show = (n: number) => currency + ' ' + moneyText(n, currency);
   useEffect(() => {
-    form.current?.querySelector('input')?.focus({ preventScroll: true });
+    form.current?.focus({ preventScroll: true });
     form.current?.scrollIntoView({ block: 'center', behavior: 'instant' });
   }, []);
   return (
-    <form ref={form} className="repayment-form" aria-label="記錄已還款"
+    <form ref={form} tabIndex={-1} className="repayment-form" aria-label="記錄已還款"
       onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); onCancel(); } }}
       onSubmit={event => {
         event.preventDefault();

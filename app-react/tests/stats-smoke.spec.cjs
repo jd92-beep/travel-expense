@@ -79,10 +79,10 @@ test('Stats settlement, filters, top expenses, and trend are usable', async ({ p
   const compass = page.locator('.spending-compass');
   await expect(compass).toBeVisible();
   await expect(compass).toContainText('預算使用');
-  await expect(compass).toContainText('69%');
+  await expect(compass).toContainText('306%');
   await expect(compass).toContainText('已用');
-  await expect(compass).toContainText('尚餘');
-  await expect(compass).toContainText('餐飲');
+  await expect(compass).toContainText('超出 HK$ 243.12');
+  await expect(compass).toContainText('住宿');
   await expect(compass).toContainText('最高');
   await expect(compass.locator('.spending-compass-slice')).toHaveCount(4);
   const compassMetrics = await compass.evaluate((node) => {

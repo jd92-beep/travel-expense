@@ -154,6 +154,9 @@ try {
         }
         return new Response(null, { status: 204 });
       };
+      const primary = ['USD', 'HKD', 'KRW', 'EUR'][[1, 2, 6, 11].indexOf(days)];
+      local.currencies = Array.from(new Set(['HKD', primary]));
+      local.budget = 123;
       const selected = { ...local, id: 'unrelated-trip' };
       const customItinerary = [{ ...selected.itinerary[0], note: 'Other trip only', spots: [{ name: 'Other trip only' }] }];
       const result = background
@@ -165,6 +168,7 @@ try {
       const tripWrites = writes.filter(r => r.resource === 'trips');
       assert.equal(tripWrites.length, legacy ? 2 : 1);
       assert.ok(!JSON.stringify(tripWrites).includes('Other trip only'), 'Missing days must not import another trip’s stops or notes');
+      assert.ok(tripWrites.every(r => r.body.budget_currency === primary && r.body.trip_currency === primary && r.body.budget_amount === 123));
       assert.ok(tripWrites.every(r => r.method === 'POST' && r.body.id === result.supabaseId && r.body.owner_id === userId));
       assert.ok(writes.some(r => r.resource === 'trip_members' && r.body.role === 'owner' && r.body.user_id === userId && r.body.trip_id === result.supabaseId));
       cases++;

@@ -26,7 +26,7 @@ async function seed(page) {
     sessionStorage.setItem('theme-audit', '1');
     localStorage.setItem('travel-expense-react:device-trust:v1', JSON.stringify({ ok: true, exp: Date.now() + 86400000 }));
     localStorage.setItem('boss-japan-tracker', JSON.stringify({
-      schemaVersion: 4, autoSync: false, lastTab: 'settings', activeTripId: 'theme-audit',
+      schemaVersion: 4, autoSync: false, lastTab: 'settings', activeTripId: 'theme-audit', budget: 42000,
       tripName: '東京・週末旅程', tripCurrency: 'JPY', rate: 20, rateMode: 'fixed',
       tripDateRange: { start: '2026-10-24', end: '2026-10-26' },
       trips: [{ id: 'theme-audit', name: '東京・週末旅程', active: true, version: 1, startDate: '2026-10-24', endDate: '2026-10-26', currencies: ['JPY'], timezones: ['Asia/Tokyo'], itinerary: [
@@ -281,7 +281,9 @@ for (const width of [344, 1280]) {
       async function route(tab) { await page.evaluate(tab => { location.hash = tab; },tab); }
       await check('settings', ['.settings-screen h2', '.theme-option-copy > span']);
       await route('dashboard');
-      await check('home', ['.journey-hero-heading h2','.journey-hero-heading p','.journey-quick-links button span','.journey-departure']);
+      await check('home', ['.journey-hero-heading h2','.journey-hero-heading p','.journey-quick-links button span','.journey-departure',
+        '.pocket-focus span','.pocket-focus strong','.pocket-add','.pocket-action','.pocket-totals dt','.pocket-totals dd',
+        '.pocket-currency button.is-active','.pocket-currency button:not(.is-active)']);
       await route('timeline');
       if (key === 'pocket_planner') await page.getByRole('button', {name:'行程規劃', exact:true}).click();
       const views = page.getByLabel('行程工具', {exact:true});

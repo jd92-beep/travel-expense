@@ -1,3 +1,4 @@
+import { currencyOfTrip } from '../../../../contracts/trip-currency';
 import type { Dispatch, SetStateAction } from 'react';
 import type { AppState, Person, TripProfile } from '../../lib/types';
 
@@ -30,5 +31,5 @@ export function currenciesForTrip(state: AppState, trip: Partial<TripProfile> | 
 }
 
 export function nonHomeCurrency(state: AppState, trip: Partial<TripProfile> | undefined, fallback = 'JPY'): string {
-  return currenciesForTrip(state, trip).find((code) => code !== (trip?.homeCurrency || 'HKD')) || fallback;
+  return currencyOfTrip(trip, fallback || state.tripCurrency);
 }

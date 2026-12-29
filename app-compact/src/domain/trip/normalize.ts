@@ -1,3 +1,4 @@
+import { currencyOfTrip } from '../../../../contracts/trip-currency';
 import { peopleForSwitch } from '../../../../contracts/ledger-people';
 import { receiptSnapshot } from '../../../../contracts/ledger-currency';
 import { packingSuggestions, dayQuestions } from '../../lib/journeyActivities';
@@ -280,7 +281,7 @@ export function switchTrip(state: AppState, tripId: string): Partial<AppState> |
     tripName: target.name,
     // 冇 budget 嘅旅程唔可以靜靜雞繼承上一個旅程嘅預算（Home 會顯示成總預算）。
     budget: Number.isFinite(Number(target.budget)) ? Number(target.budget) : 0,
-    tripCurrency: target.currencies?.find((c) => c !== 'HKD') || state.tripCurrency,
+    tripCurrency: currencyOfTrip(target, state.tripCurrency),
     customItinerary: target.itinerary || [],
     tripDateRange: { start: target.startDate, end: target.endDate },
     ...peopleForSwitch(state, tripId),
@@ -408,7 +409,7 @@ export function migrateAppState(input: unknown): AppState {
           item.itinerary?.length ? item.itinerary
             : item.id === preferredActiveId && Array.isArray(parsed.customItinerary) ? parsed.customItinerary : [],
           item.id,
-          item.currencies?.find((c) => c !== 'HKD') || parsed.tripCurrency || 'JPY',
+          currencyOfTrip(item, parsed.tripCurrency || 'JPY'),
         ),
         timezones: Array.isArray(item.timezones)
           ? Array.from(new Set(item.timezones.map(normalizeZone).filter(Boolean)))
@@ -416,7 +417,7 @@ export function migrateAppState(input: unknown): AppState {
         intelligence: normalizeTripIntelligence(
           item.intelligence,
           item.destinationSummary || trip.destinationSummary,
-          item.currencies?.find((currency) => currency !== 'HKD') || parsed.tripCurrency || 'JPY',
+          currencyOfTrip(item, parsed.tripCurrency || 'JPY'),
           Array.isArray(item.timezones) ? item.timezones[0] : trip.timezones?.[0],
         ),
       }))
@@ -455,7 +456,7 @@ export function migrateAppState(input: unknown): AppState {
       start: currentActiveTrip?.startDate || parsed.tripDateRange?.start || trip.startDate,
       end: currentActiveTrip?.endDate || parsed.tripDateRange?.end || trip.endDate,
     },
-    tripCurrency: currentActiveTrip?.currencies?.find((c) => c !== 'HKD') || parsed.tripCurrency || DEFAULT_STATE.tripCurrency,
+    tripCurrency: currencyOfTrip(currentActiveTrip, parsed.tripCurrency || DEFAULT_STATE.tripCurrency),
     customItinerary: (sameTrip ? parsed.customItinerary : currentActiveTrip?.itinerary) || null,
     statsIncludeTransportLodging,
     syncQueue: Array.isArray(parsed.syncQueue) ? parsed.syncQueue : [],

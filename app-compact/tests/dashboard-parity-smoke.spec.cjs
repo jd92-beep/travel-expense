@@ -60,7 +60,7 @@ async function openDashboard(page, statsIncludeTransportLodging, extraState = {}
   await expect(page.locator('.compact-mobile-action.has-alert')).toHaveCount(0);
   await expect(page.getByText('預算控制')).toHaveCount(0);
   await expect(page.getByText('預算提醒')).toHaveCount(0);
-  await expect(page.locator('.washi-budget-card')).toBeVisible();
+  await expect(page.locator('.trip-pocket')).toBeVisible();
   await expect(page.locator('.washi-today-stats-card .today-verdict')).toBeVisible();
   await expect(page.locator('.washi-today-stats-card .preview-dashboard-today-chart')).toBeVisible();
   // 今日狀態 shows the budget percentage once (ring only).
@@ -100,14 +100,14 @@ test('Dashboard spending toggle matches legacy semantics for today stats but bud
   const defaultPage = await defaultContext.newPage();
   await openDashboard(defaultPage, false);
   await expect(defaultPage.locator('.washi-today-stats-card').filter({ hasText: '今日支出' })).toContainText(/HK\$ (48|49|50)/);
-  await expect(defaultPage.locator('.preview-dashboard-budget-row.is-used')).toContainText('HK$ 500');
+  await expect(defaultPage.locator('.pocket-totals .is-used')).toContainText('HK$ 500');
   await defaultContext.close();
 
   const flippedContext = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
   const flippedPage = await flippedContext.newPage();
   await openDashboard(flippedPage, true);
   await expect(flippedPage.locator('.washi-today-stats-card').filter({ hasText: '今日支出' })).toContainText(/HK\$ (48\d|490|500)/);
-  await expect(flippedPage.locator('.preview-dashboard-budget-row.is-used')).toContainText('HK$ 500');
+  await expect(flippedPage.locator('.pocket-totals .is-used')).toContainText('HK$ 500');
   await flippedContext.close();
 });
 
@@ -182,11 +182,11 @@ test('Dashboard budget currency toggle follows active Korea trip currency', asyn
     ],
   });
 
-  const budgetCard = page.locator('.washi-budget-card');
-  await expect(budgetCard.locator('.preview-dashboard-currency')).toContainText('HKD');
-  await expect(budgetCard.locator('.preview-dashboard-currency')).toContainText('KRW');
-  await expect(budgetCard.locator('.preview-dashboard-currency')).not.toContainText('JPY');
-  await expect(budgetCard.locator('.preview-dashboard-budget-head .preview-dashboard-currency')).toHaveCSS('flex-direction', 'row');
+  const budgetCard = page.locator('.trip-pocket');
+  await expect(budgetCard.locator('.pocket-currency')).toContainText('HKD');
+  await expect(budgetCard.locator('.pocket-currency')).toContainText('KRW');
+  await expect(budgetCard.locator('.pocket-currency')).not.toContainText('JPY');
+  await expect(budgetCard.locator('.pocket-tools .pocket-currency')).toHaveCSS('flex-direction', 'row');
   await expect(budgetCard).toContainText('₩ 175,000');
   const todayCard = page.locator('.washi-today-stats-card');
   await expect(todayCard.locator('.preview-dashboard-today-currency')).toContainText('HKD');
@@ -575,7 +575,7 @@ test('Dashboard compact itinerary and recent expenses show denser Home informati
   await expect(page.locator('.dashboard-compact-itinerary-row').first()).toContainText('09:00');
   await expect(page.locator('.dashboard-compact-itinerary-row').first()).toContainText('Station Coffee');
   await expect(page.locator('.dashboard-compact-itinerary-row').first()).toContainText('Breakfast before train');
-  await expect(page.locator('.dashboard-compact-itinerary-row').first()).toContainText('¥600');
+  await expect(page.locator('.dashboard-compact-itinerary-row').first()).toContainText('¥ 600');
   await expect(page.locator('.dashboard-compact-recent-row')).toHaveCount(6);
   await expect(page.locator('.dashboard-compact-recent-row').first()).toContainText('Hotel Water');
   await expect(page.locator('.dashboard-compact-recent-row').last()).toContainText('Station Coffee');

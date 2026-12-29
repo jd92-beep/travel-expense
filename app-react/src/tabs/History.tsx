@@ -1,3 +1,4 @@
+import { currencyOfTrip } from '../../../contracts/trip-currency';
 import { useMemo, useState } from 'react';
 import { ChevronDown, RefreshCw, Search, X } from 'lucide-react';
 import { Reveal, Toast } from '../components/ui';
@@ -77,7 +78,7 @@ export function History({
       trips,
       tripName: target.name,
       budget: target.budget ?? state.budget,
-      tripCurrency: target.currencies?.find((c) => c !== 'HKD') || state.tripCurrency,
+      tripCurrency: currencyOfTrip(target, state.tripCurrency),
       customItinerary: target.itinerary || [],
       tripDateRange: { start: target.startDate, end: target.endDate },
     });

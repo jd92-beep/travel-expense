@@ -1,5 +1,5 @@
 const LIMIT = 128;
-type Precision = 2 | 10;
+type Precision = 0 | 1 | 2 | 3 | 4 | 10;
 const operators = /^[+−×÷]$/;
 const symbols = (text: string) => text.replace(/-/g, '−').replace(/\*/g, '×').replace(/\//g, '÷');
 
@@ -16,7 +16,7 @@ function format([n, d]: Fraction, precision: Precision): string | null {
   const magnitude = n < 0n ? -n : n;
   if (magnitude > BigInt(Number.MAX_SAFE_INTEGER) * d) return null;
   // Round once from the exact fraction, not from a ten-place preview or a float.
-  const scale = precision === 2 ? 100n : 10_000_000_000n;
+  const scale = 10n ** BigInt(precision);
   const rounded = (magnitude * scale + d / 2n) / d;
   // A cent preview can be zero; only the raw result distinguishes it from a free expense.
   if (!rounded) return n && precision === 10 ? null : '0';

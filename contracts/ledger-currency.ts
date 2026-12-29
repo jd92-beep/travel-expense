@@ -1,5 +1,6 @@
 // Both clients must retain the signed historical snapshot on import and reload.
 import { calculatorResult } from './calculator';
+import { currencyDigits } from './ledger-money';
 
 type ExchangeState = { rate: number; rateTable?: Record<string, { perHkd: number }> };
 type ReceiptMoney = { total: number; currency?: string; exchangeRate?: number; exchangeRatePinned?: boolean; hkdAmount?: number };
@@ -63,6 +64,25 @@ function decimalOperand(value: number) {
   return text.includes('e') ? value.toLocaleString('en-US', { useGrouping: false, maximumSignificantDigits: 21 }) : text;
 }
 
+export function knownRate(state: ExchangeState, currency: string): boolean {
+  const code = currency.toUpperCase();
+  const explicit = Number(state.rateTable?.[code]?.perHkd);
+  return (Number.isFinite(explicit) && explicit > 0) || Object.prototype.hasOwnProperty.call(FALLBACK_PER_HKD, code);
+}
+
+// One final rounding at the target currency's precision, not a rounded
+// intermediate HKD amount and not a whole dollar for every currency.
+export function convertAmount(value: number, from: string, to: string, state: ExchangeState): number {
+  const digits = currencyDigits(to);
+  if (digits < 0 || digits > 4 || !Number.isFinite(value)) return NaN;
+  let expression = decimalOperand(value);
+  if (from !== to) {
+    if (!knownRate(state, from) || !knownRate(state, to)) return NaN;
+    expression += '×' + decimalOperand(perHkdForCurrency(state, to)) + '÷' + decimalOperand(perHkdForCurrency(state, from));
+  }
+  return Number(calculatorResult(expression, digits as 0 | 1 | 2 | 3 | 4) ?? NaN);
+}
+
 export function receiptHkd(amount: number, perHkd: number, storedHkd?: number): number {
   // Historical snapshots were rounded to whole HKD. Keep those values on reload;
   // only a new amount/rate, a missing snapshot or a stale pin needs recalculation.
@@ -115,7 +135,9 @@ export function getReceiptTripAmount(r: ReceiptMoney, state: ExchangeState, reso
     return Number(r.total) || 0;
   }
   const hkdAmt = getReceiptHkdAmount(r, state);
-  return target === 'HKD' ? hkdAmt : receiptForeign(hkdAmt, perHkdForCurrency(state, target));
+  if (target === 'HKD') return hkdAmt;
+  const value = convertAmount(hkdAmt, 'HKD', target, state);
+  return Number.isFinite(value) ? value : receiptForeign(hkdAmt, perHkdForCurrency(state, target));
 }
 
 export function receiptSnapshot(state: ExchangeState, receipt: ReceiptMoney, currency: string) {

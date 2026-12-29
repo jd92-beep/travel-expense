@@ -1,15 +1,17 @@
+import { BudgetFields } from '../../../../contracts/ui/BudgetFields';
+import { amountEntry } from '../../../../contracts/repayment';
+import { tripEditKey } from '../../../../contracts/trip-currency';
 import { peopleForSwitch } from '../../../../contracts/ledger-people';
 import { AlertTriangle, CheckCircle2, ChevronDown, MapPin, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { AccordionCard } from '../../components/AccordionCard';
 import { activeTrip, createTripProfile, migrateAppState, normalizeTripIntelligence, switchTrip } from '../../domain/trip/normalize';
-import { perHkdForCurrency, SUPPORTED_CURRENCIES } from '../../lib/currency';
+import { SUPPORTED_CURRENCIES } from '../../lib/currency';
 import { getItinerary } from '../../lib/domain';
 import { receiptSourceTombstoneKey } from '../../lib/syncMerge';
 import { enqueueChange } from '../../lib/changeJournal';
 import type { AppState, TripDraft, TripProfile } from '../../lib/types';
 import { nonHomeCurrency, type SettingsContext } from './shared';
-import { clampFinite } from './backup';
 
 export function TripManagerSection({ ctx, openTripDraft }: { ctx: SettingsContext; openTripDraft: (draft: TripDraft) => void }) {
   const { state, setState, updateState, setStatus, currentTrip, trips } = ctx;
@@ -31,7 +33,10 @@ export function TripManagerSection({ ctx, openTripDraft }: { ctx: SettingsContex
   const [mgrTripStyle, setMgrTripStyle] = useState(managedTrip.intelligence?.tripStyle || 'balanced');
   const [mgrHomeCity, setMgrHomeCity] = useState(managedTrip.intelligence?.homeCity || 'Hong Kong');
   const [mgrWeatherPreference, setMgrWeatherPreference] = useState(managedTrip.intelligence?.weatherPreference || 'balanced');
-  const managedTripVersionKey = `${managedTrip.id}:${managedTrip.updatedAt || 0}:${managedTrip.version || 0}`;
+  const managedTripVersionKey = tripEditKey(managedTrip);
+  const [draftBase, setDraftBase] = useState(managedTripVersionKey);
+  const readOnlyTrip = managedTrip.sharing?.role === 'viewer' || managedTrip.id !== managerTripId;
+  const staleTrip = managedTripVersionKey !== draftBase;
   // Set when the user has unsaved Trip Manager edits; background merges/invites bump the trip's
   // updatedAt/version and must not wipe the form while it's dirty.
   const mgrDirtyRef = useRef(false);
@@ -49,6 +54,7 @@ export function TripManagerSection({ ctx, openTripDraft }: { ctx: SettingsContex
     const target = trips.find(t => t.id === tripId);
     if (!target) return;
     mgrDirtyRef.current = false;
+    setDraftBase(tripEditKey(target));
     setManagerTripId(tripId);
     setMgrName(target.name);
     setMgrDest(target.destinationSummary || '');
@@ -74,6 +80,7 @@ export function TripManagerSection({ ctx, openTripDraft }: { ctx: SettingsContex
     if (mgrDirtyRef.current) return;
     const target = trips.find(t => t.id === managerTripId);
     if (target) {
+      setDraftBase(tripEditKey(target));
       setMgrName(target.name);
       setMgrDest(target.destinationSummary || '');
       setMgrStart(target.startDate || '');
@@ -124,8 +131,7 @@ export function TripManagerSection({ ctx, openTripDraft }: { ctx: SettingsContex
 
   function handleSaveManagedTrip() {
     const target = trips.find(t => t.id === managerTripId);
-    if (!target) return;
-
+    if (!target || readOnlyTrip || staleTrip) return;
     if (mgrStart && mgrEnd && mgrEnd < mgrStart) {
       setStatus('結束日期唔可以早過開始日期');
       return;
@@ -139,7 +145,11 @@ export function TripManagerSection({ ctx, openTripDraft }: { ctx: SettingsContex
       }
     }
 
-    const nextBudget = clampFinite(mgrBudget, 0);
+    const nextBudget = amountEntry(mgrBudget, mgrCurrency);
+    if (nextBudget === null) {
+      setStatus('請輸入有效的 ' + mgrCurrency + ' 預算，或輸入 0 移除預算。');
+      return;
+    }
     const nextIntelligence = normalizeTripIntelligence(
       {
         ...target.intelligence,
@@ -171,6 +181,8 @@ export function TripManagerSection({ ctx, openTripDraft }: { ctx: SettingsContex
 
     setState((prev) => {
       const prevTrips = prev.trips?.length ? prev.trips : [activeTrip(prev)];
+      const latest = prevTrips.find(t => t.id === managerTripId);
+      if (!latest || latest.sharing?.role === 'viewer' || tripEditKey(latest) !== draftBase) return prev;
       const updatedTrips = prevTrips.map((t) => t.id === managerTripId ? nextTrip : t);
 
       const isActive = managerTripId === prev.activeTripId;
@@ -210,7 +222,7 @@ export function TripManagerSection({ ctx, openTripDraft }: { ctx: SettingsContex
     });
 
     mgrDirtyRef.current = false;
-    setStatus(`🎉 成功儲存旅程「${nextTrip.name}」嘅修改，已排隊同步至 Notion。`);
+    setStatus('已更新「' + nextTrip.name + '」，等候同步。');
   }
 
   function handleDeleteManagedTrip() {
@@ -316,14 +328,18 @@ export function TripManagerSection({ ctx, openTripDraft }: { ctx: SettingsContex
       setStatus('結束日期唔可以早過開始日期');
       return;
     }
+    const budget = newManagedTripBudget.trim() ? amountEntry(newManagedTripBudget, newManagedTripCurrency) : 0;
+    if (budget == null) {
+      setStatus('請輸入正確的 ' + newManagedTripCurrency + ' 預算，或留空稍後設定。');
+      return;
+    }
     const now = Date.now();
     const newTrip = createTripProfile({
       name,
-      destinationSummary: newManagedTripDest || 'Japan',
+      destinationSummary: newManagedTripDest || name,
       startDate: newManagedTripStart,
       endDate: newManagedTripEnd,
-      // Number('') is 0 and Number('abc') is NaN — clamp both to a safe budget.
-      budget: clampFinite(newManagedTripBudget.trim() === '' ? 150000 : newManagedTripBudget, 150000),
+      budget,
       currency: newManagedTripCurrency,
       now,
     });
@@ -350,6 +366,7 @@ export function TripManagerSection({ ctx, openTripDraft }: { ctx: SettingsContex
         }),
       });
     });
+    setDraftBase(tripEditKey(newTrip));
     setManagerTripId(newTrip.id);
     setMgrName(newTrip.name);
     setMgrDest(newTrip.destinationSummary || '');
@@ -441,7 +458,7 @@ export function TripManagerSection({ ctx, openTripDraft }: { ctx: SettingsContex
         </div>
         <div className="form-grid">
           <label>預算
-            <input type="number" min="0" step="1" value={newManagedTripBudget} onChange={(e) => setNewManagedTripBudget(e.target.value)} placeholder="例如：150000" />
+            <input type="text" inputMode="decimal" maxLength={24} value={newManagedTripBudget} onChange={(e) => setNewManagedTripBudget(e.target.value)} placeholder="選填，稍後可設定" />
           </label>
           <label>目的地貨幣
             <select value={newManagedTripCurrency} onChange={(e) => setNewManagedTripCurrency(e.target.value)}>
@@ -474,7 +491,14 @@ export function TripManagerSection({ ctx, openTripDraft }: { ctx: SettingsContex
       </div>
       </button>
       {editTripPanelOpen && <div id="settings-trip-edit-panel" className="settings-trip-panel-body">
-      <div className="form-grid">
+      {readOnlyTrip && <p role="status">你只能查看此旅程。</p>}
+        {staleTrip && <div role="status">
+          旅程已更新。為免覆蓋新資料，請先保留你的修改，再載入最新版本。
+          <button type="button" className="secondary" onClick={() => handleSelectManagedTrip(managedTrip.id)}>載入最新版本</button>
+        </div>}
+        <fieldset disabled={readOnlyTrip} style={{ minWidth: 0, border: 0, margin: 0, padding: 0, display: 'grid', gap: 12 }}
+          onChangeCapture={() => { mgrDirtyRef.current = true; }}>
+        <div className="form-grid">
         <label>旅程名
           <input value={mgrName} onChange={(e) => { mgrDirtyRef.current = true; setMgrName(e.target.value); }} placeholder="例如：名古屋 2026" />
         </label>
@@ -491,33 +515,9 @@ export function TripManagerSection({ ctx, openTripDraft }: { ctx: SettingsContex
         </label>
       </div>
       <div className="form-grid">
-        <label>預算 (目的地貨幣)
-          <input
-            type="number"
-            min="0"
-            step="1"
-            value={mgrBudget}
-            onChange={(e) => {
-              mgrDirtyRef.current = true;
-              setMgrBudget(e.target.value);
-            }}
-            placeholder="例如：200000"
-          />
-        </label>
-        <label>預算 (HKD)
-          <input
-            type="number"
-            min="0"
-            step="1"
-            value={Math.round((Number(mgrBudget) || 0) / Math.max(0.1, perHkdForCurrency(state, mgrCurrency)))}
-            onChange={(e) => {
-              mgrDirtyRef.current = true;
-              const val = parseFloat(e.target.value);
-              const safe = Number.isFinite(val) && val >= 0 ? val : 0;
-              setMgrBudget(String(Math.round(safe * Math.max(0.1, perHkdForCurrency(state, mgrCurrency)))));
-            }}
-          />
-        </label>
+        <BudgetFields key={draftBase + mgrCurrency} state={state} currency={mgrCurrency}
+          originalCurrency={nonHomeCurrencyForTrip(managedTrip)} original={managedTrip.budget || 0}
+          text={mgrBudget} onChange={value => { mgrDirtyRef.current = true; setMgrBudget(value); }} />
       </div>
       <div className="form-grid">
         <label>目的地貨幣
@@ -533,10 +533,11 @@ export function TripManagerSection({ ctx, openTripDraft }: { ctx: SettingsContex
         </label>
       </div>
 
+        </fieldset>
       {/* Quick Itinerary View / Edit - opens confirmation modal with current trip data.
           getItinerary(state) always resolves the ACTIVE trip's itinerary, so only offer this
           when the managed trip IS the active trip — never mix it into another trip. */}
-      {managerTripId === currentTrip.id && getItinerary(state).length > 0 && (
+      {!readOnlyTrip && managerTripId === currentTrip.id && getItinerary(state).length > 0 && (
         <div className="settings-trip-itinerary-quick">
           <div className="settings-trip-panel-head">
             <div>
@@ -570,7 +571,7 @@ export function TripManagerSection({ ctx, openTripDraft }: { ctx: SettingsContex
         <button
           className="primary"
           type="button"
-          onClick={handleSaveManagedTrip}
+          disabled={readOnlyTrip || staleTrip || amountEntry(mgrBudget, mgrCurrency) == null} onClick={handleSaveManagedTrip}
         >
           <CheckCircle2 size={18} /> 儲存旅程修改
         </button>

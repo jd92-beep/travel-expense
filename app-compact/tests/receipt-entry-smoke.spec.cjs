@@ -131,7 +131,8 @@ test('saved rates survive non-monetary edits, amount correction refreshes HKD, c
   await page.getByLabel('搜尋紀錄').fill('96.41');
   await expect(page.locator('.history-ledger-amount strong')).toHaveText('US$12.34');
   await expect(page.locator('.history-ledger-amount small')).toHaveText('HKD $96.41');
-  await expect(page.locator('.history-day-subtotal strong')).toHaveText('¥1,928.2 · HKD $96.41');
+  // 96.41 HKD × 20 settles in whole JPY. Preserve both original USD cents and the HKD snapshot above.
+  await expect(page.locator('.history-day-subtotal strong')).toHaveText('¥1,928 · HKD $96.41');
 });
 
 for (const viewport of [{ width: 320, height: 640 }, { width: 390, height: 844 }, { width: 1280, height: 900 }]) {

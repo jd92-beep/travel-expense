@@ -1,3 +1,4 @@
+import { useKeyboardVisibility } from './useKeyboardVisibility';
 import { isVersionConflictError } from '../lib/changeJournal';
 import { ChevronDown, RefreshCw, Wifi, WifiOff, Smartphone, Archive, Plus, AlertTriangle } from 'lucide-react';
 import { ThemeTabIcon } from '../theme/kit/KitIcons';
@@ -121,7 +122,7 @@ export function Shell({
   const [updateReady, setUpdateReady] = useState(false);
   const [installReady, setInstallReady] = useState(false);
   const [releaseNotesOpen, setReleaseNotesOpen] = useState(false);
-  const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const keyboardOpen = useKeyboardVisibility();
   const installPromptRef = useRef<BeforeInstallPromptEvent | null>(null);
   const deploymentCheckRef = useRef({ inFlight: false, lastCheckedAt: null as number | null });
   const [pulling, setPulling] = useState(false);
@@ -283,22 +284,6 @@ export function Shell({
         query.removeEventListener('change', handlePerformanceAndEffects);
       }
       window.removeEventListener('resize', handlePerformanceAndEffects);
-    };
-  }, []);
-
-  useEffect(() => {
-    const vv = window.visualViewport;
-    if (!vv) return undefined;
-    const update = () => {
-      const shrink = window.innerHeight - vv.height;
-      setKeyboardOpen(shrink > 120);
-    };
-    update();
-    vv.addEventListener('resize', update);
-    vv.addEventListener('scroll', update);
-    return () => {
-      vv.removeEventListener('resize', update);
-      vv.removeEventListener('scroll', update);
     };
   }, []);
 

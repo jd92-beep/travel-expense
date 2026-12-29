@@ -401,14 +401,14 @@ test('Taiwan dark keeps operating data readable across dashboard, history, weath
 
   const samples = [];
   await nav.getByRole('button', { name: '主頁', exact: true }).click();
-  await expect(page.locator('.preview-dashboard-budget')).toBeVisible();
+  await expect(page.locator('.trip-pocket')).toBeVisible();
   samples.push(...await readContrastSamples(page, [
-    { name: 'dashboard ring value', text: '.preview-dashboard-ring-copy strong', surface: '.preview-dashboard-budget' },
-    { name: 'dashboard ring label', text: '.preview-dashboard-ring-copy span', surface: '.preview-dashboard-budget' },
-    { name: 'dashboard total label', text: '.preview-dashboard-budget-row.is-total span', surface: '.preview-dashboard-budget' },
-    { name: 'dashboard total value', text: '.preview-dashboard-budget-row.is-total strong', surface: '.preview-dashboard-budget' },
-    { name: 'dashboard used value', text: '.preview-dashboard-budget-row.is-used strong', surface: '.preview-dashboard-budget' },
-    { name: 'dashboard remaining value', text: '.preview-dashboard-budget-row.is-left strong', surface: '.preview-dashboard-budget' },
+    { name: 'dashboard headline value', text: '.pocket-focus strong', surface: '.trip-pocket' },
+    { name: 'dashboard headline label', text: '.pocket-focus span', surface: '.trip-pocket' },
+    { name: 'dashboard total label', text: '.pocket-totals .is-total dt', surface: '.trip-pocket' },
+    { name: 'dashboard total value', text: '.pocket-totals .is-total dd', surface: '.trip-pocket' },
+    { name: 'dashboard used value', text: '.pocket-totals .is-used dd', surface: '.trip-pocket' },
+    { name: 'dashboard remaining value', text: '.pocket-totals .is-left dd', surface: '.trip-pocket' },
     { name: 'dashboard today heading', text: '.preview-dashboard-today-head h3', surface: '.preview-dashboard-today' },
     { name: 'dashboard today label', text: '.preview-dashboard-today-chart-text span', surface: '.preview-dashboard-today' },
     { name: 'dashboard today value', text: '.preview-dashboard-today-chart-text strong', surface: '.preview-dashboard-today' },

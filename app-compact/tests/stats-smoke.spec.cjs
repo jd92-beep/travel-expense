@@ -34,6 +34,7 @@ const receipts = [
 ];
 
 test('Stats settlement, filters, top expenses, and trend are usable', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-05-13T03:00:00Z')); // trip finished
   await page.addInitScript((payload) => {
     window.__disable_supabase_configured = true;
     localStorage.clear();
@@ -52,7 +53,8 @@ test('Stats settlement, filters, top expenses, and trend are usable', async ({ p
 
   await page.goto(`${APP_ORIGIN}/travel-expense/compact/#stats`);
   await expect(page.getByRole('heading', { name: '預算使用分析', exact: true })).toBeVisible();
-  await expect(page.getByText('4 筆紀錄')).toBeVisible();
+  await expect(page.locator('.stats-record-pill')).toContainText('6 筆紀錄');
+  await expect(page.locator('.pace-scope')).toContainText('4 筆紀錄');
   await expect(page.locator('.stats-command-title-row')).toContainText('預算使用分析');
   await expect(page.locator('.stats-command-title-row')).not.toContainText(/筆轉帳|已平衡/);
   const commandHeaderMetrics = await page.evaluate(() => {
@@ -79,7 +81,7 @@ test('Stats settlement, filters, top expenses, and trend are usable', async ({ p
   await expect(compass).toContainText('306%'); // deterministic once the live-rate fetch is blocked above
   await expect(compass).toContainText('已用');
   await expect(compass).toContainText(/(尚餘|超出)/);
-  await expect(compass).toContainText('餐飲');
+  await expect(compass).toContainText('住宿');
   await expect(compass).toContainText('最高');
   await expect(compass.locator('.spending-compass-slice')).toHaveCount(2);
   await expect(compass.locator('.spending-compass-legend')).toContainText('已使用');
@@ -118,9 +120,9 @@ test('Stats settlement, filters, top expenses, and trend are usable', async ({ p
   await expect(story).toBeVisible();
   await expect(story.locator('.stats-story-card')).toHaveCount(2);
   await expect(story).toContainText('已用比例');
-  await expect(story).toContainText('69%');
-  await expect(story).toContainText('剩餘／每日');
-  await expect(story).toContainText('¥750');
+  await expect(story).toContainText('306%');
+  await expect(story).toContainText('旅程已結束');
+  await expect(story).toContainText('超出 HK$ 243.12');
   await expect(story).not.toContainText('Fairness by person');
   await expect(story).not.toContainText('Category anomaly');
   const storyMetrics = await story.evaluate((node) => {
@@ -203,6 +205,8 @@ test('Stats settlement, filters, top expenses, and trend are usable', async ({ p
   await page.getByLabel('包括交通/住宿於統計圖表').check();
   await expect(page.locator('.bar-row').filter({ hasText: '住宿' })).toBeVisible();
   await expect(page.locator('.bar-row').filter({ hasText: '住宿' })).toHaveAttribute('title', /住宿: ¥5,000/);
+  await expect(story).toContainText('306%'); // charts cannot lower the budget or hide the deficit
+  await expect(compass).toContainText('HK$ 361.00');
   await expect(page.getByText('Suica')).toBeVisible();
 
   await expect(page.getByRole('group', { name: 'TOP 10 支出篩選' })).toBeVisible();

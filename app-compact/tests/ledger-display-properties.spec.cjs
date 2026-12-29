@@ -32,13 +32,14 @@ for (const [size, includeLarge] of [[4, true], [9, false], [17, true]]) {
     await expect(page.locator('.receipt-row')).toHaveCount(size);
     await openTab(page, '統計');
     const included = receipts.filter(row => includeLarge || row.category === 'food');
-    await expect(page.locator('.stats-record-pill')).toHaveText(`${included.length} 筆紀錄`);
+    await expect(page.locator('.stats-record-pill')).toHaveText(`${size} 筆紀錄`);
+    await expect(page.locator('.pace-scope').first()).toContainText(`${included.length} 筆紀錄`);
     const bars = page.getByLabel('共享成員記帳歸屬', { exact: true }).locator('.bar-row');
     await expect(bars).toHaveCount(owners.length);
     const expected = owners.map((owner, i) => {
       const rows = receipts.filter(row => row.ownerId === owner);
       const sum = rows.reduce((acc, row) => acc + row.total, 0);
-      return `${['本機紀錄','你','Alex','Alex'][i]} · ${rows.length} 筆: ¥${sum} / ≈ HK$ ${(sum / 20.36).toFixed(2)}`;
+      return `${['本機紀錄','你','Alex','Alex'][i]} · ${rows.length} 筆: ¥${sum} / HK$ ${(rows.reduce((n, row) => n + Math.round(row.total * 100 / 20.36), 0) / 100).toFixed(2)}`;
     });
     expect((await bars.evaluateAll(nodes => nodes.map(n => n.getAttribute('aria-label')))).sort()).toEqual(expected.sort());
     expect(errors).toEqual([]);

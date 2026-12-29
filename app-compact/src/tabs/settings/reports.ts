@@ -1,8 +1,9 @@
+import { currencyOfTrip } from '../../../../contracts/trip-currency';
 import { isExpenseReceipt, isRepayment } from '../../../../contracts/settlement';
 import { moneySum, moneyText } from '../../../../contracts/ledger-money';
 import { version as reactVersion } from 'react';
 import { scopedReceiptsForTrip } from '../../domain/trip/normalize';
-import { perHkdForCurrency } from '../../lib/currency';
+import { convertAmount } from '../../../../contracts/ledger-currency';
 import { categoryById, getItinerary, getReceiptHkdAmount, getResolvedTripCurrency, isPendingReceipt, safePhotoUrl } from '../../lib/domain';
 import { isReceiptPhotoExpected, receiptHasLargePhoto, receiptPhotoNeedsSync } from '../../lib/receiptHealth';
 import type { AppState, Person, Receipt, SyncEngineState, SyncQueueItem, TripProfile } from '../../lib/types';
@@ -123,6 +124,7 @@ export type TripSharePreview = {
       receipts: number;
       spentHkd: number;
       remainingHkd: number;
+      budgetStatus: 'set' | 'unset' | 'unavailable';
       companions: string[];
     };
     itinerary: Array<{
@@ -215,8 +217,10 @@ export function buildTripSharePreview(state: AppState, trip: TripProfile, person
   const personNameById = new Map(persons.map((person) => [person.id, person.name]));
   const shareTripCurrency = getResolvedTripCurrency(state, trip);
   const spentHkd = moneySum(tripReceipts.filter(isExpenseReceipt).map(receipt => getReceiptHkdAmount(receipt, state)), 'HKD');
-  const budgetHkd = Number(trip.budget ?? state.budget ?? 0) / perHkdForCurrency(state, shareTripCurrency);
-  const remainingHkd = moneySum([budgetHkd, -spentHkd], 'HKD');
+  const budget = Number(trip.budget ?? (trip.id === state.activeTripId ? state.budget : 0)) || 0;
+  const budgetHkd = convertAmount(budget, shareTripCurrency, 'HKD', state);
+  const budgetStatus = budget <= 0 ? 'unset' : budgetHkd > 0 ? 'set' : 'unavailable';
+  const remainingHkd = budgetStatus === 'set' ? moneySum([budgetHkd, -spentHkd], 'HKD') : 0;
   const payload: TripSharePreview['payload'] = {
     exportType: 'private-trip-share',
     generatedAt: new Date().toISOString(),
@@ -237,14 +241,15 @@ export function buildTripSharePreview(state: AppState, trip: TripProfile, person
       destination: trip.destinationSummary || '',
       startDate: trip.startDate || state.tripDateRange.start,
       endDate: trip.endDate || state.tripDateRange.end,
-      currency: trip.currencies?.find((c) => c !== 'HKD') || state.tripCurrency || 'JPY',
-      budget: Number(trip.budget || state.budget || 0),
+      currency: currencyOfTrip(trip, state.tripCurrency || 'JPY'),
+      budget,
       days: inclusiveTripDayCount(trip),
     },
     summary: {
       receipts: tripReceipts.length,
       spentHkd,
       remainingHkd,
+      budgetStatus,
       companions: persons.map((person) => person.name),
     },
     itinerary: itinerary.map((day) => ({
@@ -282,7 +287,7 @@ export function buildTripSharePreview(state: AppState, trip: TripProfile, person
   const copiedText = [
     `${payload.trip.name} · Private trip share`,
     `${payload.trip.startDate} to ${payload.trip.endDate} · ${payload.trip.destination || 'Destination pending'}`,
-    `Spend: ${formatMoney(spentHkd)} · Remaining: ${formatMoney(remainingHkd)} · Receipts: ${tripReceipts.length}${privateExcluded ? ` (${privateExcluded} private excluded)` : ''}`,
+    `Spend: ${formatMoney(spentHkd)} · Remaining: ${budgetStatus === 'set' ? formatMoney(remainingHkd) : budgetStatus === 'unset' ? 'No budget' : 'Rate unavailable'} · Receipts: ${tripReceipts.length}${privateExcluded ? ` (${privateExcluded} private excluded)` : ''}`,
     `Next: ${nextStop}`,
     `Receipts: ${receiptLine}`,
     'Safe export: current trip only; no API keys, broker sessions, Notion/Supabase IDs, sync queue, other trips, or owner-private receipts.',
@@ -355,7 +360,7 @@ export function buildDiagnosticsPreview(
       dayCount: inclusiveTripDayCount(trip),
       itineraryDays: (trip.itinerary?.length ? trip.itinerary : getItinerary(state)).length,
       archived: !!trip.archived,
-      currency: trip.currencies?.find((currency) => currency !== 'HKD') || state.tripCurrency || 'JPY',
+      currency: currencyOfTrip(trip, state.tripCurrency || 'JPY'),
     },
     receipts: {
       currentTrip: tripReceipts.length,

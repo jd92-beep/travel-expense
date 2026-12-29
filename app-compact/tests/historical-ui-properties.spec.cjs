@@ -106,10 +106,11 @@ for (const [profileIndex, theme] of profiles.entries()) {
         if (width > 380) await expect(indicator).toBeVisible();
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
         if (label === '主頁') {
-          const ring = page.locator('.preview-dashboard-ring');
-          const numbers = page.locator('.preview-dashboard-budget-side');
-          const a = await ring.boundingBox(), b = await numbers.boundingBox();
-          expect(a.width).toBeLessThanOrEqual(240);
+          const headline = page.locator('.pocket-focus');
+          const numbers = page.locator('.pocket-tools');
+          const a = await headline.boundingBox(), b = await numbers.boundingBox();
+          expect(a.x).toBeGreaterThanOrEqual(0);
+          expect(a.x + a.width).toBeLessThanOrEqual(width + 1);
           expect(a.x + a.width <= b.x + 1 || a.y + a.height <= b.y + 1).toBe(true);
         }
         if (label === '記帳') {

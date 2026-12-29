@@ -1,9 +1,12 @@
+import { budgetSnapshot, hasLargeCost, summarizeExpenses } from '../../../contracts/ledger-budget';
+import { amountEntry } from '../../../contracts/repayment';
+import { moneyText } from '../../../contracts/ledger-money';
+import { currencyOfTrip } from '../../../contracts/trip-currency';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { 
   CalendarDays, 
   ChevronDown, 
   ChevronRight, 
-  CloudSun, 
   MapPin, 
   Plus, 
   X, 
@@ -20,16 +23,13 @@ import {
 } from 'lucide-react';
 import { ReceiptPhotoModal } from '../components/ReceiptPhotoModal';
 import { VisualIcon } from '../components/VisualIcon';
-import { AnimatedNumber, GlassCard, Reveal } from '../components/ui';
+import { GlassCard, Reveal } from '../components/ui';
 import { AnimatedCircularProgressBar } from '../components/ui/animated-circular-progress-bar';
-import { Switch } from '../components/ui/switch';
 import { 
   categoryById, 
   displayStore, 
-  fmt, 
   getItinerary, 
   getPersons, 
-  hkd, 
   isPendingReceipt, 
   mapsUrl,
   openMapExternal, 
@@ -37,7 +37,6 @@ import {
   todayForReceipts, 
   safePhotoUrl,
   getReceiptHkdAmount,
-  getReceiptTripAmount,
   getResolvedTripCurrency
 } from '../lib/domain';
 import { isExpenseReceipt, isRepayment } from '../../../contracts/settlement';
@@ -59,11 +58,9 @@ function weekdayLabel(date: string) {
   return new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).format(parsed);
 }
 
-function tripLength(startDate: string, endDate: string, fallback: number) {
-  const start = new Date(`${startDate}T00:00:00`);
-  const end = new Date(`${endDate}T00:00:00`);
-  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return Math.max(1, fallback);
-  return Math.max(1, Math.round((end.getTime() - start.getTime()) / 86_400_000) + 1);
+function cash(amount: number, currency: string) {
+  const prefix = currency === 'JPY' ? '¥' : currency === 'HKD' ? 'HK$ ' : currency === 'KRW' ? '₩' : currency + ' ';
+  return prefix + moneyText(amount, currency);
 }
 
 // 根據景點屬性或名字，智能配對和風 icon 及顏色
@@ -120,10 +117,6 @@ export function Dashboard({
   const [isBudgetSettingsOpen, setIsBudgetSettingsOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   
-  // iOS 開關狀態
-  const [dailyReminder, setDailyReminder] = useState(true);
-  const [lowBudgetAlert, setLowBudgetAlert] = useState(true);
-
   // Dropdown & Wizard States
   const [isTripDropdownOpen, setIsTripDropdownOpen] = useState(false);
   const [isWizardOpen, setIsWizardOpen] = useState(false);
@@ -161,24 +154,28 @@ export function Dashboard({
       activeTripId: tripId,
       trips,
       tripName: target.name,
-      budget: target.budget ?? state.budget,
-      tripCurrency: target.currencies?.find((c) => c !== 'HKD') || state.tripCurrency,
+      budget: target.budget ?? 0,
+      tripCurrency: currencyOfTrip(target, state.tripCurrency),
       customItinerary: target.itinerary || [],
       tripDateRange: { start: target.startDate, end: target.endDate },
     });
   };
 
+  const draftBudget = newTripBudget.trim() ? amountEntry(newTripBudget, newTripCurrency) : 0;
+  const badDates = !!(newTripStartDate && newTripEndDate && newTripEndDate < newTripStartDate);
   const handleCreateTrip = (overrideName?: string) => {
+    if (badDates) { setWizardStep(2); return; }
+    if (draftBudget == null) { setWizardStep(3); return; }
     const finalName = (overrideName || newTripName).trim();
     if (!finalName) return;
 
     const now = Date.now();
     const newTrip = createTripProfile({
       name: finalName,
-      destinationSummary: newTripDestination || 'Japan',
+      destinationSummary: newTripDestination || finalName,
       startDate: newTripStartDate,
       endDate: newTripEndDate,
-      budget: newTripBudget.trim() ? Number(newTripBudget) : 150000,
+      budget: draftBudget,
       currency: newTripCurrency || 'JPY',
       now,
     });
@@ -212,7 +209,7 @@ export function Dashboard({
         trips,
         activeTripId: newTrip.id,
         budget: newTrip.budget || 0,
-        tripCurrency: newTrip.currencies.find((currency) => currency !== 'HKD') || 'JPY',
+        tripCurrency: currencyOfTrip(newTrip, 'JPY'),
         customItinerary: newTrip.itinerary,
         tripDateRange: { start: newTrip.startDate, end: newTrip.endDate },
         syncQueue: [...latest.values()]
@@ -231,108 +228,31 @@ export function Dashboard({
   };
 
   const trip = activeTrip(state);
-  const itinerary = getItinerary(state);
+  const itinerary = useMemo(() => getItinerary(state), [state]);
   const tripReceipts = useMemo(() => scopedReceiptsForTrip(state, trip), [state, trip]);
-  const today = todayForReceipts(state);
+  const today = todayForReceipts(state, itinerary);
 
   const resolvedTripCurrency = getResolvedTripCurrency(state, trip);
 
-  const tripCurrencySymbol = (() => {
-    switch (resolvedTripCurrency.toUpperCase()) {
-      case 'JPY': return '¥';
-      case 'HKD': return 'HK$';
-      case 'USD': return '$';
-      case 'EUR': return '€';
-      case 'TWD': return 'NT$';
-      case 'KRW': return '₩';
-      case 'GBP': return '£';
-      case 'CNY': return '¥';
-      case 'THB': return '฿';
-      default: return resolvedTripCurrency + ' ';
-    }
-  })();
-
-  // 統一口記過濾邏輯：
-  // 總消費額 (Total Spent) 永遠包含所有項目（包括機票同住宿），以確保與總預算比較時顯示正確嘅超量狀態
-  // 而 statsIncludeTransportLodging Toggle 依家只會用嚟過濾日均開支及圓餅圖！
-  const statsIncludeTransportLodging = !!state.statsIncludeTransportLodging;
-  const totalIncludeFL = true;
-  const dailyIncludeFL = statsIncludeTransportLodging;
-
-
-  const isBigTripItem = (r: Receipt) => 
-    r.category === 'flight' || r.category === 'lodging' || r.category === 'transport';
-
-  const todayReceipts = tripReceipts.filter((r) => r.date === today && isExpenseReceipt(r));
-  
-  // 今日花費與總花費收據過濾
-  const dailyReceipts = todayReceipts.filter((r) => dailyIncludeFL || !isBigTripItem(r));
-  const totalReceipts = tripReceipts.filter((r) => isExpenseReceipt(r) && (totalIncludeFL || !isBigTripItem(r)));
-    
-  // 基於港幣做精準累加
-  const spentHkd = totalReceipts.reduce((s, r) => s + getReceiptHkdAmount(r, state), 0);
-  const todaySpentHkd = dailyReceipts.reduce((s, r) => s + getReceiptHkdAmount(r, state), 0);
-
-  // 目的貨幣等值花費 (用於輔助顯示)
-  const totalForBudget = totalReceipts.reduce((s, r) => s + getReceiptTripAmount(r, state, resolvedTripCurrency), 0);
-  const todayTotal = dailyReceipts.reduce((s, r) => s + getReceiptTripAmount(r, state, resolvedTripCurrency), 0);
-
-  const budgetHkd = Math.round(hkd(state.budget, state));
-  const rawBudgetPct = budgetHkd > 0 ? (spentHkd / budgetHkd) * 100 : 0;
-  const budgetPct = Math.min(100, rawBudgetPct);
-
-  const dailyBudget = Math.round((Number(state.budget) || 0) / Math.max(1, itinerary.length));
-  const dailyAverage = Math.round(totalForBudget / Math.max(1, itinerary.length));
-  const todayBudgetPct = dailyBudget > 0 ? (todayTotal / dailyBudget) * 100 : 0;
-  const day = itinerary.find((d) => d.date === today) || itinerary[0];
-  const daySpots = (day?.spots || []).slice(0, 4);
-  const length = tripLength(trip.startDate, trip.endDate, itinerary.length);
-  const recentReceipts = tripReceipts.slice().sort((a, b) => `${b.date} ${b.time || ''}`.localeCompare(`${a.date} ${a.time || ''}`));
-
-  // 名古屋經典行程 Mockup Fallback — 如果今日無行程，為 Boss 展示極致精美嘅 dummy 行程
-  const displaySpots: ItinerarySpot[] = daySpots.length > 0 ? daySpots : [
-    {
-      id: 'demo-castle',
-      spotId: 'demo-castle',
-      time: '09:00',
-      name: 'Nagoya Castle',
-      type: 'sightseeing',
-      note: 'Historic landmark',
-      address: '1-1 Honmaru, Naka Ward, Nagoya',
-      mapUrl: 'https://maps.google.com/?q=Nagoya+Castle'
-    },
-    {
-      id: 'demo-lunch',
-      spotId: 'demo-lunch',
-      time: '12:30',
-      name: 'Lunch',
-      type: 'food',
-      note: 'Hitsumabushi',
-      address: 'Nagoya Station Area',
-      mapUrl: 'https://maps.google.com/?q=Hitsumabushi+Nagoya'
-    },
-    {
-      id: 'demo-osu',
-      spotId: 'demo-osu',
-      time: '15:00',
-      name: 'Osu Shopping District',
-      type: 'shopping',
-      note: 'Shopping · Souvenirs',
-      address: 'Osu, Naka Ward, Nagoya',
-      mapUrl: 'https://maps.google.com/?q=Osu+Shopping+District'
-    },
-    {
-      id: 'demo-onsen',
-      spotId: 'demo-onsen',
-      time: '18:30',
-      name: 'Atsuta Onsen',
-      type: 'other',
-      note: 'Relax & unwind',
-      address: 'Atsuta Ward, Nagoya',
-      mapUrl: 'https://maps.google.com/?q=Atsuta+Onsen'
-    }
-  ];
-
+  const todayReceipts = tripReceipts.filter(r => r.date === today && isExpenseReceipt(r));
+  const dailyReceipts = todayReceipts.filter(r => state.statsIncludeTransportLodging || !hasLargeCost(r));
+  const home = summarizeExpenses(tripReceipts, state, 'HKD');
+  const primary = resolvedTripCurrency === 'HKD' ? home : summarizeExpenses(tripReceipts, state, resolvedTripCurrency);
+  const daily = summarizeExpenses(dailyReceipts, state, resolvedTripCurrency);
+  const dailyHkd = summarizeExpenses(dailyReceipts, state, 'HKD');
+  const budget = budgetSnapshot(home, state, resolvedTripCurrency, { ...trip, itinerary }, today);
+  const budgetPct = budget.progress;
+  const dailyBudget = budgetSnapshot(primary, state, resolvedTripCurrency, { ...trip, itinerary }, today).daily;
+  const focusLabel = budget.over ? '已超出預算' : budget.dayOver ? '超出今日額度'
+    : budget.phase === 'during' ? '今日可用' : budget.phase === 'before' ? '出發後每日可用' : '旅程結餘';
+  const focusValue = budget.over ? -budget.balance : budget.dayOver || (budget.daysLeft ? budget.available : budget.balance);
+  const day = itinerary.find(d => d.date === today);
+  const displaySpots: ItinerarySpot[] = (day?.spots || []).slice(0, 4);
+  const length = budget.count;
+  const recentReceipts = tripReceipts.slice().sort((a, b) => ((b.date || '') + ' ' + (b.time || '')).localeCompare((a.date || '') + ' ' + (a.time || '')));
+  const totalAlert = budget.unavailable ? '有金額未能換算，請檢查匯率。' : !budget.enabled ? '設定全程預算即可查看餘額。'
+    : budget.over ? '全程已超出預算 ' + cash(-budget.balance, 'HKD')
+    : (budget.percent >= 80 ? '全程已用八成或以上，' : '') + '尚餘 ' + cash(budget.balance, 'HKD') + '。';
   return (
     <section className="japanese-washi-bg w-full min-h-screen px-4 pb-28 pt-6 relative overflow-y-auto" aria-label="旅程總覽">
       {/* 和風櫻花與日出背景圖案 */}
@@ -422,10 +342,10 @@ export function Dashboard({
             <div className="flex flex-col min-w-0">
               <span className="text-[10px] min-[375px]:text-[11px] font-bold text-[#8C7864] uppercase tracking-wider leading-none">Total Budget</span>
               <strong className="text-[18px] min-[375px]:text-[22px] sm:text-[24px] font-black text-slate-800 tracking-tight mt-1 truncate">
-                <AnimatedNumber value={budgetHkd} prefix="HK$ " />
+                {budget.original ? budget.budget > 0 ? cash(budget.budget, 'HKD') : '請檢查匯率' : '未設定'}
               </strong>
               <span className="text-[9px] min-[375px]:text-[10px] text-slate-500 mt-0.5 leading-none">
-                ~{tripCurrencySymbol}{fmt(state.budget)}
+                {budget.original > 0 && resolvedTripCurrency !== 'HKD' && cash(state.budget, resolvedTripCurrency)}
               </span>
             </div>
 
@@ -433,10 +353,10 @@ export function Dashboard({
             <div className="flex flex-col min-w-0">
               <span className="text-[10px] min-[375px]:text-[11px] font-bold text-[#8C7864] uppercase tracking-wider leading-none">Spent</span>
               <strong className="text-[18px] min-[375px]:text-[22px] sm:text-[24px] font-black text-[#D94132] tracking-tight mt-1 truncate">
-                <AnimatedNumber value={spentHkd} prefix="HK$ " />
+                {home.unpriced ? '請檢查匯率' : cash(home.total, 'HKD')}
               </strong>
               <span className="text-[9px] min-[375px]:text-[10px] text-slate-500 mt-0.5 leading-none">
-                ~{tripCurrencySymbol}{fmt(totalForBudget)}
+                {!primary.unpriced && resolvedTripCurrency !== 'HKD' && cash(primary.total, resolvedTripCurrency)}
               </span>
             </div>
           </div>
@@ -450,7 +370,7 @@ export function Dashboard({
               className="size-full"
             >
               <div className="absolute flex flex-col items-center justify-center">
-              <span className="text-sm min-[375px]:text-base font-extrabold text-slate-900 leading-none">{Math.round(rawBudgetPct)}%</span>
+              <span className="text-sm min-[375px]:text-base font-extrabold text-slate-900 leading-none">{budget.enabled ? budget.percentage : '—'}</span>
               <span className="text-[7px] min-[375px]:text-[8px] font-bold text-[#8C7864] uppercase tracking-wider mt-0.5 leading-none">spent</span>
               </div>
             </AnimatedCircularProgressBar>
@@ -464,28 +384,28 @@ export function Dashboard({
       <GlassCard as="div" className="washi-today-stats-card dashboard-magic-today relative p-5 rounded-[28px] overflow-hidden mb-6 z-10">
         <div className="flex flex-col mb-3">
           <span className="text-[10px] font-bold text-[#8C7864] uppercase tracking-wider">Today's Performance</span>
-          <h3 className="text-[15px] font-bold text-slate-800 mt-0.5">今日開支與日均統計 📊</h3>
+          <h3 className="text-[15px] font-bold text-slate-800 mt-0.5">今日開支與可用預算</h3>
         </div>
         <div className="washi-today-stats-panel">
           {/* 左格：今日花費 */}
           <div className="washi-stat-block bg-white/30 border border-white/50 rounded-2xl p-3 flex flex-col">
             <span className="text-[10px] font-bold text-[#8C7864] uppercase tracking-wider">Today Spent</span>
             <strong className="text-[18px] font-extrabold text-slate-900 tracking-tight mt-0.5">
-              <AnimatedNumber value={Math.round(hkd(todayTotal, state))} prefix="HK$ " />
+              {dailyHkd.unpriced ? '—' : cash(dailyHkd.total, 'HKD')}
             </strong>
             <span className="text-[10px] text-slate-500 font-medium">
-              ~{tripCurrencySymbol}{fmt(todayTotal)} · {dailyReceipts.length} 筆
+              {!daily.unpriced && resolvedTripCurrency !== 'HKD' && cash(daily.total, resolvedTripCurrency) + ' · '}{dailyReceipts.length} 筆{!state.statsIncludeTransportLodging && '（不計機票、交通及住宿）'}
             </span>
           </div>
 
           {/* 右格：今日預算佔比 (Daily Budget Used) */}
           <div className="washi-stat-block bg-white/30 border border-white/50 rounded-2xl p-3 flex flex-col">
-            <span className="text-[10px] font-bold text-[#8C7864] uppercase tracking-wider">Daily Budget Used</span>
+            <span className="text-[10px] font-bold text-[#8C7864] uppercase tracking-wider">{budget.enabled ? focusLabel : '預算'}</span>
             <strong className="text-[18px] font-extrabold text-[#18395C] tracking-tight mt-0.5">
-              <AnimatedNumber value={todayBudgetPct} suffix="%" />
+              {budget.enabled ? cash(focusValue, 'HKD') : '—'}
             </strong>
             <span className="text-[10px] text-slate-500 font-medium">
-              {tripCurrencySymbol}{fmt(todayTotal)} / {tripCurrencySymbol}{fmt(dailyBudget)} limit
+              {budget.unavailable ? '請檢查匯率' : !budget.enabled ? '未設定' : budget.daysLeft ? '包括機票、交通及住宿 · 餘 ' + budget.daysLeft + ' 日' : '全程開支已計算'}
             </span>
           </div>
         </div>
@@ -500,19 +420,17 @@ export function Dashboard({
             <span className="text-[10px] font-bold text-[#8C7864] uppercase tracking-wider">今日行程</span>
             <h3 className="text-lg font-bold text-slate-800 mt-0.5">Today · {weekdayLabel(today)}</h3>
           </div>
-          <div className="flex items-center gap-1 px-3 py-1 bg-amber-50 border border-amber-200/60 rounded-full text-[11px] font-bold text-amber-700">
-            <CloudSun size={14} />
-            <span>8°C</span>
-          </div>
+          <button type="button" className="secondary" onClick={() => onTab('weather')}>查看天氣</button>
         </div>
 
         {/* 時間軌道 */}
         <div className="washi-timeline relative pl-7 before:absolute before:left-1.5 before:top-2 before:bottom-2 before:w-[2px] before:bg-[#E2C08D] before:rounded-full">
+          {!displaySpots.length && <p>今日未有行程安排。</p>}
           {displaySpots.map((spot, idx) => {
             const details = getSpotIconDetails(spot.type, spot.name);
             const spotKey = spot.id || spot.spotId || `${today}_${spot.time || 'time'}_${spot.name || idx}_${idx}`;
             // 嘗試配對今日的真實消費
-            const matchedReceipt = dailyReceipts.find(
+            const matchedReceipt = todayReceipts.find(
               (r) => displayStore(r).toLowerCase().includes(spot.name.toLowerCase()) || 
                      spot.name.toLowerCase().includes(displayStore(r).toLowerCase())
             );
@@ -539,7 +457,7 @@ export function Dashboard({
                   <div className="flex flex-col min-w-0 flex-1">
                     <strong className="text-[14px] font-bold text-slate-800 truncate leading-snug">{spot.name}</strong>
                     <span className="text-xs text-slate-400 truncate mt-0.5">
-                      {spot.note || spot.address || '日本名古屋'}
+                      {spot.note || spot.address || day?.region}
                     </span>
                   </div>
 
@@ -555,7 +473,7 @@ export function Dashboard({
                         }}
                         title="查看消費詳情"
                       >
-                        ¥{fmt(matchedReceipt.total)}
+                        {cash(matchedReceipt.total, matchedReceipt.currency || matchedReceipt.originalCurrency || resolvedTripCurrency)}
                       </button>
                     ) : (
                       <div className="w-7 h-7 rounded-full bg-amber-50/50 flex items-center justify-center text-[#D4A359] border border-amber-100/30">
@@ -630,8 +548,8 @@ export function Dashboard({
                 </div>
                 <div className="flex items-center gap-2">
                   <div className="flex flex-col items-end">
-                    <span className="text-[15px] font-extrabold text-slate-900">¥{fmt(r.total)}</span>
-                    <span className="text-[11px] text-slate-400 font-medium">~HK${fmt(Math.round(hkd(r.total, state)))}</span>
+                    <span className="text-[15px] font-extrabold text-slate-900">{cash(r.total, r.currency || r.originalCurrency || resolvedTripCurrency)}</span>
+                    <span className="text-[11px] text-slate-400 font-medium">{cash(getReceiptHkdAmount(r, state), 'HKD')}</span>
                   </div>
                   <ChevronRight size={18} className="text-slate-300" />
                 </div>
@@ -659,7 +577,7 @@ export function Dashboard({
         <button 
           type="button"
           className="w-full flex items-center justify-between p-4 focus:outline-none"
-          onClick={() => setIsBudgetSettingsOpen(!isBudgetSettingsOpen)}
+          aria-expanded={isBudgetSettingsOpen} onClick={() => setIsBudgetSettingsOpen(!isBudgetSettingsOpen)}
         >
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-full bg-[#18395C] flex items-center justify-center text-white shadow-sm shrink-0">
@@ -667,7 +585,7 @@ export function Dashboard({
             </div>
             <div className="flex flex-col text-left">
               <span className="text-sm font-bold text-slate-800">預算控制</span>
-              <span className="text-xs text-slate-500">調整每日限額、匯率同提醒</span>
+              <span className="text-xs text-slate-500">查看全程預算及每日參考額</span>
             </div>
           </div>
           <ChevronDown size={20} className={`text-slate-400 transition-transform duration-300 ${isBudgetSettingsOpen ? 'transform rotate-180' : ''}`} />
@@ -675,12 +593,12 @@ export function Dashboard({
         {isBudgetSettingsOpen && (
           <div className="px-5 pb-5 pt-2 border-t border-dashed border-slate-200/50 flex flex-col gap-3">
             <div className="flex justify-between items-center bg-white/40 p-3 rounded-xl border border-white/40">
-              <span className="text-xs font-semibold text-[#8C7864]">每日預算上限</span>
-              <span className="text-sm font-bold text-slate-800">¥{fmt(dailyBudget)} / day</span>
+              <span className="text-xs font-semibold text-[#8C7864]">每日平均預算</span>
+              <span className="text-sm font-bold text-slate-800">{budget.enabled && length ? cash(dailyBudget, resolvedTripCurrency) : '—'}</span>
             </div>
             <div className="flex justify-between items-center bg-white/40 p-3 rounded-xl border border-white/40">
               <span className="text-xs font-semibold text-[#8C7864]">預計旅費</span>
-              <span className="text-sm font-bold text-slate-800">HK$ {fmt(hkd(state.budget, state))}</span>
+              <span className="text-sm font-bold text-slate-800">{budget.budget ? cash(budget.budget, 'HKD') : '—'}</span>
             </div>
             <button 
               type="button" 
@@ -698,7 +616,7 @@ export function Dashboard({
         <button 
           type="button"
           className="w-full flex items-center justify-between p-4 focus:outline-none"
-          onClick={() => setIsNotificationsOpen(!isNotificationsOpen)}
+          aria-expanded={isNotificationsOpen} onClick={() => setIsNotificationsOpen(!isNotificationsOpen)}
         >
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-full bg-[#D94132] flex items-center justify-center text-white shadow-sm shrink-0">
@@ -706,7 +624,7 @@ export function Dashboard({
             </div>
             <div className="flex flex-col text-left">
               <span className="text-sm font-bold text-slate-800">旅程提醒</span>
-              <span className="text-xs text-slate-500">管理記帳提醒同預算提示</span>
+              <span className="text-xs text-slate-500">查看今日紀錄和餘額</span>
             </div>
           </div>
           <ChevronDown size={20} className={`text-slate-400 transition-transform duration-300 ${isNotificationsOpen ? 'transform rotate-180' : ''}`} />
@@ -718,22 +636,9 @@ export function Dashboard({
                 <span className="text-xs font-bold text-slate-700">今日記帳狀態</span>
                 <span className="text-[10px] text-slate-400">今日已有 {todayReceipts.length} 筆紀錄</span>
               </div>
-              <span className="text-xs font-black text-[#D94132]">{tripCurrencySymbol}{fmt(todayTotal)}</span>
+              <span className="text-xs font-black text-[#D94132]">{primary.unpriced ? '—' : cash(primary.dates.get(today) || 0, resolvedTripCurrency)}</span>
             </div>
-            <div className="flex justify-between items-center">
-              <div className="flex flex-col">
-                <span className="text-xs font-bold text-slate-700">每日記帳提醒</span>
-                <span className="text-[10px] text-slate-400">每日提示你補齊旅費紀錄</span>
-              </div>
-              <Switch className="dashboard-switch" checked={dailyReminder} onCheckedChange={setDailyReminder} aria-label="每日記帳提醒" />
-            </div>
-            <div className="flex justify-between items-center">
-              <div className="flex flex-col">
-                <span className="text-xs font-bold text-slate-700">低預算提示</span>
-                <span className="text-[10px] text-slate-400">預算餘額低於 20% 時提醒</span>
-              </div>
-              <Switch className="dashboard-switch" checked={lowBudgetAlert} onCheckedChange={setLowBudgetAlert} aria-label="低預算提示" />
-            </div>
+            <p role="status">{totalAlert}</p>
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
@@ -754,7 +659,7 @@ export function Dashboard({
         )}
       </div>
 
-      {/* 7. 名古屋 2026 和風 Dock Bar (懸浮底欄) */}
+      {/* 7. 懸浮底欄 */}
       <div className="washi-floating-tabbar pointer-events-auto">
         <button 
           className="washi-dock-item active"
@@ -952,16 +857,17 @@ export function Dashboard({
                 </div>
               )}
 
+              {wizardStep === 2 && badDates && <p role="alert">結束日期不可早於開始日期。</p>}
+              {wizardStep === 3 && draftBudget == null && <p role="alert">請輸入有效的 {newTripCurrency} 預算，或留空稍後設定。</p>}
               {wizardStep === 3 && (
                 <div className="flex flex-col gap-3.5 animate-slide-in">
                   <div className="flex flex-col gap-1">
-                    <label className="text-xs font-bold text-slate-500">旅程總預算 (Budget)</label>
-                    <input
-                      type="number"
-                      min="0"
+                    <label className="text-xs font-bold text-slate-500" htmlFor="wizard-budget">旅程總預算 · {newTripCurrency}</label>
+                    <input id="wizard-budget"
+                      type="text" inputMode="decimal" maxLength={24}
                       value={newTripBudget}
                       onChange={(e) => setNewTripBudget(e.target.value)}
-                      placeholder="例如：150000"
+                      placeholder="選填，稍後可設定"
                       className="w-full px-4 py-2.5 rounded-xl border border-slate-200 focus:border-[#6D5643] bg-slate-50/50 focus:bg-white text-sm focus:outline-none transition-all"
                     />
                   </div>
@@ -1021,7 +927,7 @@ export function Dashboard({
               {wizardStep < 4 ? (
                 <button
                   type="button"
-                  disabled={wizardStep === 1 && !newTripName.trim()}
+                  disabled={(wizardStep === 1 && !newTripName.trim()) || (wizardStep === 2 && badDates) || (wizardStep === 3 && draftBudget == null)}
                   onClick={() => setWizardStep(wizardStep + 1)}
                   className={`px-5 py-2.5 rounded-xl text-xs font-bold text-white transition-all border-none focus:outline-none cursor-pointer ${
                     wizardStep === 1 && !newTripName.trim()
@@ -1122,8 +1028,8 @@ export function ReceiptRow({
         </span>
       </div>
       <span className="amount flex flex-col items-end shrink-0">
-        <strong className="text-[15px] font-extrabold text-slate-900">¥{fmt(receipt.total)}</strong>
-        <small className="text-[10px] text-slate-400">HK$ {fmt(hkd(receipt.total, state))}</small>
+        <strong className="text-[15px] font-extrabold text-slate-900">{cash(receipt.total, receipt.currency || receipt.originalCurrency || state.tripCurrency)}</strong>
+        <small className="text-[10px] text-slate-400">{cash(getReceiptHkdAmount(receipt, state), 'HKD')}</small>
       </span>
     </div>
   );

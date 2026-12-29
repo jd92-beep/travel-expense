@@ -119,8 +119,8 @@ assert.equal(getTripPhase(bare, '2026-04-20'), 'trip', 'empty bounds must not cl
 
 // --- dailyBudget shared helper ---
 const itin = [{ date: '2026-04-20' }, { date: '2026-04-21' }] as any[];
-assert.equal(budgetDayCount({ ...baseState, budget: 6000 } as AppState, itin), 2);
-assert.equal(dailyBudgetAmount({ ...baseState, budget: 6000 } as AppState, itin), 3000);
+assert.equal(budgetDayCount({ ...baseState, budget: 6000 } as AppState, itin), 6, 'a sparse itinerary must not inflate daily allowance');
+assert.equal(dailyBudgetAmount({ ...baseState, budget: 6000 } as AppState, itin), 1000);
 assert.equal(dailyBudgetAmount({ ...baseState, budget: 6000 } as AppState, []), Math.round(6000 / 6), 'falls back to trip date span');
 
 // --- settlement / split edge cases ---

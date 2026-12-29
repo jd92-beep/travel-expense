@@ -60,7 +60,10 @@ for (const [name, viewport] of [
     const nav = page.getByLabel('主要分頁');
     for (const [tabLabel, expectedText] of tabs) {
       await openTab(page, tabLabel);
-      if (expectedText === '紀錄中心') {
+      if (expectedText === '預算總覽') {
+        await expectCurrentTab(page, 'dashboard');
+        await expect(page.getByRole('region', { name: expectedText })).toBeVisible();
+      } else if (expectedText === '紀錄中心') {
         await expectCurrentTab(page, 'history');
       } else if (expectedText === '設定控制中心') {
         await expectCurrentTab(page, 'settings');

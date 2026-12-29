@@ -99,7 +99,7 @@ for (const theme of ['pocket_planner','alpine_postcard','night_ledger']) {
     await openTab(page,'記帳'); await expect(page.locator('.scan-calc-launch')).toContainText('JPY');
     await openTab(page,'紀錄'); await expect(page.getByText('未有紀錄',{exact:true}).first()).toBeVisible();
     await openTab(page,'統計');
-    await expect(page.locator('.preview-budget-total')).toContainText('HK$ 2,063.00');
+    await expect(page.locator('.preview-budget-total')).toContainText('HK$ 2,062.87');
     await page.getByRole('group',{name:'顯示貨幣'}).getByRole('button',{name:'JPY',exact:true}).click();
     await expect(page.locator('.preview-budget-total')).toContainText('42,000');
     await openTab(page,'天氣'); await expect(page.locator('.wx-trip-label')).toContainText('東京觀鳥旅程');

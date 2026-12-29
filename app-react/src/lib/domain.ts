@@ -1,3 +1,4 @@
+import { currencyOfTrip } from '../../../contracts/trip-currency';
 import { getReceiptHkdAmount, getReceiptTripAmount } from '../../../contracts/ledger-currency';
 export { getReceiptHkdAmount, getReceiptTripAmount } from '../../../contracts/ledger-currency';
 import { CATEGORIES, ITINERARY, PAYMENTS } from './constants';
@@ -128,13 +129,9 @@ export function todayYmd(timeZone = 'Asia/Hong_Kong'): string {
   return `${get('year')}-${get('month')}-${get('day')}`;
 }
 
-export function todayForReceipts(state: AppState): string {
-  const hkt = todayYmd('Asia/Hong_Kong');
+export function todayForReceipts(state: AppState, itinerary?: ItineraryDay[]): string {
   const trip = activeTrip(state);
-  const start = trip.startDate || state.tripDateRange.start;
-  const end = trip.endDate || state.tripDateRange.end;
-  if (hkt >= start && hkt <= end) return todayYmd(trip.timezones?.[0] || getItinerary(state)[0]?.timezone || 'Asia/Hong_Kong');
-  return hkt;
+  return todayYmd(trip.timezones?.[0] || (itinerary || getItinerary(state))[0]?.timezone || 'Asia/Hong_Kong');
 }
 
 export function getTripPhase(state: AppState, date?: string): TripPhase {
@@ -181,14 +178,8 @@ export function hkd(jpy: number, state: AppState): number {
   return Math.round((Number(jpy) || 0) / rate);
 }
 
-export function getResolvedTripCurrency(state: AppState, trip: any): string {
-  if (trip.currencies && trip.currencies.length > 0) {
-    const cur = trip.currencies.find((c: string) => c !== 'HKD');
-    if (cur) return cur;
-  }
-  const intelligentCurrency = String(trip.intelligence?.primaryCurrency || '').toUpperCase();
-  if (intelligentCurrency && intelligentCurrency !== 'HKD') return intelligentCurrency;
-  return state.tripCurrency || 'JPY';
+export function getResolvedTripCurrency(state: AppState, trip: Parameters<typeof currencyOfTrip>[0]): string {
+  return currencyOfTrip(trip, state.tripCurrency);
 }
 
 export function receiptRegion(state: AppState, receipt: Receipt): string {

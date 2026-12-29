@@ -13,7 +13,7 @@ html:root[data-app-style='pocket_planner'][data-app-theme][data-color-scheme] {
   & .journey-shell .journey-mobile-nav button.active, & .pocket-sections [aria-pressed='true'] {
     background: var(--planner-green) !important; color: #29342a !important; border: 1px solid #504d44 !important;
   }
-  & .journey-overview > .journey-cover { border: var(--pocket-frame); }
+  & .journey-overview > .journey-postcard { border: var(--pocket-frame); }
   & .journey-shell .journey-planner-cover { display: none; }
   & .journey-quick-links { gap: 4px; border: 0; }
   & .journey-quick-links button { border: 1px solid #c6beb3; border-radius: 9px; min-height: 54px; padding-block: 8px; }
@@ -81,8 +81,8 @@ html:root[data-app-style='alpine_postcard'][data-app-theme][data-color-scheme] {
   --planner-outline: #b4c8cb;
   & .journey-shell :is(.journey-topbar,.journey-mobile-nav) { background: #dceaf0 !important; border-color: #c3d4d8 !important; }
   & .journey-shell .journey-mobile-nav button.active { background: #497586 !important; color: #fff !important; border-radius: 24px !important; }
-  & .journey-cover { border-radius: 12px; }
-  & .journey-shell .journey-cover img { display: block; height: auto !important; aspect-ratio: 2.94; object-fit: cover; }
+  & .journey-cover:not(.journey-postcard > *) { border-radius: 12px; }
+  & .journey-shell .journey-cover:not(.journey-postcard > *) img { display: block; height: auto !important; aspect-ratio: 2.94; object-fit: cover; }
   & .journey-shell .journey-itinerary-heading { border-bottom: 1px solid #98b8af; padding-bottom: 10px; }
   & .journey-hero-heading h2, & .journey-itinerary-heading h2 { font-weight: 550 !important; letter-spacing: .015em; }
   & .journey-departure { background: #e6f0ea; padding: 8px 14px; }
@@ -112,7 +112,6 @@ html[data-app-style='pocket_planner'] .planner-tools-sheet::before { display: no
 .pocket-sheet-grip span { width: 42px; height: 5px; border-radius: 5px; background: #89988f; }
 
 html:root[data-app-style='alpine_postcard'] .journey-overview { display: flex; flex-direction: column; }
-html:root[data-app-style='alpine_postcard'] .journey-overview > .journey-cover { order: -1; margin-bottom: 12px; }
 html:root[data-app-style='alpine_postcard'][data-app-theme] .journey-shell .timeline-screen[data-planner-view='schedule'] {
   & .journey-itinerary-heading { order: -3; }
   & .journey-day-rail { order: -2; padding-block: 8px; }

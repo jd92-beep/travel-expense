@@ -14,6 +14,7 @@ import './styles/ledger-polish.css';
 import './styles/calculator.css';
 import './styles/preferences-polish.css';
 import './styles/itinerary-polish.css';
+import './styles/budget.css';
 
 const root = ReactDOM.createRoot(document.getElementById('root')!);
 

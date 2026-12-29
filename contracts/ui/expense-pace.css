@@ -1,0 +1,19 @@
+.stats-tab .budget-pace .ledger-pace { overflow-x: auto; grid-auto-columns: minmax(46px,1fr); }
+.stats-tab .budget-pace .ledger-pace .budget-pace-bar { position: relative; overflow: visible; }
+.stats-tab .budget-pace .ledger-pace .budget-pace-bar > i {
+  position: absolute; left: 0; width: 100%; min-height: 0; transform: none; transition: none;
+}
+.stats-tab .ledger-pace .ledger-zero, .stats-tab .ledger-pace .ledger-line {
+  position: absolute; width: calc(100% + 12px); border-top: 1px solid currentColor; opacity: .45;
+}
+.stats-tab .ledger-pace .ledger-line { border-top: 2px dashed var(--theme-status-warning, #ae6516); opacity: 1; }
+.stats-tab .budget-pace .ledger-pace .refund .budget-pace-bar i {
+  background: var(--theme-status-success, #277351) !important;
+  border-radius: 0 0 5px 5px !important;
+}
+.stats-tab .ledger-peak {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 6px; padding-block: 15px 2px; font-size: 14px; color: var(--theme-text, inherit);
+}
+.stats-tab .ledger-peak strong { overflow-wrap: anywhere; }
+.stats-tab .ledger-peak.is-over strong { color: var(--theme-status-danger, #ab323d); }

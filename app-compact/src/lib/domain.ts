@@ -1,3 +1,5 @@
+import { dailyAverage, travelWindow } from '../../../contracts/ledger-budget';
+import { currencyOfTrip } from '../../../contracts/trip-currency';
 import { getReceiptHkdAmount, getReceiptTripAmount } from '../../../contracts/ledger-currency';
 export { getReceiptHkdAmount, getReceiptTripAmount } from '../../../contracts/ledger-currency';
 import { dayAxisMinute } from './plannerLayout';
@@ -169,22 +171,18 @@ export function todayForReceipts(state: AppState, precomputedItinerary?: Itinera
   return todayYmd(zone);
 }
 
-/** Shared daily-budget divisor: itinerary days, else trip date-span, else trend days. */
+// A sparse itinerary must not shrink the budget denominator.
 export function budgetDayCount(state: AppState, itinerary: ItineraryDay[], trendLength = 0): number {
-  if (itinerary.length) return Math.max(1, itinerary.length);
   const trip = activeTrip(state);
-  const start = trip.startDate || state.tripDateRange?.start;
-  const end = trip.endDate || state.tripDateRange?.end;
-  if (isIsoDate(start) && isIsoDate(end) && end >= start) {
-    const span = Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86_400_000) + 1;
-    if (span > 0) return span;
-  }
-  return Math.max(1, trendLength || 1);
+  const { count } = travelWindow({
+    startDate: trip.startDate || state.tripDateRange?.start, endDate: trip.endDate || state.tripDateRange?.end, itinerary,
+  }, todayForReceipts(state, itinerary));
+  return count || Math.max(1, trendLength);
 }
 
-/** Shared daily-budget amount so Home and Stats always show the same number. */
 export function dailyBudgetAmount(state: AppState, itinerary: ItineraryDay[], trendLength = 0): number {
-  return Math.round((Number(state.budget) || 0) / budgetDayCount(state, itinerary, trendLength));
+  return dailyAverage(Number(state.budget) || 0, budgetDayCount(state, itinerary, trendLength),
+    getResolvedTripCurrency(state, activeTrip(state)));
 }
 
 export function getTripPhase(state: AppState, date?: string): TripPhase {
@@ -220,16 +218,8 @@ export function isPendingReceipt(receipt: Receipt): boolean {
   return receipt.store?.startsWith('⏳ ') || false;
 }
 
-export function getResolvedTripCurrency(state: AppState, trip: any): string {
-  // Case-insensitive skip of HKD: a lowercase 'hkd' entry must not win the
-  // "first non-HKD currency" pick and then fail every === 'HKD' comparison.
-  if (trip.currencies && trip.currencies.length > 0) {
-    const cur = trip.currencies.find((c: string) => String(c || '').toUpperCase() !== 'HKD');
-    if (cur) return String(cur).toUpperCase();
-  }
-  const intelligentCurrency = String(trip.intelligence?.primaryCurrency || '').toUpperCase();
-  if (intelligentCurrency && intelligentCurrency !== 'HKD') return intelligentCurrency;
-  return String(state.tripCurrency || 'JPY').toUpperCase();
+export function getResolvedTripCurrency(state: AppState, trip: Parameters<typeof currencyOfTrip>[0]): string {
+  return currencyOfTrip(trip, state.tripCurrency);
 }
 
 export function receiptRegion(state: AppState, receipt: Receipt, itinerary?: ItineraryDay[]): string {

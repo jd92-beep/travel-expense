@@ -4187,3 +4187,16 @@ input:checked + .washi-slider:before {
 }
 .settings-screen .settings-restore-preview-warnings span.restore-attention { background: #fff1d2; color: #733e04; }
 .settings-screen .settings-restore-preview-warnings svg { flex-shrink: 0; }
+
+/* The primary and secondary amounts must survive 320px screens and font zoom. */
+.washi-budget-card :is(strong,span), .washi-stat-block :is(strong,span) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.washi-today-stats-card .washi-stat-block { min-width: 0; padding: 12px 9px; }
+.washi-today-stats-card .washi-stat-block strong { font-size: clamp(16px, 4.35vw, 21px); }
+.washi-today-stats-card .washi-stat-block > span { font-size: 12px; line-height: 1.4; color: #695745; }
+@media (max-width: 369px) {
+  .washi-today-stats-card .washi-today-stats-panel { grid-template-columns: minmax(0, 1fr); }
+}

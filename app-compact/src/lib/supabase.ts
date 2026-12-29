@@ -1,3 +1,4 @@
+import { currencyOfTrip } from '../../../contracts/trip-currency';
 import { resolveTripIdentities } from '../../../contracts/trip-identity';
 import { selectAllPaged, selectScopedPages } from '../../../contracts/ledger-pages';
 import { privateEligible } from '../../../contracts/repayment';
@@ -447,7 +448,7 @@ function rowToTrip(row: SupabaseTripRow, state: AppState, sharing?: TripSharingS
   const appId = resolvedId || metadataLocalTripId || row.legacy_source_id || `supabase_${row.id}`;
   const rehomed = row.legacy_source_id === `${appId}__u_${row.owner_id?.slice(0, 8)}`;
   const current = (state.trips || []).find((trip) => trip.id === appId || trip.supabaseId === row.id);
-  const tripCurrency = row.trip_currency || current?.currencies?.find((currency) => currency !== row.home_currency) || state.tripCurrency || 'JPY';
+  const tripCurrency = row.trip_currency || currencyOfTrip(current, state.tripCurrency);
   const columnIntelligence = {
     countryCode: row.country_code || undefined,
     themeKey: row.theme_key || undefined,
@@ -960,7 +961,7 @@ export async function upsertSupabaseTrip(session: Session, state: AppState, trip
   const normalizedIntelligence = normalizeTripIntelligence(
     trip.intelligence,
     trip.destinationSummary,
-    trip.currencies?.find((currency) => currency !== (trip.homeCurrency || 'HKD')) || state.tripCurrency || 'JPY',
+    currencyOfTrip(trip, state.tripCurrency),
     trip.timezones?.[0],
   );
   const startDate = cleanDate(trip.startDate, state.tripDateRange.start);
@@ -982,7 +983,7 @@ export async function upsertSupabaseTrip(session: Session, state: AppState, trip
       ...(activeTrip(state).id === trip.id ? state.customItinerary || [] : []),
       ...(isNagoya ? ITINERARY : []),
     ],
-    fallbackCurrency: trip.currencies?.find((currency) => currency !== (trip.homeCurrency || 'HKD')) || state.tripCurrency || 'JPY',
+    fallbackCurrency: currencyOfTrip(trip, state.tripCurrency),
     fallbackRegion: trip.destinationSummary || trip.name,
     fallbackTimezone: trip.timezones?.[0],
   });
@@ -994,10 +995,10 @@ export async function upsertSupabaseTrip(session: Session, state: AppState, trip
     start_date: startDate,
     end_date: endDate,
     home_currency: trip.homeCurrency || 'HKD',
-    trip_currency: trip.currencies?.find((currency) => currency !== (trip.homeCurrency || 'HKD')) || state.tripCurrency || 'JPY',
+    trip_currency: currencyOfTrip(trip, state.tripCurrency),
     timezones: trip.timezones?.length ? trip.timezones : ['Asia/Tokyo'],
     budget_amount: Number(trip.budget || 0),
-    budget_currency: trip.homeCurrency || 'HKD',
+    budget_currency: currencyOfTrip(trip, state.tripCurrency),
     // Active-trip selection is a per-user profile preference, never shared trip state.
     active: false,
     legacy_source_id: rehomedId ? scopedSourceId : sourceIdForTrip(trip),

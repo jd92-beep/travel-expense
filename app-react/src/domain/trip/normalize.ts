@@ -1,3 +1,4 @@
+import { currencyOfTrip } from '../../../../contracts/trip-currency';
 import { receiptSnapshot } from '../../../../contracts/ledger-currency';
 import { APP_SCHEMA_VERSION, DEFAULT_STATE, ITINERARY, normalizeThemePreference } from '../../lib/constants';
 import type { AppState, ItineraryDay, ItinerarySpot, Receipt, TripIntelligence, TripProfile } from '../../lib/types';
@@ -279,7 +280,7 @@ export function migrateAppState(input: unknown): AppState {
         intelligence: normalizeTripIntelligence(
           item.intelligence,
           item.destinationSummary || trip.destinationSummary,
-          item.currencies?.find((currency) => currency !== 'HKD') || parsed.tripCurrency || 'JPY',
+          currencyOfTrip(item, parsed.tripCurrency || 'JPY'),
           Array.isArray(item.timezones) ? item.timezones[0] : trip.timezones?.[0],
         ),
       }))
@@ -298,6 +299,7 @@ export function migrateAppState(input: unknown): AppState {
     schemaVersion: APP_SCHEMA_VERSION,
     themePreference: normalizeThemePreference(parsed.themePreference),
     activeTripId: nextActiveId,
+    tripCurrency: currencyOfTrip(selected, parsed.tripCurrency || DEFAULT_STATE.tripCurrency),
     trips: trips.map(t => t.id === nextActiveId ? { ...t, budget } : t),
     budget,
     tripName: (sameTrip && parsed.tripName) || selected.name,

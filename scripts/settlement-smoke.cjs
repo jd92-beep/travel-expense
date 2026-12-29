@@ -18,7 +18,7 @@ exports.verifySettlement = function verifySettlement(test, expect, url) {
     { ...base, id: 'hold', store: '⏳ OCR', total: 800 },
     { ...base, id: 'away', store: 'Not this trip', total: 900, tripId: 'other' },
   ];
-  async function open(page, broken, viewer = false) {
+  async function open(page, broken, viewer = false, overrides = {}) {
     await page.route('**/open.er-api.com/**', route => route.abort());
     await page.addInitScript(seed => {
       window.__disable_supabase_configured = true;
@@ -36,12 +36,222 @@ exports.verifySettlement = function verifySettlement(test, expect, url) {
       shareRatios: { a: 1, b: 1 }, tripCurrency: 'USD', budget: 100, tripDateRange: { start: trip.startDate, end: trip.endDate },
       receipts: broken ? [...receivables, { ...base, id: 'dup', store: 'Train ticket', total: 20,
         payers: [{ personId: 'a', amount: 12 }, { personId: 'b', amount: 7.99 }] }] : receivables,
+      ...overrides,
     });
     await page.goto(url);
     const panel = page.locator('.settlement-card');
     await expect(panel).toBeVisible();
     return panel;
   }
+  const budgetSeed = {
+    rateMode: 'fixed', rate: 20.36, displayCurrency: 'HKD',
+    rateTable: { USD: { perHkd: 0.125 }, JPY: { perHkd: 20.36 } },
+  };
+  const compact = url.includes('/compact/');
+  async function budgetHome(page, seed = {}, viewer = false) {
+    await page.clock.setFixedTime(new Date('2026-07-01T14:30:00Z'));
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await open(page, false, viewer, { ...budgetSeed, ...seed });
+    await page.goto(url.replace('#stats', '#dashboard'));
+    await page.reload();
+    await expect(page.getByLabel('旅程總覽')).toBeVisible();
+    return page.locator(compact ? '.trip-pocket' : '.washi-budget-card');
+  }
+
+  test('Budget and forecast count the same real expenses across tabs, not OCR, repayments or another trip', async ({ page }, info) => {
+    const home = await budgetHome(page);
+    await expect(home).toContainText('HK$ 800.00');
+    await expect(home).toContainText('HK$ 80.08');
+    await expect(home).toContainText('10%');
+    const daily = compact ? home : page.locator('.washi-today-stats-card');
+    await expect(daily).toContainText('今日可用');
+    await expect(daily).toContainText('HK$ 319.92');
+    await expect(page.getByText('8°C', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('名古屋城', { exact: true })).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath('home-budget.png'), animations: 'disabled' });
+    await page.goto(url);
+    await page.reload();
+    const stats = page.locator('.spending-compass');
+    await expect(stats).toContainText('HK$ 80.08');
+    await expect(stats).toContainText('HK$ 800.00');
+    await expect(stats).toContainText('HK$ 719.92');
+    await expect(stats).toContainText('10%');
+    await expect(page.locator('.rank-row')).toHaveCount(1);
+    await page.screenshot({ path: info.outputPath('stats-budget.png'), animations: 'disabled' });
+    if (compact) {
+      await expect(page.locator('.stats-story-grid')).toContainText('HK$ 319.92');
+      await stats.getByRole('button', { name: 'USD' }).click();
+      await expect(stats.locator('.is-used')).toContainText('10.01');
+      await expect(stats).toContainText('89.99');
+      await expect(page.locator('.stats-story-grid')).toContainText('39.99');
+    }
+  });
+
+  test('A refund remains a signed bucket, not a ranked purchase or a positive chart day', async ({ page }) => {
+    const reimbursed = { ...base, id: 'returned', total: -18.95, date: trip.endDate, store: 'Returned', category: 'ticket', payment: 'credit' };
+    await budgetHome(page, { receipts: [...receivables, reimbursed] });
+    await page.goto(url);
+    await page.reload();
+    const chart = page.locator('.budget-pace');
+    await expect(chart.locator('.refund')).toHaveCount(1);
+    await expect(chart.locator('.refund')).toHaveAttribute('title', /-18\.95/);
+    await expect(chart.locator('.refund')).toContainText('07/02');
+    await expect(page.locator('.rank-row')).toHaveCount(1);
+    await expect(page.locator('.bar-row').filter({ hasText: '信用卡' })).toContainText('-18.95');
+    await expect(page.locator('.spending-compass')).toContainText('871.52');
+    await expect(page.locator('.spending-compass')).toContainText('-71.52');
+  });
+
+  if (compact) {
+    test('Budget edit converts once, keeps cents, rejects empty input, and survives reload on the active trip', async ({ page }, info) => {
+      const home = await budgetHome(page);
+      const storage = () => page.evaluate(() => {
+        const state = JSON.parse(localStorage.getItem('boss-japan-tracker'));
+        return [state.budget, state.trips.find(t => t.id === 'journey').budget, state.trips.find(t => t.id === 'other').budget];
+      });
+      const edit = () => home.getByRole('button', { name: '編輯預算' }).click();
+      await edit();
+      const field = home.getByLabel('預算金額');
+      const save = home.getByRole('button', { name: '儲存預算' });
+      await expect(field).toHaveValue('800');
+      await field.fill('');
+      await expect(save).toBeDisabled();
+      await field.fill('23.453');
+      await expect(save).toBeDisabled();
+      await field.fill('234.56');
+      await expect(home).toContainText('29.32');
+      await field.press('Escape');
+      await expect(field).toHaveCount(0);
+      expect(await storage()).toEqual([100,100,100]);
+      await edit();
+      await field.fill('234.56');
+      await page.screenshot({ path: info.outputPath('home-edit.png'), animations: 'disabled' });
+      await field.press('Enter');
+      await expect(home).toContainText('234.56');
+      await expect.poll(storage).toEqual([29.32,29.32,100]);
+      await page.reload();
+      await expect(home).toContainText('154.48');
+      await home.getByRole('button', { name: 'USD' }).click();
+      await expect(home).toContainText('29.32');
+      await expect(home).toContainText('19.31');
+      await expect(home).toContainText('4.65');
+      await home.getByRole('button', { name: '查看開支統計' }).click();
+      const stats = page.locator('.spending-compass');
+      await stats.getByRole('button', { name: '編輯預算' }).click();
+      await expect(stats.getByLabel('預算金額')).toHaveValue('29.32');
+      await stats.getByLabel('預算金額').fill('0');
+      await expect(stats).toContainText('不會刪除開支');
+      await stats.getByRole('button', { name: '儲存預算' }).click();
+      await expect.poll(storage).toEqual([0,0,100]);
+      await expect(stats).toContainText('未設定預算');
+      await expect(stats).not.toContainText('0%');
+      await expect(page.locator('.stats-record-pill')).toContainText('1 筆紀錄');
+    });
+
+    test.describe('Android resize mode', () => {
+      test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+      test('Budget submit remains touchable above the resized keyboard', async ({ page }) => {
+        const home = await budgetHome(page);
+        const nav = page.getByRole('navigation', { name: '主要分頁' });
+        await expect(nav).toBeVisible();
+        await home.getByRole('button', { name: '編輯預算' }).tap();
+        await home.getByLabel('預算金額').fill('200.32');
+        await page.setViewportSize({ width: 390, height: 480 });
+        await expect(page.locator('.journey-dock')).toBeHidden();
+        const button = home.getByRole('button', { name: '儲存預算' });
+        await expect(button).toBeInViewport({ ratio: 1 });
+        expect(await button.evaluate(b => {
+          const r = b.getBoundingClientRect();
+          return b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+        })).toBe(true);
+        await button.tap();
+        await page.setViewportSize({ width: 390, height: 844 });
+        await expect(nav).toBeVisible();
+        await expect(home).toContainText('200.32');
+      });
+    });
+
+    test('A viewer has no budget write controls, even after switching display currency', async ({ page }) => {
+      const home = await budgetHome(page, {}, true);
+      await home.getByRole('button', { name: 'USD' }).click();
+      await expect(home.getByRole('button', { name: /編輯預算|設定預算|記一筆/ })).toHaveCount(0);
+      await home.getByRole('button', { name: '查看開支統計' }).click();
+      await expect(page.locator('.spending-compass')).toBeVisible();
+      await expect(page.getByRole('button', { name: /編輯預算|設定預算/ })).toHaveCount(0);
+    });
+
+    test('Large three-decimal balances stay readable and actions reachable at 320px through desktop', async ({ page }, info) => {
+      const big = { ...trip, budget: 12345678.789, currencies: ['HKD', 'KWD', 'GBP', 'JPY', 'EUR', 'USD'] };
+      const home = await budgetHome(page, { displayCurrency: 'KWD', tripCurrency: 'KWD', budget: big.budget, trips: [big],
+        themePreference: 'alpine_postcard', rateTable: { ...budgetSeed.rateTable, KWD: { perHkd: 0.04 } } });
+      await expect(home).toContainText('12,345,678.789');
+      await expect(home.locator('.pocket-currency button')).toHaveCount(6);
+      for (const width of [320, 390, 768, 1280]) {
+        await page.setViewportSize({ width, height: width === 320 ? 655 : 844 });
+        await page.emulateMedia({ colorScheme: width === 320 ? 'dark' : 'light', reducedMotion: 'reduce' });
+        const result = await home.evaluate(el => {
+          const buttons = [...el.querySelectorAll('button,summary')].map(b => b.getBoundingClientRect());
+          const numbers = [...el.querySelectorAll('strong,dd')];
+          return {
+            visible: numbers.every(n => n.clientWidth + 1 >= n.scrollWidth),
+            reachable: buttons.every(b => b.width >= 44 && b.height >= 44 && b.left >= 0 && b.right <= innerWidth + 1),
+            width: document.documentElement.scrollWidth,
+          };
+        });
+        const cover = await page.locator('.journey-postcard .journey-cover').evaluate(node => {
+          const box = node.getBoundingClientRect(), image = node.querySelector('img').getBoundingClientRect();
+          return Math.abs(box.height - image.height) + Math.abs(box.width - image.width);
+        });
+        expect(cover, 'illustration must fill the ' + width + 'px postcard').toBeLessThanOrEqual(1);
+        expect(result, width + 'px').toEqual({ visible: true, reachable: true, width });
+        await page.screenshot({ path: info.outputPath('wide-' + width + '.png'), animations: 'disabled' });
+      }
+    });
+  }
+
+  async function budgetSettings(page, viewer = false) {
+    const gbpTrip = { ...trip, currencies: ['HKD','GBP'], budget: 40.75 };
+    await budgetHome(page, { trips: [viewer ? { ...gbpTrip, sharing: { role: 'viewer' } } : gbpTrip],
+      tripCurrency: 'GBP', budget: gbpTrip.budget, rateTable: { GBP: { perHkd: .09376 } } }, viewer);
+    await page.goto(url.replace('#stats', '#settings'));
+    await page.reload();
+    const manager = page.locator('.accordion-summary').filter({ hasText: '旅程管理器' }).first();
+    if (await manager.getAttribute('aria-expanded') !== 'true') await manager.click();
+    if (compact) {
+      const edit = page.locator('[aria-controls="settings-trip-edit-panel"]');
+      if (await edit.getAttribute('aria-expanded') !== 'true') await edit.click();
+    }
+    return {
+      primary: page.getByLabel('預算 (目的地貨幣)'), home: page.getByLabel('預算 (HKD)'),
+      save: page.getByRole('button', { name: '儲存旅程修改' }),
+    };
+  }
+
+  test('Budget settings respect a fixed rate below 0.1 and never silently erase an invalid amount', async ({ page }) => {
+    const { primary, home, save } = await budgetSettings(page);
+    await expect(primary).toHaveValue('40.75');
+    await expect(home).toHaveValue('434.62');
+    await home.fill('');
+    await expect(save).toBeDisabled();
+    await home.fill('100');
+    await expect(primary).toHaveValue('9.38');
+    await primary.fill('-1');
+    await expect(save).toBeDisabled();
+    await primary.fill('48.25');
+    await expect(home).toHaveValue('514.61');
+    await save.click();
+    await expect.poll(() => page.evaluate(() => {
+      const current = JSON.parse(localStorage.getItem('boss-japan-tracker'));
+      return [current.budget, current.trips.find(t => t.id === 'journey').budget, current.tripCurrency];
+    })).toEqual([48.25,48.25,'GBP']);
+  });
+  test('Budget settings cannot write a read-only shared trip', async ({ page }) => {
+    const { primary, home, save } = await budgetSettings(page, true);
+    await expect(primary).toBeDisabled();
+    await expect(home).toBeDisabled();
+    await expect(save).toBeDisabled();
+  });
+
   test('Cents, partial repayment, private copy and correct expense counts on mobile', async ({ page }, info) => {
     const panel = await open(page, false);
     await expect(page.getByText('1 筆紀錄', { exact: true }).first()).toBeVisible();

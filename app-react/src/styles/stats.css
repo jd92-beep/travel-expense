@@ -1082,3 +1082,23 @@
   .stats-tab.stats-cockpit .bar-row div:first-child { grid-template-columns: minmax(0, 1fr); }
   .stats-tab.stats-cockpit .bar-row b, .stats-tab.stats-cockpit .mini-list { overflow-wrap: anywhere; }
 }
+
+/* Never truncate amounts, especially in the two-column mobile summary. */
+.stats-tab.stats-cockpit .stats-metric strong,
+.stats-tab.stats-cockpit .stats-metric > small,
+.stats-tab.stats-cockpit .spending-compass-slice,
+.stats-tab.stats-cockpit .budget-pace-summary b {
+  min-width: 0; max-width: 100%; overflow: visible; overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums; white-space: normal; text-overflow: clip;
+}
+.stats-tab.stats-cockpit .stats-metric strong { font-size: clamp(17px, 4.3vw, 23px); line-height: 1.22; }
+.stats-tab.stats-cockpit .stats-metric > span,
+.stats-tab.stats-cockpit .stats-metric > small { font-size: 13px; line-height: 1.4; color: #625648; }
+.stats-tab.stats-cockpit .spending-compass-top b,
+.stats-tab.stats-cockpit .spending-compass-slice { font-size: 14px; line-height: 1.4; font-weight: 600; }
+@media (max-width: 500px) {
+  .stats-tab.stats-cockpit .spending-compass { grid-template-columns: minmax(0, 1fr); justify-items: stretch; }
+  .stats-tab.stats-cockpit .spending-compass-ring { grid-row: auto; justify-self: center; }
+  .stats-tab.stats-cockpit .spending-compass-top { grid-column: 1; }
+  .stats-tab.stats-cockpit .spending-compass-slice { border-radius: 10px; }
+}

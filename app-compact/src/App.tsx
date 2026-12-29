@@ -1,3 +1,4 @@
+import { currencyOfTrip } from '../../contracts/trip-currency';
 import { lazy, Suspense, useTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { ErrorBoundary } from './app/ErrorBoundary';
@@ -202,7 +203,7 @@ export function App() {
         tripName: visibleTrip.name,
         tripDateRange: { start: visibleTrip.startDate, end: visibleTrip.endDate },
         budget: visibleTrip.budget ?? 0,
-        tripCurrency: visibleTrip.currencies?.find((currency) => currency !== 'HKD') || prev.tripCurrency,
+        tripCurrency: currencyOfTrip(visibleTrip, prev.tripCurrency),
         customItinerary: visibleTrip.itinerary || [],
         itineraryOverrides: {},
         persons,
@@ -257,7 +258,7 @@ export function App() {
         tripName: offlineTrip.name,
         tripDateRange: { start: offlineTrip.startDate, end: offlineTrip.endDate },
         budget: offlineTrip.budget ?? 0,
-        tripCurrency: offlineTrip.currencies?.find((currency) => currency !== 'HKD') || prev.tripCurrency,
+        tripCurrency: currencyOfTrip(offlineTrip, prev.tripCurrency),
         customItinerary: offlineTrip.itinerary || [],
         itineraryOverrides: {},
         persons,
