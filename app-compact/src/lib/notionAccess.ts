@@ -16,17 +16,7 @@ export function hasUserScopedNotionDatabase(state: AppState): boolean {
   return !!personalDatabase(db, DEFAULT_NOTION_DB);
 }
 
-// Accepts a raw 32-char Notion database ID or a full/partial Notion URL
-// (https://www.notion.so/<name>-<id>?...) and returns the 32-char ID, or null when unparseable.
-export function extractNotionDatabaseId(input: string): string | null {
-  const value = String(input || '').trim();
-  if (!value) return null;
-  // Notion accepts both the 32-char hex form and the hyphenated UUID form —
-  // strip hyphens first so a pasted `3438d94d-5f7c-...` URL still resolves.
-  const flattened = value.replace(/-/g, '');
-  const match = flattened.match(/[0-9a-f]{32}/i);
-  return match ? match[0].toLowerCase() : null;
-}
+export { extractNotionDatabaseId } from '../../../contracts/mirror-connection';
 
 export function canUseNotionMirror(state: AppState, cloudSyncAvailable = false, userEmail: string | null = null): boolean {
   if (isBoss(userEmail)) {

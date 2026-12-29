@@ -1,6 +1,7 @@
 // Load each real client adapter with an isolated Vite cache and no .env. Replace
 // fetch before importing the adapters: only the in-memory responders below run.
 import assert from 'node:assert/strict';
+import { mirrorIdentityScenarios } from './mirror-identity-smoke.mjs';
 import { mirrorDocumentScenarios } from './mirror-document-smoke.mjs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -74,6 +75,15 @@ for (const client of clients) {
         return reply({ id: 'fixture' });
       }
       assert.equal(path, '/databases/' + notionDb + '/query');
+      if (body.filter.and) {
+        const [source, trip] = body.filter.and;
+        assert.equal(source.rich_text.equals, base.sourceId);
+        assert.equal(trip.rich_text.equals, tripId);
+        return reply({ results: [{ id: 'fixture', parent: { database_id: notionDb }, properties: {
+          SourceID: { rich_text: [{ plain_text: base.sourceId }] }, TripID: { rich_text: [{ plain_text: tripId }] },
+          'Object Type': { select: { name: 'receipt' } },
+        } }], has_more: false });
+      }
       assert.deepEqual(body.filter, { property: 'TripID', rich_text: { equals: tripId } });
       return reply({ results: [page], has_more: false });
     };
@@ -198,8 +208,9 @@ for (const client of clients) {
     assert.equal(archived.archived, true);
     assert.equal(patches, 2);
     assert.ok(compare);
+    await mirrorIdentityScenarios(await load('lib/notion'), state, broker);
     await mirrorDocumentScenarios(await load('lib/notion'), state, broker);
-    console.log(client + ': archive CAS, receipt RPC, scoped documents and personal mirror adapters passed; no live connections');
+    console.log(client + ': archive CAS, receipt RPC, verified mirror targets, scoped documents and personal mirror adapters passed; no live connections');
   } finally {
     await server?.close();
     globalThis.fetch = originalFetch;

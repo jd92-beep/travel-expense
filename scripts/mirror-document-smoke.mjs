@@ -52,11 +52,11 @@ export async function mirrorDocumentScenarios(api, state, broker) {
       if (mode === 'lookup') return rejected();
       if (mode === 'invalid') return reply({});
       if (mode === 'nextPage') return reply({ results: [page], has_more: true });
-      if (mode === 'double') return reply({ results: [page, page] });
-      if (mode === 'foreign') return reply({ results: [{ ...page, parent: { database_id: '2'.repeat(32) } }] });
-      if (mode === 'wrongTrip') return reply({ results: [{ ...page, properties: { ...page.properties, TripID: field(other.id) } }] });
-      if (mode === 'missing') return reply({ results: [{ ...page, id: undefined }] });
-      if (mode === 'badCreate') return reply({ results: [] });
+      if (mode === 'double') return reply({ results: [page, page], has_more: false });
+      if (mode === 'foreign') return reply({ results: [{ ...page, parent: { database_id: '2'.repeat(32) } }], has_more: false });
+      if (mode === 'wrongTrip') return reply({ results: [{ ...page, properties: { ...page.properties, TripID: field(other.id) } }], has_more: false });
+      if (mode === 'missing') return reply({ results: [{ ...page, id: undefined }], has_more: false });
+      if (mode === 'badCreate') return reply({ results: [], has_more: false });
       return reply({ results: page ? [page] : [], has_more: false });
     }
     if (path === '/pages') {

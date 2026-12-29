@@ -46,6 +46,12 @@ globalThis.fetch = async (input, init) => {
     if (refusePageLookup) return Response.json({ ok: false, error: 'Fixture temporary failure' }, { status: 503 });
     const [source, scoped] = body.filter.and;
     assert.deepEqual(scoped, { property: 'TripID', rich_text: { equals: trip.id } });
+    if (source.rich_text.equals === 'source') return reply({ results: [{
+      id: 'verified-receipt', parent: { database_id: state.notionDb }, properties: {
+        SourceID: { rich_text: [{ plain_text: 'source' }] }, TripID: { rich_text: [{ plain_text: trip.id }] },
+        'Object Type': { select: { name: 'receipt' } },
+      },
+    }], has_more: false });
     latest = source.rich_text.equals;
     assert.equal(latest.endsWith(':' + trip.id), true);
     return reply({ results: pages.has(latest) ? [documentPage()] : [], has_more: false });
@@ -58,6 +64,7 @@ globalThis.fetch = async (input, init) => {
     oldBlocks.set(blockId, body.children[0].code.rich_text.map((p: any) => p.text.content).join(''));
     return reply(documentPage());
   }
+  if (path === '/pages/verified-receipt') return reply({ id: 'verified-receipt' });
   if (path === '/pages/' + pages.get(latest)) return reply(documentPage());
   if (method === 'GET') return reply({ results: oldBlocks.has(blockId)
     ? [{ id: 'block-' + pages.get(latest), type: 'code', code: { rich_text: [{ plain_text: oldBlocks.get(blockId) }] } }] : [] });
@@ -109,6 +116,7 @@ try {
   refusePageLookup = false;
   requests.length = 0;
   const existing = await pushReceipt(state, { ...receipt, notionPageId: pages.get(latest) });
+  assert.equal(existing.notionPageId, 'verified-receipt');
   assert.equal(existing.photoUrl, signedPhoto, 'The preview remains available on this device');
   assert.equal(requests.filter(r => r.method === 'PATCH' && r.path.startsWith('/pages/')).length, 1);
   assert.ok(!requests.some(r => r.path.startsWith('/blocks/')));

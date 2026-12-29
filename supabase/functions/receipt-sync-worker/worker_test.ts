@@ -22,6 +22,7 @@ const database = {
     Name: { type: "title" },
     SourceID: { type: "rich_text" },
     "Trip ID": { type: "rich_text" },
+    "Object Type": { type: "select" },
     Version: { type: "number" },
   },
 };
@@ -127,7 +128,7 @@ Deno.test("worker creates one idempotent Notion page and commits verified result
         return Promise.resolve(Response.json({ ok: true, data: database }));
       }
       if (body.path === `/databases/${DATABASE_ID}/query`) {
-        return Promise.resolve(Response.json({ ok: true, data: { results: [] } }));
+        return Promise.resolve(Response.json({ ok: true, data: { results: [], has_more: false } }));
       }
       if (body.path === "/pages") {
         return Promise.resolve(Response.json({ ok: true, data: { id: PAGE_ID } }));
@@ -214,4 +215,144 @@ Deno.test("worker rejects browser and wrong-secret requests before claiming", as
   assertEquals(browser.status, 403);
   assertEquals(unauthorized.status, 401);
   assertEquals(claims, 0);
+});
+
+const field = (plain_text: string) => ({ rich_text: [{ plain_text }] });
+const found = {
+  id: PAGE_ID,
+  parent: { database_id: DATABASE_ID },
+  properties: {
+    "🔑 SourceID": field(job().receipt.sourceId),
+    "Trip ID": field(job().notionTripId),
+    "Object Type": { select: { name: "receipt" } },
+    Version: { number: 2 },
+  },
+};
+function withPage(query: unknown, receiptJob: unknown = job()) {
+  const calls: Array<{ path: string; body: Json; method: string }> = [];
+  const fixture = dependencies([receiptJob], (_input, init) => {
+    const body = JSON.parse(String(init?.body));
+    calls.push(body);
+    const data = body.path.endsWith("/query")
+      ? query
+      : body.path.startsWith("/databases/")
+      ? { properties: { ...database.properties, "🔑 SourceID": { type: "rich_text" } } }
+      : { id: PAGE_ID };
+    return Promise.resolve(Response.json({ ok: true, data }));
+  });
+  return { ...fixture, calls };
+}
+
+type Json = Record<string, unknown>;
+function complete(...results: unknown[]) {
+  return { results, has_more: false, next_cursor: null };
+}
+
+Deno.test("only a proven receipt key can update or archive, including mixed legacy columns", async () => {
+  for (const operation of ["upsert", "delete"]) {
+    const fixture = withPage(complete(found), { ...job(), operation });
+    const response = await handleReceiptSyncRequest(request(), fixture.dependencies);
+    assertEquals((await response.json()).succeeded, 1);
+    assertEquals(fixture.calls[1].body.filter, {
+      and: [{
+        or: [
+          { property: "SourceID", rich_text: { equals: job().receipt.sourceId } },
+          { property: "🔑 SourceID", rich_text: { equals: job().receipt.sourceId } },
+        ],
+      }, { property: "Trip ID", rich_text: { equals: job().notionTripId } }],
+    });
+    assertEquals(fixture.calls.length, 3);
+    assertEquals(fixture.calls[2].path, "/pages/" + PAGE_ID);
+    assertEquals(fixture.calls[2].method, "PATCH");
+    assertEquals(fixture.calls[2].body.archived, operation === "delete" ? true : undefined);
+    assertEquals(fixture.finishes[0].args?.p_notion_page_id, PAGE_ID);
+  }
+});
+
+Deno.test("partial, conflicting, foreign, newer or mistyped results never create, update or archive", async () => {
+  const copy = (props: Json) => ({ ...found, properties: { ...found.properties, ...props } });
+  for (
+    const query of [
+      null,
+      {},
+      { results: [] },
+      { ...complete(), has_more: true },
+      { ...complete(found), next_cursor: "another" },
+      complete(null),
+      complete({}),
+      complete({ ...found, id: "invalid" }),
+      complete({ ...found, parent: undefined }),
+      complete({ ...found, parent: { database_id: PAGE_ID } }),
+      complete({ ...found, archived: true }),
+      complete({ ...found, in_trash: true }),
+      complete(copy({ "🔑 SourceID": field("Receipt-source-1") })),
+      complete(copy({ SourceID: field("different") })),
+      complete(copy({ "Trip ID": field("elsewhere") })),
+      complete(copy({ "Trip ID": undefined })),
+      complete(copy({ Version: { number: 4 } })),
+      complete(copy({ "Object Type": { select: { name: "trip" } } })),
+    ]
+  ) {
+    for (const operation of ["upsert", "delete"]) {
+      const fixture = withPage(query, { ...job(), operation });
+      const response = await handleReceiptSyncRequest(request(), fixture.dependencies);
+      assertEquals((await response.json()).failed, 1);
+      assertEquals(fixture.calls.length, 2);
+      assertEquals(fixture.finishes[0].args?.p_notion_page_id, null);
+    }
+  }
+});
+
+Deno.test("invalid job identities cannot be truncated into another record", async () => {
+  for (
+    const bad of [
+      { ...job(), receiptId: OWNER_ID },
+      { ...job(), notionOwnerUserId: OWNER_ID + "-other" },
+      { ...job(), notionTripId: "A".repeat(201) },
+      ...["__meta_settings__:other", "B".repeat(241), " trimmed "].map((sourceId) => ({
+        ...job(),
+        receipt: { ...job().receipt, sourceId },
+      })),
+    ]
+  ) {
+    const fixture = withPage(complete(found), bad);
+    const response = await handleReceiptSyncRequest(request(), fixture.dependencies);
+    assertEquals((await response.json()).failed, 1);
+    assertEquals(fixture.calls.length, 0);
+  }
+});
+
+Deno.test("a lost completion acknowledgement is never followed by a failed completion", async () => {
+  const fixture = withPage(complete(found));
+  const rpc = fixture.dependencies.client.rpc;
+  fixture.dependencies.client.rpc = async (name, args) => {
+    const result = await rpc(name, args);
+    if (name === "finish_receipt_sync_job_worker") throw new Error("lost response");
+    return result;
+  };
+  const response = await handleReceiptSyncRequest(request(), fixture.dependencies);
+  const payload = await response.json();
+  assertEquals([payload.succeeded, payload.failed, payload.outcomeUnknown], [0, 0, 1]);
+  assertEquals(fixture.finishes.map((call) => call.args?.p_status), ["succeeded"]);
+});
+
+Deno.test("an unbounded response without Content-Length is cancelled while streaming", async () => {
+  let cancelled = false;
+  const fixture = dependencies([job()], () =>
+    Promise.resolve(
+      new Response(
+        new ReadableStream({
+          pull(controller) {
+            controller.enqueue(new Uint8Array(700_000));
+          },
+          cancel() {
+            cancelled = true;
+          },
+        }),
+      ),
+    ));
+  const response = await handleReceiptSyncRequest(request(), fixture.dependencies);
+  assertEquals((await response.json()).failed, 1);
+  assertEquals(cancelled, true);
+  assertEquals(fixture.finishes[0].args?.p_error_code, "NOTION_RESPONSE_TOO_LARGE");
 });

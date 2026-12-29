@@ -72,6 +72,9 @@ assert.equal(next.syncQueue![0], unrelated);
 assert.ok(next.syncQueue!.slice(1).every(q => q.payload.tripId === 'a' && q.op === 'create'));
 assert.equal(writeEntries(next, adapter, review.complete), undefined);
 assert.equal(writeEntries(db, adapter, [row]), undefined);
+const hidden = { ...row, visibility: 'private' };
+assert.equal(writeEntries(db, adapter, [hidden], row)!.syncQueue!.at(-1)?.payload.archiveMirror, true);
+assert.equal(writeEntries(db, adapter, [{ ...review.complete[0], visibility: 'private' }])!.syncQueue!.at(-1)?.payload.archiveMirror, undefined);
 const correction = { ...row, total: 79 };
 assert.equal(writeEntries(db, adapter, [correction], row)!.receipts[0].total, 79);
 for (const invalid of [{ id: 'old' }, { sourceId: 'book' }, { id: 'tombstone' }, { tripId: 'b' },

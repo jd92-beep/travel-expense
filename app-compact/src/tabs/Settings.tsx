@@ -4,17 +4,16 @@ import { useTripReview } from '../../../contracts/ui/useTripReview';
 import type { ExitAction } from '../../../contracts/account-exit';
 import { Cloud, LogOut, Plane, RotateCcw, ShieldCheck, Sparkles } from 'lucide-react';
 import type { Dispatch, SetStateAction } from 'react';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { activeTrip, migrateAppState } from '../domain/trip/normalize';
-import { APP_VERSION, isBoss } from '../lib/constants';
+import { APP_VERSION, DEFAULT_NOTION_DB, isBoss } from '../lib/constants';
 import {
-  getPersonalNotionIntegration,
+  getPersonalNotionIntegration, registerPersonalNotionIntegration, disconnectPersonalNotionIntegration,
   hasCredentialBrokerSession,
   redactedError,
-  type PersonalNotionStatus,
 } from '../lib/credentialBroker';
 import { getPersons } from '../lib/domain';
-import { enqueueChange } from '../lib/changeJournal';
+import { useNotebookConnection } from '../../../contracts/ui/NotebookConnection';
 import { canUseNotionMirror, notionMirrorGuardMessage } from '../lib/notionAccess';
 import type { AppState, SyncEngineState, TripDraft } from '../lib/types';
 import type { useSupabaseAuth } from '../lib/supabase';
@@ -101,38 +100,14 @@ export function Settings({
     useTripReview<TripDraft>(state, currentTrip, storageScope);
   const [tripDraftModalOpen, setTripDraftModalOpen] = useState(false);
   useLayoutEffect(() => { setTripDraftModalOpen(false); }, [target]);
-  const [personalNotionDb, setPersonalNotionDb] = useState(state.notionDb || '');
-  const [personalNotionStatus, setPersonalNotionStatus] = useState<PersonalNotionStatus | null>(null);
+  const notebook = useNotebookConnection({
+    scope: storageScope, state, setState, shared: DEFAULT_NOTION_DB,
+    cloud: cloudSyncAvailable, busy: !!busy, compact: true,
+    read: getPersonalNotionIntegration, register: registerPersonalNotionIntegration, revoke: disconnectPersonalNotionIntegration,
+  });
   const sharingSession = supabaseAuth.session;
 
   useModalOpenClass(tripDraftModalOpen);
-
-  // Reconcile the Notion pill with the broker-held connection once per signed-in session:
-  // the pill state is session-only, so without this it shows 未連接 (and keeps 中斷連接
-  // disabled) after an app restart even when the server-side connection is still valid.
-  const personalNotionFetchedRef = useRef(false);
-  useEffect(() => {
-    if (!cloudSyncAvailable || personalNotionFetchedRef.current) return;
-    personalNotionFetchedRef.current = true;
-    let cancelled = false;
-    void (async () => {
-      try {
-        const result = await getPersonalNotionIntegration(state);
-        if (cancelled) return;
-        setPersonalNotionStatus(result);
-        if (result.databaseId) setPersonalNotionDb(result.databaseId);
-        const connected = result.status === 'connected';
-        if (connected !== state.personalNotionConnected || (connected && !!result.databaseId && result.databaseId !== state.notionDb)) {
-          applyPersonalNotionConnection(result.databaseId || '', connected);
-        }
-      } catch {
-        // Offline / broker unreachable: keep the last known pill instead of flashing 未連接.
-      }
-    })();
-    return () => { cancelled = true; };
-    // Runs once per signed-in session; state is read at fetch time.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cloudSyncAvailable]);
 
   const handleSupabaseSignOut = async () => {
     if (!onSignOut) return;
@@ -157,10 +132,6 @@ export function Settings({
   const queueFailedCount = Math.max(failedSyncCount, queueSummary.failed.length);
   const showSyncRepair = (cloudSyncAvailable || notionMirrorReady) &&
     (queueFailedCount > 0 || syncState?.status === 'error' || !!state.syncError);
-
-  useEffect(() => {
-    setPersonalNotionDb(state.notionDb || '');
-  }, [state.notionDb]);
 
   const review = useReviewTools(isBoss(userEmail), storageScope);
   const reviewOpen = review.opened;
@@ -194,30 +165,6 @@ export function Settings({
         trigger.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'start' });
       }
     }));
-  }
-
-  function applyPersonalNotionConnection(databaseId: string, connected: boolean) {
-    const cleanDb = databaseId.trim();
-    setState((prev) => {
-      const now = Date.now();
-      const trips = (prev.trips || []).map((trip) => {
-        const { notionDb: _notionDb, ...localTrip } = trip;
-        return { ...localTrip, updatedAt: trip.updatedAt };
-      });
-      return migrateAppState({
-        ...prev,
-        notionDb: cleanDb || prev.notionDb,
-        personalNotionConnected: connected,
-        trips,
-        settingsUpdatedAt: now,
-        syncQueue: enqueueChange(prev.syncQueue, {
-          type: 'settings',
-          entityId: 'app-settings',
-          op: 'upsert',
-          payload: { updatedAt: now },
-        }),
-      });
-    });
   }
 
   function requireNotionMirror(label: string) {
@@ -360,15 +307,7 @@ export function Settings({
         onExit={onExit}
       />
       <ThemeSection ctx={ctx} />
-      <CredentialsSection
-        ctx={ctx}
-        brokerReady={brokerReady}
-        personalNotionStatus={personalNotionStatus}
-        setPersonalNotionStatus={setPersonalNotionStatus}
-        personalNotionDb={personalNotionDb}
-        setPersonalNotionDb={setPersonalNotionDb}
-        applyPersonalNotionConnection={applyPersonalNotionConnection}
-      />
+      <CredentialsSection key={storageScope} ctx={ctx} brokerReady={brokerReady} notebook={notebook} />
       {reviewOpen && <ItineraryJsonSection ctx={ctx} />}
       {reviewOpen && <ReviewLab />}
 

@@ -5,7 +5,7 @@ import { rawReceiptSourceId } from './ledger-merge';
 export type Entry = {
   id: string; tripId?: string; ownerId?: string; createdByLabel?: string; sourceId?: string;
   supabaseId?: string; notionPageId?: string; version?: number; syncRevision?: number;
-  updatedAt?: number; store: string; total: number; date: string; deletedAt?: number;
+  visibility?: string; updatedAt?: number; store: string; total: number; date: string; deletedAt?: number;
 };
 type Job = {
   type: string; entityId: string; status: string;
@@ -14,7 +14,7 @@ type Job = {
 export type Mutation = {
   type: 'receipt' | 'delete-receipt'; entityId: string; op: 'create' | 'update' | 'delete';
   payload: Pick<Entry, 'notionPageId' | 'supabaseId' | 'tripId' | 'sourceId' | 'version' | 'syncRevision' | 'updatedAt'>
-    & { tripSupabaseId?: string; tombstoneKey?: string };
+    & { tripSupabaseId?: string; tombstoneKey?: string; archiveMirror?: boolean };
 };
 type Trip = Parameters<typeof receiptEditable>[1] & { supabaseId?: string };
 export type Ledger<R extends Entry, Q extends Job> = {
@@ -96,7 +96,11 @@ export function writeEntries<R extends Entry, Q extends Job>(
   let syncQueue = state.syncQueue;
   if (queued) {
     if (original) {
-      syncQueue = enqueue(syncQueue, { type: 'receipt', entityId: original.id, op: 'update', payload: payload(next[0]) });
+      // A public receipt can lose its device-only Notion page ID on another
+      // device. Ask for a verified archive by identity only on this transition.
+      const archiveMirror = original.visibility !== 'private' && next[0].visibility === 'private';
+      syncQueue = enqueue(syncQueue, { type: 'receipt', entityId: original.id, op: 'update',
+        payload: { ...payload(next[0]), ...(archiveMirror && { archiveMirror: true }) } });
     } else {
       // No job key can overlap. Append once rather than filtering the entire
       // existing journal for every imported row.

@@ -292,7 +292,7 @@ function ExpenseEditor({
             <option value="private">🔒 只有自己</option>
           </select>
           {!privacyEligible && <small className="muted field-hint">揀「私人」並取消代付，先可以隱藏呢筆</small>}
-          {privacyEligible && draft.visibility === 'private' && <small className="muted field-hint">只同步至你嘅帳戶，旅伴同 Notion 都睇唔到。</small>}
+          {privacyEligible && draft.visibility === 'private' && <small className="muted field-hint">同步後只限自己查看，新內容唔會傳到 Notion。之前分享或備份嘅副本可能仍然保留。</small>}
         </label>
         <label>地址 / 地圖搜尋
           <input value={draft.address || ''} onChange={(e) => set('address', e.target.value)} placeholder="例：名古屋市中村区名駅4-6-25" />

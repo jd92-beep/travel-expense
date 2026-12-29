@@ -1,3 +1,4 @@
+import { routePersonalNotion } from './notion-scope.js';
 import { isQuotaOrRateLimitError, stopsProviderSwitch } from '../../../contracts/ai-error-kind.mjs';
 import { receiptPlaceQuery, resolveReceiptPlace, itineraryRouteQuery, computeItineraryRoute } from './google-maps-mcp.js';
 import { receiptImage, receiptBridgeUrl, reserveReceiptOcr } from './google-receipt-ocr.js';
@@ -5,7 +6,7 @@ import { buildReceiptPrompt, buildTextReceiptPrompt, buildTripExtractionPrompt, 
 import { PROVIDER_MODELS, aiModelRecord } from './provider-catalog.js';
 
 const SERVICE = 'travel-expense-credential-broker';
-const VERSION = '2026.12.30.2';
+const VERSION = '2026.12.30.3';
 const SESSION_HEADER = 'X-Travel-Session';
 const SUPABASE_AUTH_HEADER = 'X-Supabase-Auth';
 const SESSION_TTL_MS = 1000 * 60 * 60 * 8;
@@ -982,8 +983,9 @@ async function notionCredentialFor(env, user) {
   return credential;
 }
 
-async function notionUploadFileWorker(env, base64, mime, filename, user) {
+async function notionUploadFileWorker(env, base64, mime, filename, user, databaseId) {
   const credential = await notionCredentialFor(env, user);
+  assertPersonalNotionScope('', null, databaseId, credential, user);
 
   const pureB64 = base64.includes(',') ? base64.split(',')[1] : base64;
   if (!pureB64) throw new Error('Base64 content missing');
@@ -1047,17 +1049,27 @@ async function fetchNotion(env, path, method, body, databaseId, user) {
   const notionPath = safeNotionPath(path);
   const effectiveDatabaseId = (user?.id && user?.email !== BOSS_EMAIL) ? credential.extra?.databaseId : databaseId || credential.extra?.databaseId;
   assertPersonalNotionScope(notionPath, body, databaseId, credential, user);
-  const url = `https://api.notion.com/v1${notionPath}`;
-  const response = await fetch(url, {
-    method: method || 'GET',
-    headers: {
-      Authorization: `Bearer ${credential.secret}`,
-      'Content-Type': 'application/json',
-      'Notion-Version': NOTION_VERSION,
-    },
-    body: body == null ? undefined : JSON.stringify(rewriteDatabaseBody(body, effectiveDatabaseId)),
-  });
-  return parseProviderJson(response);
+  const verb = String(method || 'GET').toUpperCase();
+  const payload = notionPath === '/pages' && verb === 'POST' ? rewriteDatabaseBody(body, effectiveDatabaseId) : body;
+  const call = async (route, action, data) => {
+    const response = await fetch('https://api.notion.com/v1' + route, {
+      method: action, redirect: 'error',
+      headers: {
+        Authorization: 'Bearer ' + credential.secret,
+        'Content-Type': 'application/json',
+        'Notion-Version': NOTION_VERSION,
+      },
+      body: data == null ? undefined : JSON.stringify(data),
+    });
+    return parseProviderJson(response);
+  };
+  if (user?.id && user.email !== BOSS_EMAIL) {
+    return routePersonalNotion({
+      path: notionPath, method: verb, body: payload, registered: effectiveDatabaseId, call,
+      forbidden: () => new HttpError('Personal Notion request outside registered database', 403),
+    });
+  }
+  return call(notionPath, verb, payload);
 }
 
 async function connectPersonalNotion(request, env) {
@@ -1942,7 +1954,7 @@ async function handleRequest(request, env) {
       const user = await optionalSupabaseUser(request, env);
       if (!user) await verifySession(request.headers.get(SESSION_HEADER), env);
       const body = await readJson(request);
-      const result = await notionUploadFileWorker(env, body.base64, body.mime, body.filename, user);
+      const result = await notionUploadFileWorker(env, body.base64, body.mime, body.filename, user, body.databaseId);
       return json({ ok: true, ...result }, 200, cors);
     }
 

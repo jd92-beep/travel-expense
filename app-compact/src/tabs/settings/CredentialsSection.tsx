@@ -1,27 +1,23 @@
 import { AlertTriangle, CheckCircle2, KeyRound, Server, ShieldCheck } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { AccordionCard } from '../../components/AccordionCard';
 import { testGoogleBackupConnection, testKimiConnection } from '../../lib/ai';
 import {
   brokerHealth,
-  disconnectPersonalNotionIntegration,
   getConnectionStatus,
-  redactedError,
-  registerPersonalNotionIntegration,
   rotateProviderCredential,
   unlockCredentialBroker,
   type CredentialProvider,
   type ConnectionStatus,
-  type PersonalNotionStatus,
   type ProviderStatus,
 } from '../../lib/credentialBroker';
-import {
-} from '../../lib/notion';
-import { extractNotionDatabaseId } from '../../lib/notionAccess';
+import { NotebookConnection, type useNotebookConnection } from '../../../../contracts/ui/NotebookConnection';
 import { clearCredentialSession } from '../../lib/storage';
 import { type SettingsContext } from './shared';
 
-export function CredentialsSection({ ctx, brokerReady, personalNotionStatus, setPersonalNotionStatus, personalNotionDb, setPersonalNotionDb, applyPersonalNotionConnection }: { ctx: SettingsContext; brokerReady: boolean; personalNotionStatus: PersonalNotionStatus | null; setPersonalNotionStatus: (status: PersonalNotionStatus) => void; personalNotionDb: string; setPersonalNotionDb: (value: string) => void; applyPersonalNotionConnection: (databaseId: string, connected: boolean) => void }) {
+export function CredentialsSection({ ctx, brokerReady, notebook }: {
+  ctx: SettingsContext; brokerReady: boolean; notebook: ReturnType<typeof useNotebookConnection>;
+}) {
   const { state, updateState, busy, setStatus, run, cloudSyncAvailable, reviewOpen } = ctx;
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus | null>(null);
   const [rotationProvider, setRotationProvider] = useState<CredentialProvider>('notion');
@@ -29,9 +25,6 @@ export function CredentialsSection({ ctx, brokerReady, personalNotionStatus, set
   const [rotationAdmin, setRotationAdmin] = useState('');
   const [rotationDb, setRotationDb] = useState(state.notionDb || '');
   const [brokerPassword, setBrokerPassword] = useState('');
-  const [personalNotionToken, setPersonalNotionToken] = useState('');
-  const [confirmDisconnectNotion, setConfirmDisconnectNotion] = useState(false);
-  const confirmDisconnectNotionTimerRef = useRef(0);
 
   function statusFor(provider: CredentialProvider): ProviderStatus {
     return connectionStatus?.providers.find((item) => item.provider === provider) || { provider, status: 'unknown' };
@@ -114,77 +107,6 @@ export function CredentialsSection({ ctx, brokerReady, personalNotionStatus, set
     }
   }
 
-
-  function friendlyNotionConnectError(error: unknown): string {
-    const message = redactedError(error);
-    if (/credential test failed/i.test(message)) {
-      return 'Notion 拒絕連線，請核對金鑰同資料庫連線權限。';
-    }
-    if (/token missing/i.test(message)) return '請重新貼上 Notion 整合金鑰。';
-    if (/database id missing/i.test(message)) return '請貼上 Notion 資料庫網址或 ID。';
-    if (/未連線|network|failed to fetch|timeout/i.test(message)) return '暫時未能連線，請檢查網絡再試。';
-    return message;
-  }
-
-  async function connectPersonalNotion() {
-    if (!cloudSyncAvailable) {
-      setStatus('請先登入雲端再連接 Notion。');
-      return;
-    }
-    const secret = personalNotionToken.trim();
-    const databaseId = extractNotionDatabaseId(personalNotionDb);
-    if (!secret) {
-      setStatus('請輸入個人 Notion 整合金鑰。');
-      return;
-    }
-    if (!databaseId) {
-      setStatus('資料庫 ID 無效，請貼上完整 Notion 網址。');
-      return;
-    }
-    try {
-      await run('連接 Personal Notion', async () => {
-        let result: PersonalNotionStatus;
-        try {
-          result = await registerPersonalNotionIntegration(state, secret, databaseId);
-        } catch (error) {
-          throw new Error(friendlyNotionConnectError(error));
-        }
-        setPersonalNotionStatus(result);
-        applyPersonalNotionConnection(result.databaseId || databaseId, result.status === 'connected');
-        return result.status === 'connected'
-          ? '已連接 Notion，新紀錄會自動備份。'
-          : `Personal Notion 狀態：${result.status}`;
-      });
-    } finally {
-      setPersonalNotionToken('');
-    }
-  }
-
-  function armDisconnectNotion() {
-    if (!confirmDisconnectNotion) {
-      setConfirmDisconnectNotion(true);
-      window.clearTimeout(confirmDisconnectNotionTimerRef.current);
-      confirmDisconnectNotionTimerRef.current = window.setTimeout(() => setConfirmDisconnectNotion(false), 3000);
-      return;
-    }
-    window.clearTimeout(confirmDisconnectNotionTimerRef.current);
-    setConfirmDisconnectNotion(false);
-    void disconnectPersonalNotion();
-  }
-
-  async function disconnectPersonalNotion() {
-    if (!cloudSyncAvailable) {
-      setStatus('請先登入 Supabase。');
-      return;
-    }
-    await run('Disconnect Personal Notion', async () => {
-      const result = await disconnectPersonalNotionIntegration(state);
-      setPersonalNotionStatus(result);
-      applyPersonalNotionConnection('', false);
-      return '已中斷 Notion 備份，雲端資料不變。';
-    });
-  }
-
   function requireBroker(label: string, allowCloudSync = false) {
     if (brokerReady || (allowCloudSync && cloudSyncAvailable)) return true;
     setStatus(`${label} 連線中斷，未傳送金鑰或憑證。`);
@@ -200,44 +122,13 @@ export function CredentialsSection({ ctx, brokerReady, personalNotionStatus, set
       icon={<KeyRound />}
       defaultOpen={false}
       meta={(
-        <span className={`pill ${personalNotionStatus?.status === 'connected' ? 'ok' : ''}`}>
-          Notion {personalNotionStatus?.status === 'connected' ? '已連接' : cloudSyncAvailable ? '未連接' : '登入後可用'}
+        <span className={`pill ${notebook.connected ? 'ok' : ''}`}>
+          Notion {notebook.connected ? '已連接' : cloudSyncAvailable ? '未連接' : '登入後可用'}
         </span>
       )}
     >
-      <p className="muted">連接後，新紀錄會同時備份到你嘅 Notion。</p>
-      {cloudSyncAvailable && (
-        <div className="rotation-box">
-          <div className="section-head">
-            <h2>個人 Notion（可選）</h2>
-            <span className={`pill ${personalNotionStatus?.status === 'connected' ? 'ok' : ''}`}>
-              {personalNotionStatus?.status === 'connected' ? '已連接' : '未連接'}
-            </span>
-          </div>
-          <p className="muted">到 notion.so/my-integrations 建立整合並複製金鑰。在資料庫「⋯ → Connections」加入整合，再貼上資料。金鑰只由 Credential Broker 加密保存。</p>
-          <label>Notion database
-            <input value={personalNotionDb} onChange={(e) => setPersonalNotionDb(e.target.value)} placeholder="Database 網址或 ID" />
-          </label>
-          <label>Integration secret
-            <input
-              type="password"
-              value={personalNotionToken}
-              onChange={(e) => setPersonalNotionToken(e.target.value)}
-              placeholder="貼上 ntn_… secret"
-              autoComplete="off"
-            />
-          </label>
-          <div className="action-row wrap">
-            <button className="primary" type="button" disabled={!!busy || !personalNotionToken.trim() || !personalNotionDb.trim()} onClick={() => void connectPersonalNotion()}>
-              連接
-            </button>
-            <button className={confirmDisconnectNotion ? 'primary' : 'secondary'} type="button" disabled={!!busy || personalNotionStatus?.status !== 'connected'} onClick={armDisconnectNotion}>
-              {confirmDisconnectNotion ? '確認中斷？' : '中斷連接'}
-            </button>
-          </div>
-          <p className="muted">中斷後停止備份，現有 Notion 同雲端資料不變。</p>
-        </div>
-      )}
+      {cloudSyncAvailable ? <NotebookConnection model={notebook} />
+        : <p className="muted">登入雲端帳戶後，可選擇連接個人 Notion。離線記帳唔需要連接。</p>}
       {!brokerReady && !cloudSyncAvailable && (
         <div className="form-grid">
           <label>Broker password

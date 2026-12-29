@@ -32,7 +32,9 @@ import { AccordionCard } from '../components/AccordionCard';
 import { AvatarBadge } from '../components/AvatarBadge';
 import { parseTripParagraph, testGoogleBackupConnection, testKimiConnection } from '../lib/ai';
 import { activeTrip, createTripProfile, migrateAppState, normalizeItinerary, normalizeTripIntelligence, scopedReceiptsForTrip } from '../domain/trip/normalize';
-import { AI_MODELS, APP_VERSION, isBoss, DEFAULT_STATE, DEFAULT_TRIP_UPDATE_MODEL_ID } from '../lib/constants';
+import { NotebookConnection, useNotebookConnection } from '../../../contracts/ui/NotebookConnection';
+import { notebookSuffix } from '../../../contracts/mirror-connection';
+import { AI_MODELS, APP_VERSION, DEFAULT_NOTION_DB, isBoss, DEFAULT_STATE, DEFAULT_TRIP_UPDATE_MODEL_ID } from '../lib/constants';
 import {
   brokerHealth,
   disconnectPersonalNotionIntegration,
@@ -46,7 +48,6 @@ import {
   unlockCredentialBroker,
   type CredentialProvider,
   type ConnectionStatus,
-  type PersonalNotionStatus,
   type ProviderStatus,
 } from '../lib/credentialBroker';
 import { AccountingRate } from '../components/Rates';
@@ -64,7 +65,7 @@ import {
   type ReactMappingDiagnostics,
 } from '../lib/notion';
 import { canUseNotionMirror, configuredNotionDatabaseId, hasUserScopedNotionDatabase, notionMirrorGuardMessage } from '../lib/notionAccess';
-import type { AppState, Person, Receipt, SyncEngineState, SyncQueueItem, TripDraft, TripProfile } from '../lib/types';
+import type { AppState, Person, Receipt, SyncEngineState, TripDraft, TripProfile } from '../lib/types';
 import { downloadCurrentTrip } from '../lib/tripBackup';
 import type { SaveOutcome } from '../../../contracts/ui/useSnapshotWriter';
 import { clearCredentialSession } from '../lib/storage';
@@ -148,9 +149,6 @@ export function Settings({
   const [rotationAdmin, setRotationAdmin] = useState('');
   const [rotationDb, setRotationDb] = useState(state.notionDb || '');
   const [brokerPassword, setBrokerPassword] = useState('');
-  const [personalNotionToken, setPersonalNotionToken] = useState('');
-  const [personalNotionDb, setPersonalNotionDb] = useState(state.notionDb || '');
-  const [personalNotionStatus, setPersonalNotionStatus] = useState<PersonalNotionStatus | null>(null);
   const [schemaDiag, setSchemaDiag] = useState<Array<{ name: string; type: string; mapped: string | null }> | null>(null);
   const [mappingDiag, setMappingDiag] = useState<ReactMappingDiagnostics | null>(null);
 
@@ -187,7 +185,7 @@ export function Settings({
   const userScopedNotionDb = hasUserScopedNotionDatabase(state);
   const publicSupabaseOnly = cloudSyncAvailable && !notionMirrorReady;
   const resolvedNotionDb = configuredNotionDatabaseId(state);
-  const notionMirrorDbLabel = notionMirrorReady ? resolvedNotionDb : 'Personal Notion 未連接';
+  const notionMirrorDbLabel = notionMirrorReady ? ('Notion 已連接 ' + notebookSuffix(resolvedNotionDb)).trim() : 'Personal Notion 未連接';
   const notionActionDisabled = !!busy || publicSupabaseOnly;
   const pendingQueue = state.syncQueue?.filter((item) => item.status !== 'synced') || [];
   const failedQueue = pendingQueue.filter((item) => item.status === 'error' || item.status === 'failed');
@@ -199,9 +197,11 @@ export function Settings({
   const syncConfidenceLabel = syncConfidence === 'ok' ? 'Ready' : syncConfidence === 'danger' ? 'Needs attention' : 'Watch';
   const buildLabel = `v${APP_VERSION} · ${import.meta.env.MODE} · React ${reactVersion}`;
 
-  useEffect(() => {
-    setPersonalNotionDb(state.notionDb || '');
-  }, [state.notionDb]);
+  const notebook = useNotebookConnection({
+    scope: storageScope, state, setState, shared: DEFAULT_NOTION_DB,
+    cloud: cloudSyncAvailable, busy: !!busy, compact: false,
+    read: getPersonalNotionIntegration, register: registerPersonalNotionIntegration, revoke: disconnectPersonalNotionIntegration,
+  });
 
   const review = useReviewTools(isBoss(userEmail), storageScope);
   const [showClearLocalPreview, setShowClearLocalPreview] = useState(false);
@@ -295,97 +295,6 @@ export function Settings({
       setRotationSecret('');
       setRotationAdmin('');
     }
-  }
-
-  function applyPersonalNotionConnection(databaseId: string, connected: boolean) {
-    const cleanDb = databaseId.trim();
-    setState((prev) => {
-      const now = Date.now();
-      const trips = (prev.trips || []).map((trip) => {
-        const { notionDb: _notionDb, ...localTrip } = trip;
-        return { ...localTrip, updatedAt: trip.updatedAt };
-      });
-      const latest = new Map<string, SyncQueueItem>();
-      const settingsItem: SyncQueueItem = {
-        id: `sync_${now}_${Math.random().toString(16).slice(2)}`,
-        type: 'settings',
-        entityId: 'app-settings',
-        op: 'upsert',
-        status: 'queued',
-        attempts: 0,
-        createdAt: now,
-        updatedAt: now,
-        payload: { updatedAt: now },
-      };
-      for (const item of [...(prev.syncQueue || []), settingsItem]) {
-        if (item.status === 'synced') continue;
-        latest.set(`${item.type}:${item.entityId}`, item);
-      }
-      return migrateAppState({
-        ...prev,
-        notionDb: cleanDb || prev.notionDb,
-        personalNotionConnected: connected,
-        trips,
-        settingsUpdatedAt: now,
-        syncQueue: [...latest.values()],
-      });
-    });
-  }
-
-  async function refreshPersonalNotion() {
-    if (!cloudSyncAvailable) {
-      setStatus('Personal Notion 需要先登入 Supabase。');
-      return;
-    }
-    await run('Personal Notion status', async () => {
-      const result = await getPersonalNotionIntegration(state);
-      setPersonalNotionStatus(result);
-      if (result.databaseId) {
-        setPersonalNotionDb(result.databaseId);
-        applyPersonalNotionConnection(result.databaseId, result.status === 'connected');
-      } else {
-        applyPersonalNotionConnection('', result.status === 'connected');
-      }
-      return result.status === 'connected'
-        ? `Personal Notion 已連接：${result.databaseId || 'database ready'}`
-        : `Personal Notion 狀態：${result.status}`;
-    });
-  }
-
-  async function connectPersonalNotion() {
-    if (!cloudSyncAvailable) {
-      setStatus('請先登入 Supabase，先可以綁定你自己嘅 Notion notebook。');
-      return;
-    }
-    const secret = personalNotionToken.trim();
-    const databaseId = personalNotionDb.trim();
-    if (!secret || !databaseId) {
-      setStatus('請輸入你自己嘅 Notion connector secret 同 database ID。');
-      return;
-    }
-    try {
-      await run('Connect Personal Notion', async () => {
-        const result = await registerPersonalNotionIntegration(state, secret, databaseId);
-        setPersonalNotionStatus(result);
-        applyPersonalNotionConnection(result.databaseId || databaseId, result.status === 'connected');
-        return `Personal Notion 已安全連接：${result.databaseId || databaseId}`;
-      });
-    } finally {
-      setPersonalNotionToken('');
-    }
-  }
-
-  async function disconnectPersonalNotion() {
-    if (!cloudSyncAvailable) {
-      setStatus('請先登入 Supabase。');
-      return;
-    }
-    await run('Disconnect Personal Notion', async () => {
-      const result = await disconnectPersonalNotionIntegration(state);
-      setPersonalNotionStatus(result);
-      applyPersonalNotionConnection('', false);
-      return '已斷開 Personal Notion mirror；Supabase 資料仍會保留。';
-    });
   }
 
   function requireBroker(label: string, allowCloudSync = false) {
@@ -900,43 +809,7 @@ export function Settings({
       </AccordionCard>
 
       <AccordionCard id="settings-notion" title="Notion Sync" icon={<Cloud />}>
-        {cloudSyncAvailable && (
-          <p className="muted">Public Supabase mode 只會 mirror 到你自己設定嘅 Notion database。未設定前，app 只同步 Supabase，唔會使用預設共享 Notion notebook。</p>
-        )}
-        {cloudSyncAvailable && (
-          <div className="rotation-box">
-            <div className="section-head">
-              <h2>個人 Notion notebook</h2>
-              <span className={`pill ${personalNotionStatus?.status === 'connected' ? 'ok' : 'hot'}`}>
-                {personalNotionStatus?.status || 'not checked'}
-              </span>
-            </div>
-            <p className="muted">呢度只綁定目前 Supabase 帳號。Connector secret 會直接送去 Credential Broker 加密保存，唔會寫入 browser、backup、Supabase row 或 GitHub。</p>
-            <label>Personal Notion database ID
-              <input value={personalNotionDb} onChange={(e) => setPersonalNotionDb(e.target.value)} placeholder="你自己 Notion database ID" />
-            </label>
-            <label>Personal Notion connector secret
-              <input
-                type="password"
-                value={personalNotionToken}
-                onChange={(e) => setPersonalNotionToken(e.target.value)}
-                placeholder="貼上你自己 Notion connector secret"
-                autoComplete="off"
-              />
-            </label>
-            <div className="action-row wrap">
-              <button className="secondary" type="button" disabled={!!busy} onClick={() => void refreshPersonalNotion()}>
-                Check Personal Notion
-              </button>
-              <button className="primary" type="button" disabled={!!busy || !personalNotionToken.trim() || !personalNotionDb.trim()} onClick={() => void connectPersonalNotion()}>
-                <ShieldCheck size={18} /> Connect Personal Notion
-              </button>
-              <button className="danger" type="button" disabled={!!busy || personalNotionStatus?.status !== 'connected'} onClick={() => void disconnectPersonalNotion()}>
-                Disconnect
-              </button>
-            </div>
-          </div>
-        )}
+        {cloudSyncAvailable && <NotebookConnection key={storageScope} model={notebook} />}
         {cloudSyncAvailable ? (
           <label>Notion mirror database
             <input value={notionMirrorDbLabel} disabled readOnly />

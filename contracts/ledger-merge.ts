@@ -82,14 +82,19 @@ export function mergeLedgerReceipts<R extends Receipt>(
     // Notion uses SourceID as its local ID. The same SourceID can exist in two
     // trips; a plain ID collision must not overwrite the first trip's record.
     const sameId = byId.get(remoteReceipt.id);
-    const idMatchesTrip = sameId && (!remoteReceipt.tripId || !sameId.tripId || sameId.tripId === remoteReceipt.tripId);
+    const compatible = (candidate?: Receipt) => candidate
+      && (!remoteReceipt.tripId || !candidate.tripId || candidate.tripId === remoteReceipt.tripId)
+      && (!remoteReceipt.sourceId || !candidate.sourceId || rawKeyOf(candidate) === rawSourceKey);
+    const cachedId = remoteReceipt.notionPageId && idByPageId.get(remoteReceipt.notionPageId);
+    // Page IDs are not stable account identifiers. Never let a stale cache
+    // beat a canonical (trip, source) match, or link two different trips.
     const matchedId = (remoteReceipt.supabaseId ? idBySupabaseId.get(remoteReceipt.supabaseId) : undefined)
-      || (remoteReceipt.notionPageId ? idByPageId.get(remoteReceipt.notionPageId) : undefined)
       || idByTripSource.get(tripSourceKey)
-      || (idMatchesTrip ? remoteReceipt.id : uniqueLegacyId);
+      || (cachedId && compatible(byId.get(cachedId)) ? cachedId : undefined)
+      || (compatible(sameId) ? remoteReceipt.id : uniqueLegacyId);
     const localReceipt = matchedId ? byId.get(matchedId) : undefined;
     if (!localReceipt) {
-      let id = sameId ? tripSourceKey : remoteReceipt.id;
+      let id = sameId ? tripSourceKey || 'remote_' + remoteReceipt.id : remoteReceipt.id;
       while (byId.has(id)) id = 'remote_' + id;
       byId.set(id, stamp({ ...remoteReceipt, id, syncStatus: remoteReceipt.syncStatus || 'synced' }));
       if (remoteReceipt.supabaseId) idBySupabaseId.set(remoteReceipt.supabaseId, id);
@@ -110,7 +115,7 @@ export function mergeLedgerReceipts<R extends Receipt>(
       byId.set(localReceipt.id, stamp({
         ...localReceipt,
         ...remoteReceipt,
-        id: localReceipt.id,
+        id: localReceipt.id, tripId: remoteReceipt.tripId || localReceipt.tripId,
         // A newer Notion mirror row has no Supabase identity; retain the canonical link.
         supabaseId: remoteReceipt.supabaseId || localReceipt.supabaseId,
         notionPageId: remoteReceipt.notionPageId || localReceipt.notionPageId,

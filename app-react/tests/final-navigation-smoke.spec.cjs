@@ -1,3 +1,4 @@
+const mirrorSchema = require('../../scripts/mirror-schema-fixture.cjs');
 const { test, expect } = require('@playwright/test');
 
 const APP_ORIGIN = (process.env.REACT_TEST_ORIGIN || 'http://localhost:8902').replace(/\/+$/, '');
@@ -97,7 +98,7 @@ test('Sync error indicator is clickable and retries a failed pull with an empty 
   await page.route('**/notion/request', async route => {
     const request = route.request().postDataJSON();
     requests.push(request.method + ' ' + request.path);
-    const data = request.method === 'GET' ? { properties: {} } : { results: [], has_more: false };
+    const data = request.method === 'GET' ? mirrorSchema : { results: [], has_more: false };
     await route.fulfill({ status: 200, json: { ok: true, data } });
   });
   await page.addInitScript(() => {
@@ -175,7 +176,7 @@ test('Boot currency and sync effects run once without noisy mobile 403s', async 
     const payload = route.request().postDataJSON();
     notionPaths.push(`${payload.method || 'GET'} ${payload.path}`);
     if (payload.method === 'GET') {
-      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, data: { properties: {} } }) });
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, data: mirrorSchema }) });
     }
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, data: { results: [], has_more: false } }) });
   });

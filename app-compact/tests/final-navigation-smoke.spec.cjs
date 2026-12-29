@@ -1,3 +1,4 @@
+const mirrorSchema = require('../../scripts/mirror-schema-fixture.cjs');
 const { test, expect } = require('@playwright/test');
 const { openTab, expectCurrentTab } = require('./helpers/journey-navigation.cjs');
 
@@ -138,7 +139,7 @@ function installNotionPermissionDeniedOnFirstCreate(page) {
       });
     }
     if (method === 'GET' && /^\/databases\//.test(path)) {
-      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, data: { properties: {} } }) });
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, data: mirrorSchema }) });
     }
     // Schema migration PATCH, findPageBySourceId query, image-block lookup, etc. — none of these
     // are on the failure path we're testing, so they always succeed with an empty/no-op shape.
@@ -470,7 +471,7 @@ test('Boot currency and sync effects run once without noisy mobile 403s', async 
     const payload = route.request().postDataJSON();
     if (payload.path.endsWith('/query')) queries.push({ method: payload.method, path: payload.path, body: payload.body });
     if (payload.method === 'GET') {
-      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, data: { properties: {} } }) });
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, data: mirrorSchema }) });
     }
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, data: { results: [], has_more: false } }) });
   });

@@ -1,4 +1,5 @@
-import { useCallback, useLayoutEffect, useRef, useState, type SetStateAction } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type SetStateAction } from 'react';
+import { bindMirrorOwner } from '../mirror-owner';
 import { useReceiptWrites } from './useReceiptWrites';
 import { useSnapshotWriter, type WriteAdapter } from './useSnapshotWriter';
 import { withPartyEdit } from '../ledger-people';
@@ -241,8 +242,21 @@ export function useDeviceLedger<S extends AppState>(
     },
   );
 
+  // This token distinguishes visits even when the same account signs back
+  // in before a provider responds. It is never written into a snapshot.
+  const binding = useMemo(() => ({ scopeIdentity }),
+    [scopeIdentity, state.notionDb, state.personalNotionConnected, state.credentialSessionExpiresAt]);
+  const mountedScope = useRef<typeof binding | null>(null);
+  useLayoutEffect(() => {
+    mountedScope.current = binding;
+    return () => { mountedScope.current = null; };
+  }, [binding]);
+  const scopedView = useMemo(() => bindMirrorOwner(state, userId,
+    () => mountedScope.current === binding && scopeIdentityRef.current === scopeIdentity
+      && (userId ? scopeIdentity.scope === 'supabase:' + userId : scopeIdentity.scope === 'local')),
+  [state, scopeIdentity, userId, binding]);
   return {
-    state,
+    state: scopedView,
     setState: commitState,
     updateState,
     upsertReceipt,

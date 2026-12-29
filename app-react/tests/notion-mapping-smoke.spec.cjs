@@ -177,7 +177,11 @@ async function routeNotion(page) {
     } else if (payload.method === 'GET' && path.startsWith('/blocks/settings_row/children')) {
       data = { results: [], has_more: false };
     } else if (payload.method === 'POST' && path.endsWith('/query')) {
-      data = { results: pages, has_more: false };
+      const filter = payload.body?.filter;
+      const matches = filter?.rich_text?.equals === '__meta_settings__'
+        ? (filter.property === '🔑 SourceID' ? [{ ...pages[0], parent: { database_id: payload.databaseId } }] : [])
+        : pages;
+      data = { results: matches, has_more: false };
     } else {
       data = { ok: true };
     }
@@ -789,6 +793,13 @@ test('Notion receipt archive uses the deleted receipt trip database even after a
     let data = { ok: true };
     if (payload.method === 'GET' && /\/databases\//.test(path)) {
       data = schema;
+    } else if (payload.method === 'POST' && path.endsWith('/query')) {
+      const filter = payload.body.filter?.and || [payload.body.filter];
+      const source = filter.find(item => item?.rich_text?.equals === 'receipt_trip_a_source');
+      if (!source) return route.fulfill({ json: { ok: true, data: { results: [], has_more: false } } });
+      data = { results: [{ id: 'page_trip_a_deleted', parent: { database_id: 'db_trip_a' }, properties: {
+        SourceID: text('receipt_trip_a_source'), TripID: text('trip_a'), 'Object Type': select('receipt'),
+      } }], has_more: false };
     }
     await route.fulfill({
       status: 200,

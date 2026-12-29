@@ -1,3 +1,4 @@
+import { mirrorTransport } from '../../../contracts/mirror-owner';
 import { snapshotBlocked } from '../../../contracts/device-clearance';
 import { AI_MODELS, ALLOWED_CREDENTIAL_BROKER_URLS, DEFAULT_CREDENTIAL_BROKER_URL } from './constants';
 import { loadCredentialSession, saveCredentialSession } from './storage';
@@ -251,30 +252,12 @@ async function brokerNotionFetch<T>(
   path: string,
   body?: unknown,
 ): Promise<T> {
-  const session = currentBrokerSession(state);
-  const supabaseToken = await currentSupabaseAccessToken();
-  if (!session && !supabaseToken) throw new Error('Credential Broker 或 Supabase session 未連線');
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (session) headers[SESSION_HEADER] = session.credentialSession;
-  if (supabaseToken) headers[SUPABASE_AUTH_HEADER] = `Bearer ${supabaseToken}`;
-  const request = new AbortController();
-  const timer = setTimeout(() => request.abort(), 30_000);
-  try {
-    const response = await fetch(`${brokerUrl(state)}${path}`, {
-      method: body === undefined ? 'GET' : 'POST',
-      headers, signal: request.signal, cache: 'no-store', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    return await parseBrokerResponse<T>(response);
-  } catch (error) {
-    if (request.signal.aborted) throw new Error('Notion request timeout，未能確認操作結果。');
-    if (error instanceof TypeError) {
-      throw new Error(`Network error: ${error.message}`);
-    }
-    throw error;
-  } finally {
-    clearTimeout(timer);
-  }
+  return mirrorTransport<T>(state, path, body, {
+    origin: brokerUrl(state), legacyHeader: SESSION_HEADER, cloudHeader: SUPABASE_AUTH_HEADER,
+    getToken: currentSupabaseAccessToken,
+    getLegacy: () => currentBrokerSession(state)?.credentialSession || '',
+    parse: parseBrokerResponse<T>,
+  });
 }
 
 export async function unlockCredentialBroker(
@@ -457,6 +440,7 @@ export async function brokerNotionUploadFile(
   filename: string,
 ): Promise<{ fileUploadId: string }> {
   return brokerNotionFetch<{ fileUploadId: string }>(state, '/notion/upload-file', {
+    databaseId: state.notionDb,
     base64,
     mime,
     filename,

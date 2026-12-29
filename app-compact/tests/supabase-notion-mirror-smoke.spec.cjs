@@ -6,6 +6,9 @@ test.use({ viewport: { width: 390, height: 844 } });
 
 test.skip(process.env.SUPABASE_MIRROR_SMOKE !== '1', 'Set SUPABASE_MIRROR_SMOKE=1 and start Vite with fake Supabase env for this focused integration smoke.');
 
+const { ownerScenario, probe } = require('../../scripts/notebook-connection-smoke.cjs');
+ownerScenario(test, expect, APP_ORIGIN + '/travel-expense/compact/');
+
 const userId = '11111111-1111-4111-8111-111111111111';
 const tripUuid = '22222222-2222-4222-8222-222222222222';
 const receiptUuid = '33333333-3333-4333-8333-333333333333';
@@ -336,6 +339,7 @@ test('Supabase public email intake stays out of the shared Gmail inbox', async (
 });
 
 test('Supabase Personal Notion connect persists database scope and queues settings', async ({ page }) => {
+  const notebook = await probe(page, expect);
   const connectRequests = [];
   const cloudTrip = cloudTripRow({
     legacySourceId: 'trip_personal_connect',
@@ -430,10 +434,10 @@ test('Supabase Personal Notion connect persists database scope and queues settin
   await expect(page.getByRole('banner', {name:'設定控制中心',exact:true})).toBeVisible();
   await setAccordion(page, 'Credentials & Connection');
   const credentials = page.locator('#settings-credentials-panel');
-  await credentials.getByLabel('Notion database', { exact: true }).fill('aaaaaaaabbbb4ccc8dddeeeeeeeeeeee');
+  await notebook.setup('aaaaaaaabbbb4ccc8dddeeeeeeeeeeee', true, test.info());
   await credentials.getByLabel('Integration secret', { exact: true }).fill('ntn_test_personal_secret');
   await credentials.getByRole('button', { name: '連接', exact: true }).click();
-  await expect(page.getByText(/已連接 Notion，新紀錄會自動備份/)).toBeVisible();
+  await expect(page.getByText(/已連接 Notion。自動同步已關閉/)).toBeVisible();
 
   expect(connectRequests).toHaveLength(1);
   expect(connectRequests[0].supabaseAuth).toBe('Bearer test-access-token');
@@ -455,6 +459,7 @@ test('Supabase Personal Notion connect persists database scope and queues settin
     activeTripNotionDb: undefined,
     queuedTypes: ['settings:app-settings'],
   });
+  await notebook.finish('aaaaaaaabbbb4ccc8dddeeeeeeeeeeee', userId, test.info());
 });
 
 test('Supabase shared-trip owner drains the Personal Notion outbox without a broker password session', async ({ page }) => {

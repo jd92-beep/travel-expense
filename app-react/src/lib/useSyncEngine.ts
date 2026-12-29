@@ -204,8 +204,8 @@ export function useSyncEngine(
       if (!aliveRef.current) return;
       if (hasNotionSync && !sharedLedger) {
         if (receipt.visibility === 'private') {
-          if (receipt.notionPageId) await archiveReceipt(current, receipt);
-          synced = { ...synced, notionPageId: undefined };
+          if (receipt.notionPageId || item.payload?.archiveMirror) await archiveReceipt(current, receipt);
+          synced = { ...synced, notionPageId: undefined, notionFileUploadId: undefined, _photoBodyBlockAdded: false, _photoSyncedToNotion: false };
         } else {
           synced = await pushReceipt(current, { ...synced, notionPageId: receipt.notionPageId });
         }

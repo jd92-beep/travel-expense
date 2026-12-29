@@ -58,6 +58,8 @@ type ReceiptSchema = {
   note?: PropertyRef;
   objectType?: PropertyRef;
   payment?: PropertyRef;
+  sources: PropertyRef[];
+  trips: PropertyRef[];
   sourceId: PropertyRef;
   store: PropertyRef;
   time?: PropertyRef;
@@ -66,7 +68,7 @@ type ReceiptSchema = {
 };
 
 const SERVICE = "travel-expense-receipt-sync-worker";
-const VERSION = "2026.07.11.1";
+const VERSION = "2026.12.30.1";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const NOTION_ID_RE = /^[0-9a-f]{32}$/i;
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
@@ -108,7 +110,7 @@ function text(value: unknown, max = 500): string {
 }
 
 function normalizedNotionId(value: unknown): string {
-  const normalized = text(value, 80).replace(/-/g, "").toLowerCase();
+  const normalized = typeof value === "string" ? value.replace(/-/g, "").toLowerCase() : "";
   if (!NOTION_ID_RE.test(normalized)) {
     throw new SyncWorkerError("NOTION_BINDING_INVALID", "Notion binding is invalid");
   }
@@ -158,6 +160,8 @@ export function resolveReceiptSchema(database: unknown): ReceiptSchema {
     objectType: propertyRef(properties, ALIASES.objectType, ["select", "rich_text"]),
     payment: propertyRef(properties, ALIASES.payment, ["select", "rich_text"]),
     sourceId,
+    sources: matchingRefs(properties, ALIASES.sourceId),
+    trips: matchingRefs(properties, ALIASES.tripId),
     store,
     time: propertyRef(properties, ALIASES.time, ["rich_text"]),
     tripId,
@@ -206,24 +210,98 @@ function exactFilter(ref: PropertyRef, value: string) {
     : { property: ref.name, rich_text: { equals: value } };
 }
 
+function matchingRefs(properties: JsonRecord, names: readonly string[]) {
+  return names.flatMap((name) => {
+    const ref = propertyRef(properties, [name], ["rich_text", "title"]);
+    return ref ? [ref] : [];
+  });
+}
+
+function anyAlias(refs: PropertyRef[], value: string) {
+  const filters = refs.map((ref) => exactFilter(ref, value));
+  return filters.length === 1 ? filters[0] : { or: filters };
+}
+
+function invalidLookup(): never {
+  throw new SyncWorkerError("NOTION_LOOKUP_UNVERIFIED", "Receipt target could not be verified");
+}
+
+function fieldText(field: unknown): string {
+  const value = recordValue(field);
+  if (value.select) return String(recordValue(value.select).name || "");
+  const parts = value.rich_text ?? value.title;
+  if (!Array.isArray(parts)) return "";
+  return parts.map((part) => {
+    const fragment = recordValue(part);
+    const content = fragment.plain_text ?? recordValue(fragment.text).content;
+    if (typeof content !== "string") invalidLookup();
+    return content;
+  }).join("");
+}
+
+// Query filters may compare rich text case-insensitively. Recheck full keys,
+// including duplicate columns on older notebooks, before PATCH or archive.
+// Only a complete, explicitly empty result may authorize a new page.
+function verifiedPage(query: JsonRecord, database: string, job: SyncJob, schema: ReceiptSchema) {
+  if (!Array.isArray(query.results)) invalidLookup();
+  if (query.results.length > 1) {
+    throw new SyncWorkerError("NOTION_DUPLICATE_SOURCE", "Notion contains duplicate receipt keys");
+  }
+  if (query.has_more !== false || query.next_cursor != null) invalidLookup();
+  if (query.results.length === 0) return null;
+  const page = recordValue(query.results[0]);
+  if (
+    page.archived || page.in_trash ||
+    normalizedNotionId(recordValue(page.parent).database_id) !== database
+  ) invalidLookup();
+  const props = recordValue(page.properties);
+  const verify = (aliases: readonly string[], expected: string, optional = false) => {
+    const values = aliases.map((key) => fieldText(props[key])).filter(Boolean);
+    if ((!optional && !values.length) || values.some((value) => value !== expected)) {
+      invalidLookup();
+    }
+  };
+  verify(ALIASES.sourceId, job.receipt.sourceId);
+  verify(ALIASES.tripId, job.notionTripId);
+  verify(ALIASES.objectType, "receipt", true);
+  const version = schema.version && recordValue(props[schema.version.name]).number;
+  if (typeof version === "number" && version > job.receipt.version) {
+    throw new SyncWorkerError("NOTION_NEWER_RECEIPT", "Notion holds a newer receipt version");
+  }
+  return normalizedNotionId(page.id);
+}
+
 function safeError(error: unknown): SyncWorkerError {
   if (error instanceof SyncWorkerError) return error;
   return new SyncWorkerError("NOTION_UPSTREAM_UNAVAILABLE", "Notion is temporarily unavailable");
 }
 
 async function responsePayload(response: Response): Promise<JsonRecord> {
-  const declared = Number(response.headers.get("Content-Length") || "0");
-  if (declared > MAX_RESPONSE_BYTES) {
-    throw new SyncWorkerError("NOTION_RESPONSE_TOO_LARGE", "Notion response is too large");
-  }
-  const body = await response.text();
-  if (new TextEncoder().encode(body).length > MAX_RESPONSE_BYTES) {
-    throw new SyncWorkerError("NOTION_RESPONSE_TOO_LARGE", "Notion response is too large");
-  }
+  const reader = response.body?.getReader();
+  if (!reader) throw new SyncWorkerError("NOTION_RESPONSE_INVALID", "Notion response is empty");
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let body = "";
+  let size = 0;
   try {
-    return recordValue(body ? JSON.parse(body) : {});
-  } catch {
+    if (Number(response.headers.get("Content-Length")) > MAX_RESPONSE_BYTES) {
+      throw new SyncWorkerError("NOTION_RESPONSE_TOO_LARGE", "Notion response is too large");
+    }
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_RESPONSE_BYTES) {
+        throw new SyncWorkerError("NOTION_RESPONSE_TOO_LARGE", "Notion response is too large");
+      }
+      body += decoder.decode(value, { stream: true });
+    }
+    return recordValue(JSON.parse(body + decoder.decode()));
+  } catch (error) {
+    await reader.cancel().catch(() => undefined);
+    if (error instanceof SyncWorkerError) throw error;
     throw new SyncWorkerError("NOTION_RESPONSE_INVALID", "Notion response is invalid");
+  } finally {
+    reader.releaseLock();
   }
 }
 
@@ -248,6 +326,7 @@ async function brokerRequest(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 10_000);
   let response: Response;
+  let payload: JsonRecord;
   try {
     response = await (dependencies.fetcher ?? fetch)(endpoint, {
       body: JSON.stringify({
@@ -266,12 +345,17 @@ async function brokerRequest(
       redirect: "manual",
       signal: controller.signal,
     });
-  } catch {
+    if (response.ok) payload = await responsePayload(response);
+    else {
+      await response.body?.cancel().catch(() => undefined);
+      payload = {};
+    }
+  } catch (error) {
+    if (error instanceof SyncWorkerError) throw error;
     throw new SyncWorkerError("NOTION_UPSTREAM_UNAVAILABLE", "Notion is temporarily unavailable");
   } finally {
     clearTimeout(timer);
   }
-  const payload = await responsePayload(response);
   if (response.status === 429) {
     throw new SyncWorkerError("NOTION_RATE_LIMITED", "Notion is rate limited");
   }
@@ -281,7 +365,7 @@ async function brokerRequest(
   if (response.status === 403) {
     throw new SyncWorkerError("NOTION_SCOPE_REJECTED", "Notion database scope was rejected");
   }
-  if (!response.ok || payload.ok === false) {
+  if (!response.ok || payload.ok !== true) {
     throw new SyncWorkerError("NOTION_REQUEST_FAILED", "Notion request failed");
   }
   return recordValue(payload.data);
@@ -315,18 +399,14 @@ async function processJob(
     {
       filter: {
         and: [
-          exactFilter(schema.sourceId, job.receipt.sourceId),
-          exactFilter(schema.tripId, job.notionTripId),
+          anyAlias(schema.sources, job.receipt.sourceId),
+          anyAlias(schema.trips, job.notionTripId),
         ],
       },
       page_size: 2,
     },
   );
-  const pages = Array.isArray(query.results) ? query.results.map(recordValue) : [];
-  if (pages.length > 1) {
-    throw new SyncWorkerError("NOTION_DUPLICATE_SOURCE", "Notion contains duplicate receipt keys");
-  }
-  const existingId = pages[0] ? normalizedNotionId(pages[0].id) : null;
+  const existingId = verifiedPage(query, databaseId, job, schema);
   if (job.operation === "delete") {
     if (!existingId) return { notionPageId: null };
     await brokerRequest(dependencies, job, `/pages/${existingId}`, "PATCH", { archived: true });
@@ -396,6 +476,15 @@ function normalizedJob(value: unknown): SyncJob {
     },
   };
   if (
+    job.id !== normalized.id || receipt.id !== normalized.receipt.id ||
+    (job.receiptId != null && job.receiptId !== normalized.receipt.id) ||
+    job.databaseRef !== normalized.databaseRef ||
+    job.notionOwnerUserId !== normalized.notionOwnerUserId ||
+    job.notionTripId !== normalized.notionTripId ||
+    receipt.sourceId !== normalized.receipt.sourceId ||
+    /^__meta_(?:settings|backup)__(?::|$)/.test(normalized.receipt.sourceId) ||
+    !Number.isSafeInteger(normalized.receipt.version) || normalized.receipt.version < 1 ||
+    !Number.isFinite(normalized.receipt.amount) ||
     !UUID_RE.test(normalized.id) || !UUID_RE.test(normalized.receipt.id) ||
     !["upsert", "delete"].includes(normalized.operation)
   ) {
@@ -470,7 +559,10 @@ export async function handleReceiptSyncRequest(
   if (claim.error) {
     return json(503, { ok: false, error: "CLAIM_UNAVAILABLE", requestId });
   }
-  const rawJobs = Array.isArray(claim.data) ? claim.data : [];
+  if (!Array.isArray(claim.data) || claim.data.length > limit) {
+    return json(503, { ok: false, error: "CLAIM_INVALID", requestId });
+  }
+  const rawJobs = claim.data;
   const schemaCache = new Map<string, ReceiptSchema>();
   let succeeded = 0;
   let failed = 0;
@@ -484,7 +576,7 @@ export async function handleReceiptSyncRequest(
         job = normalizedJob(rawJob);
       } catch (error) {
         const badJob = recordValue(rawJob);
-        const jobId = text(badJob.id, 36);
+        const jobId = typeof badJob.id === "string" ? badJob.id : "";
         if (UUID_RE.test(jobId)) {
           try {
             const safe = safeError(error);
@@ -500,8 +592,14 @@ export async function handleReceiptSyncRequest(
       }
       try {
         const result = await processJob(dependencies, job, schemaCache);
-        await finishJob(dependencies.client, workerId, job.id, "succeeded", result);
-        succeeded += 1;
+        // A lost acknowledgement is not proof that the provider write failed.
+        // Never submit a contradictory second completion for this lease.
+        try {
+          await finishJob(dependencies.client, workerId, job.id, "succeeded", result);
+          succeeded += 1;
+        } catch {
+          outcomeUnknown += 1;
+        }
       } catch (error) {
         const safe = safeError(error);
         try {

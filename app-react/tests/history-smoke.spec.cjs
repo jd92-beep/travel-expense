@@ -1,3 +1,4 @@
+const mirrorSchema = require('../../scripts/mirror-schema-fixture.cjs');
 const { test, expect } = require('@playwright/test');
 
 const APP_ORIGIN = (process.env.REACT_TEST_ORIGIN || 'http://localhost:8902').replace(/\/+$/, '');
@@ -49,7 +50,7 @@ test('History search, filter, pending, edit, delete, and safe pull', async ({ pa
     const payload = route.request().postDataJSON();
     const data = String(payload.path || '').endsWith('/query')
       ? { results: [], has_more: false }
-      : { properties: {} };
+      : mirrorSchema;
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -223,7 +224,7 @@ test('History manual pull routes through global sync engine when broker session 
     const payload = route.request().postDataJSON();
     const data = String(payload.path || '').endsWith('/query')
       ? { results: [], has_more: false }
-      : { properties: {} };
+      : mirrorSchema;
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -257,7 +258,7 @@ test('History relies on the single global boot pull instead of auto-pulling agai
     notionPaths.push(String(payload.path || ''));
     const data = String(payload.path || '').endsWith('/query')
       ? { results: [], has_more: false }
-      : { properties: {} };
+      : mirrorSchema;
     await route.fulfill({
       status: 200,
       contentType: 'application/json',

@@ -1,3 +1,4 @@
+const mirrorSchema = require('../../scripts/mirror-schema-fixture.cjs');
 const { test, expect } = require('@playwright/test');
 
 test.use({ viewport: { width: 390, height: 844 } });
@@ -132,7 +133,8 @@ test('boot retries a persisted retryable error with auto auth recovery', async (
     return route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ ok: true, data: { results: [], has_more: false } }),
+      body: JSON.stringify({ ok: true, data: route.request().postDataJSON().method === 'GET'
+        ? mirrorSchema : { results: [], has_more: false } }),
     });
   });
 
@@ -197,7 +199,8 @@ test('boot preserves a permission error until an explicit retry after access is 
     return route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ ok: true, data: { results: [], has_more: false } }),
+      body: JSON.stringify({ ok: true, data: route.request().postDataJSON().method === 'GET'
+        ? mirrorSchema : { results: [], has_more: false } }),
     });
   });
   await page.addInitScript(() => {
@@ -253,7 +256,8 @@ test('boot keeps exhausted permission errors visible for manual retry', async ({
   await page.route('**/notion/request', (route) => route.fulfill({
     status: 200,
     contentType: 'application/json',
-    body: JSON.stringify({ ok: true, data: { results: [], has_more: false } }),
+    body: JSON.stringify({ ok: true, data: route.request().postDataJSON().method === 'GET'
+        ? mirrorSchema : { results: [], has_more: false } }),
   }));
   await page.addInitScript(() => {
     const now = Date.now();

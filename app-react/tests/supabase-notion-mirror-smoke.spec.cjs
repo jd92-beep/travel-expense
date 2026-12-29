@@ -7,6 +7,9 @@ test.use({ viewport: { width: 390, height: 844 } });
 
 test.skip(process.env.SUPABASE_MIRROR_SMOKE !== '1', 'Set SUPABASE_MIRROR_SMOKE=1 and start Vite with fake Supabase env for this focused integration smoke.');
 
+const { ownerScenario, probe } = require('../../scripts/notebook-connection-smoke.cjs');
+ownerScenario(test, expect, APP_ORIGIN + '/travel-expense/react/');
+
 const userId = '11111111-1111-4111-8111-111111111111';
 const tripUuid = '22222222-2222-4222-8222-222222222222';
 const receiptUuid = '33333333-3333-4333-8333-333333333333';
@@ -196,6 +199,7 @@ test('Supabase public Notion panel clearly stays Supabase-only before Personal N
 });
 
 test('Supabase personal Notion connect persists database scope and queues active trip update', async ({ page }) => {
+  const notebook = await probe(page, expect);
   const connectRequests = [];
 
   await page.route('https://test-travel-expense.supabase.co/auth/v1/**', async (route) => {
@@ -239,7 +243,7 @@ test('Supabase personal Notion connect persists database scope and queues active
         status: {
           provider: 'notion',
           status: 'connected',
-          databaseId: 'db_personal_new',
+          databaseId: '77777777bbbb4ccc8dddeeeeeeeeeeee',
           updatedAt: Date.now(),
         },
       }),
@@ -284,7 +288,7 @@ test('Supabase personal Notion connect persists database scope and queues active
   await expect(page.getByText(/Public Supabase mode 不使用共享 Gmail inbox/)).toBeVisible();
   await expect(page.getByRole('button', { name: /複製 Gmail/ })).toHaveCount(0);
   await setAccordion(page, 'Notion Sync');
-  await page.getByLabel('Personal Notion database ID').fill('db_personal_new');
+  await notebook.setup('77777777bbbb4ccc8dddeeeeeeeeeeee', false, test.info());
   await page.getByLabel('Personal Notion connector secret').fill('ntn_test_personal_secret');
   await page.getByRole('button', { name: /Connect Personal Notion/ }).click();
   await expect(page.getByText(/Personal Notion 已安全連接/)).toBeVisible();
@@ -292,7 +296,7 @@ test('Supabase personal Notion connect persists database scope and queues active
   expect(connectRequests).toHaveLength(1);
   expect(connectRequests[0].supabaseAuth).toBe('Bearer test-access-token');
   expect(connectRequests[0].brokerSession).toBe('');
-  expect(connectRequests[0].body.databaseId).toBe('db_personal_new');
+  expect(connectRequests[0].body.databaseId).toBe('77777777bbbb4ccc8dddeeeeeeeeeeee');
 
   await expect.poll(() => page.evaluate((userId) => {
     const state = JSON.parse(localStorage.getItem(`boss-japan-tracker:state:supabase:${userId}`) || '{}');
@@ -304,11 +308,12 @@ test('Supabase personal Notion connect persists database scope and queues active
       queuedTypes: (state.syncQueue || []).map((item) => `${item.type}:${item.entityId}`).sort(),
     };
   }, userId), { timeout: 10000 }).toEqual({
-    notionDb: 'db_personal_new',
+    notionDb: '77777777bbbb4ccc8dddeeeeeeeeeeee',
     personalNotionConnected: true,
     activeTripNotionDb: undefined,
     queuedTypes: ['settings:app-settings'],
   });
+  await notebook.finish('77777777bbbb4ccc8dddeeeeeeeeeeee', userId, test.info());
 });
 
 test('Supabase personal Notion connection mirrors without a broker password session', async ({ page }) => {

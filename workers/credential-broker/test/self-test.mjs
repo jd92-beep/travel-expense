@@ -183,6 +183,26 @@ function installProviderFetchStub() {
       return Response.json({ id: 'personal-db', object: 'database' });
     }
 
+    const resource = new URL(href);
+    if (resource.hostname === 'api.notion.com' && /^\/v1\/(?:pages|blocks)\//.test(resource.pathname)) {
+      assert.equal(auth, bearer('user-notion-secret-for-test'));
+      const [, , collection, id, child] = resource.pathname.split('/');
+      if (init.method === 'PATCH') {
+        assert.ok(['personal-page', 'own-code'].includes(id));
+        return Response.json({ id, object: 'ack' });
+      }
+      assert.equal(init.method, 'GET');
+      if (collection === 'pages') {
+        if (id === 'unavailable') return Response.json({ error: { message: 'fixture unavailable' } }, { status: 503 });
+        const database_id = id === 'foreign-page' ? 'other-db' : 'personal-db';
+        return Response.json({ object: 'page', id: id === 'confused' ? 'unrelated' : id,
+          parent: { database_id }, archived: id === 'archived' });
+      }
+      if (child === 'children') return Response.json({ results: [], has_more: false });
+      const page_id = id === 'own-code' ? 'personal-page' : 'foreign-page';
+      return Response.json({ object: 'block', type: id === 'photo' ? 'image' : 'code', id, parent: { page_id } });
+    }
+
     if (href.includes('api.notion.com/v1/pages')) {
       const body = JSON.parse(init.body || '{}');
       if (body.parent?.database_id === 'personal-db') {
@@ -686,6 +706,38 @@ async function run() {
     });
     assert.equal(personalNotion.response.status, 200);
     assert.equal(personalNotion.data.data.id, 'personal-page-1');
+
+    const scopedRequest = async (path, method, body, status, requests) => {
+      const before = restoreFetch.notionCalls();
+      const response = await jsonFetch(env, '/notion/request', {
+        method: 'POST', supabaseToken: 'supabase-user-token',
+        body: { path, method, body, databaseId: 'personal-db' },
+      });
+      assert.equal(response.response.status, status, method + ' ' + path);
+      assert.equal(restoreFetch.notionCalls() - before, requests, 'unexpected provider count: ' + path);
+      if (status !== 200) assert.ok(!response.data.data);
+    };
+    const props = { properties: {} };
+    const sample = { code: { language: 'json', rich_text: [] } };
+    const append = { children: [{ object: 'block', type: 'code', ...sample }] };
+    await scopedRequest('/pages/personal-page', 'GET', undefined, 200, 1);
+    await scopedRequest('/pages/personal-page', 'PATCH', props, 200, 2);
+    await scopedRequest('/pages/personal-page', 'PATCH', { archived: true }, 200, 2);
+    await scopedRequest('/blocks/personal-page/children?page_size=100&start_cursor=next%3F%26', 'GET', undefined, 200, 2);
+    await scopedRequest('/blocks/personal-page/children', 'PATCH', append, 200, 2);
+    await scopedRequest('/blocks/own-code', 'PATCH', sample, 200, 3);
+    await scopedRequest('/pages/foreign-page', 'GET', undefined, 403, 1);
+    await scopedRequest('/pages/foreign-page', 'PATCH', props, 403, 1);
+    await scopedRequest('/pages/confused', 'PATCH', { archived: true }, 403, 1);
+    await scopedRequest('/pages/archived', 'PATCH', props, 403, 1);
+    await scopedRequest('/pages/unavailable', 'PATCH', props, 503, 1);
+    await scopedRequest('/blocks/foreign-page/children', 'GET', undefined, 403, 1);
+    await scopedRequest('/blocks/foreign-page/children', 'PATCH', append, 403, 1);
+    await scopedRequest('/blocks/foreign-code', 'PATCH', sample, 403, 2);
+    await scopedRequest('/blocks/photo', 'PATCH', sample, 403, 1);
+    await scopedRequest('/pages', 'POST', { parent: { page_id: 'foreign-page' }, ...props }, 403, 0);
+    await scopedRequest('/search', 'POST', {}, 403, 0);
+    await scopedRequest('/pages/personal-page', 'PATCH', { parent: { page_id: 'unrelated' }, ...props }, 403, 0);
 
     const internalPersonalNotion = await jsonFetch(env, '/notion/request', {
       method: 'POST',

@@ -84,7 +84,7 @@ async function lookup(t: MirrorTarget, source: string) {
       { property: t.columns.trip, rich_text: { equals: t.scope } },
     ] } }),
   });
-  if (!Array.isArray(result.results) || result.has_more || result.results.length > 1) throw new Error(invalid);
+  if (!Array.isArray(result.results) || result.has_more !== false || result.next_cursor != null || result.results.length > 1) throw new Error(invalid);
   return result.results.length ? match(t, result.results[0], source) : null;
 }
 
