@@ -9,7 +9,7 @@ import { CalculatorButton } from '../components/AmountCalculator';
 import { CurrencyCalculator, RateModeSwitch } from '../components/CurrencyTools';
 import { heuristicReceiptFromText, isQuotaOrRateLimitError, parseTextWithAi, scanReceiptImage } from '../lib/ai';
 import { convertAmount, currencyPrefix, fetchLiveCurrencySnapshot, formatReceiptAmount, loadCurrencySnapshot, perHkdForCurrency, usableSnapshot, SUPPORTED_CURRENCIES, type CurrencySnapshot } from '../lib/currency';
-import { categoryById, displayStore, getReceiptTripAmount, getResolvedTripCurrency, isPendingReceipt, todayForReceipts } from '../lib/domain';
+import { categoryById, displayStore, getItinerary, receiptCurrencyForDate, getReceiptTripAmount, getResolvedTripCurrency, isPendingReceipt, todayForReceipts } from '../lib/domain';
 import { isExpenseReceipt, isRepayment } from '../../../contracts/settlement';
 import { formatRate } from '../lib/rateMode';
 import { redactedError } from '../lib/credentialBroker';
@@ -215,7 +215,9 @@ export function Scan({
     if (mountedRef.current) setLastDraft(receipt);
     onDraft(receipt);
   }, [onDraft]);
-  const today = todayForReceipts(state);
+  const itinerary = useMemo(() => getItinerary(state), [state]);
+  const today = todayForReceipts(state, itinerary);
+  const entryCurrency = receiptCurrencyForDate(state, today, itinerary);
   const ledgerCurrency = getResolvedTripCurrency(state, trip);
   const ledgerPrefix = currencyPrefix(ledgerCurrency);
   const todayStamps = useMemo(() => scopedReceiptsForTrip(state, trip)
@@ -649,7 +651,7 @@ export function Scan({
             {trip.sharing?.role !== 'viewer' && (
               <button type="button" className="scan-amount-launch" aria-label="金額計數機" aria-haspopup="dialog" onClick={() => onManual(true)}>
                 <strong><Calculator size={19} aria-hidden="true" />金額計數機</strong>
-                <small>{tripCurrency} · 記帳</small>
+                <small>{entryCurrency} · 記帳</small>
               </button>
             )}
           </div>

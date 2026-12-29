@@ -1,5 +1,5 @@
 import { TripInvitation, useInviteInbox } from '../../contracts/ui/TripInvitation';
-import { switchTrip } from '../../contracts/trip-selection';
+import { insertTrip, switchTrip } from '../../contracts/trip-selection';
 import { currencyOfTrip } from '../../contracts/trip-currency';
 import { lazy, Suspense, useTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
@@ -31,6 +31,7 @@ import { clearTrustedDevice } from './security/trustedDevice';
 import { TripThemeProvider } from './theme/tripTheme';
 import type { PlannerView } from './components/journey/JourneyPlanner';
 
+const NewTripDialog = lazy(() => import('./components/NewTrip'));
 const Dashboard = lazy(() => import('./tabs/Dashboard').then((module) => ({ default: module.Dashboard })));
 const Scan = lazy(() => import('./tabs/Scan').then((module) => ({ default: module.Scan })));
 const Timeline = lazy(() => import('./tabs/Timeline').then((module) => ({ default: module.Timeline })));
@@ -110,6 +111,7 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
   const [batch, setBatch] = useState<Array<Receipt & { selected?: boolean }>>([]);
   const [guideLatched, setGuideLatched] = useState(false);
   const [guideClosed, setGuideClosed] = useState(false);
+  const [tripNotice, setTripNotice] = useState('');
   const [isNewTripWizardOpen, setIsNewTripWizardOpen] = useState(false);
   const bootSyncKeys = useRef(new Set<string>());
   const stateRef = useRef(state);
@@ -563,6 +565,16 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
             if (patch) { updateState(patch); changeTab('dashboard'); }
           }} />
       )}
+      {isNewTripWizardOpen && (
+        <Suspense fallback={<LoadingState label="準備建立旅程" />}>
+          <NewTripDialog state={state} onDismiss={() => setIsNewTripWizardOpen(false)}
+            onCreate={(trip, notice) => {
+              setState(prev => ({ ...prev, ...insertTrip(prev, trip) }));
+              setTripNotice(notice || '');
+              setIsNewTripWizardOpen(false);
+            }} />
+        </Suspense>
+      )}
       {showGuide && (
         <Suspense fallback={null}>
           <WelcomeGuidePopup
@@ -588,11 +600,13 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
         saveProblem={saveProblem} onRetrySave={retrySave}
         onBackup={() => { setSettingsSection('settings-data'); changeTab('settings'); }}
         syncState={syncEngine.engineState} onRetryFailed={handleSyncRetry} onDismissPurgedNotice={syncEngine.dismissPurgedNotice} onManageTrips={() => { setSettingsSection('settings-trip'); changeTab('settings'); }} state={state} setState={setState} updateState={updateState} onPull={syncEngine.pull} onOpenNewTripWizard={handleOpenNewTripWizard}>
+        {tripNotice && <div className="invitation-note" role="status"><span>{tripNotice}</span>
+          <button type="button" onClick={() => setTripNotice('')}>知道了</button></div>}
         {navigating && <div className="compact-route-pending" role="status"><span className="sr-only">載入分頁</span></div>}
         <Suspense fallback={<TabSkeleton label="載入分頁" />}>
           <div className="compact-route" data-direction={direction} key={safeTab}>
             <ErrorBoundary>
-              {safeTab === 'dashboard' && <Dashboard selectedDate={selectedPlannerDate} onSelectDate={selectPlannerDate} key={`${storageScope}:${scanTripId}`} state={state} setState={setState} updateState={updateState} onOpen={setEditing} onTab={changeTab} onPlanner={(view) => { setPlannerView(view); changeTab('timeline'); }} onManual={() => setEditing(null)} isWizardOpen={isNewTripWizardOpen} setIsWizardOpen={setIsNewTripWizardOpen} />}
+              {safeTab === 'dashboard' && <Dashboard selectedDate={selectedPlannerDate} onSelectDate={selectPlannerDate} key={`${storageScope}:${scanTripId}`} state={state} setState={setState} updateState={updateState} onOpen={setEditing} onTab={changeTab} onPlanner={(view) => { setPlannerView(view); changeTab('timeline'); }} onManual={() => setEditing(null)} />}
               {safeTab === 'scan' && (
                 <Scan
                   key={JSON.stringify([storageScope, scanTripId])}

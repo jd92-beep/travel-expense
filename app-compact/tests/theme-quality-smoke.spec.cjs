@@ -495,3 +495,36 @@ test('animated postcards follow the selected theme and respect device and manual
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(marker).toHaveAttribute('src', /pocket-car.*\.webp/);
 });
+
+test('new trip fields and actions stay legible and reachable across all themes at 320px', async ({ page }, info) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await seed(page);
+  await openThemes(page);
+  const failures = [];
+  const dialog = page.locator('dialog.trip-flow');
+  for (const key of KEYS) {
+    await choose(page, key);
+    await expect(page.locator('html')).not.toHaveClass(/theme-switching/);
+    await page.locator('header .journey-trip-trigger').click();
+    await page.locator('header .journey-new-trip').click();
+    await expect(dialog).toBeVisible();
+    const name = dialog.getByLabel('旅程名稱', { exact: true });
+    await name.fill('青森 · 温泉同海岸');
+    const issues = await page.evaluate(inspectJourney, ['.tf-heading h2', '.tf-body label', '.tf-body input', '.tf-body .tf-summary', '.tf-actions .tf-primary', '.tf-actions button']);
+    const bounds = await dialog.evaluate(el => {
+      const body = el.querySelector('.tf-body');
+      const footer = el.querySelector('.tf-actions').getBoundingClientRect();
+      return { fits: body.scrollWidth <= body.clientWidth + 1, visible: footer.bottom <= innerHeight + 1,
+        size: Math.min(...Array.from(el.querySelectorAll('button, input')).map(item => item.getBoundingClientRect().height)) };
+    });
+    if (!bounds.fits || !bounds.visible || bounds.size < 44) issues.push(JSON.stringify(bounds));
+    if (issues.length) failures.push([key, issues]);
+    if (['japan_washi', 'cyberpunk_hud', 'alpine_postcard'].includes(key)) {
+      await page.screenshot({ path: info.outputPath('wizard-' + key + '.png') });
+    }
+    await page.keyboard.press('Escape');
+    await dialog.getByRole('button', { name: '放棄草稿' }).click();
+  }
+  expect(failures).toEqual([]);
+});

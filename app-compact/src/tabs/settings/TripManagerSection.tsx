@@ -1,3 +1,5 @@
+import { insertTrip } from '../../../../contracts/trip-selection';
+import { calendarEntry, localDate } from '../../../../contracts/trip-draft';
 import { BudgetFields } from '../../../../contracts/ui/BudgetFields';
 import { amountEntry } from '../../../../contracts/repayment';
 import { tripEditKey } from '../../../../contracts/trip-currency';
@@ -324,8 +326,11 @@ export function TripManagerSection({ ctx, openTripDraft }: { ctx: SettingsContex
       setStatus('請先輸入新旅程名稱');
       return;
     }
-    if (newManagedTripStart && newManagedTripEnd && newManagedTripEnd < newManagedTripStart) {
-      setStatus('結束日期唔可以早過開始日期');
+    const start = newManagedTripStart || localDate();
+    const end = newManagedTripEnd || start;
+    const calendar = calendarEntry(start, end);
+    if (calendar.error) {
+      setStatus(calendar.error);
       return;
     }
     const budget = newManagedTripBudget.trim() ? amountEntry(newManagedTripBudget, newManagedTripCurrency) : 0;
@@ -337,35 +342,13 @@ export function TripManagerSection({ ctx, openTripDraft }: { ctx: SettingsContex
     const newTrip = createTripProfile({
       name,
       destinationSummary: newManagedTripDest || name,
-      startDate: newManagedTripStart,
-      endDate: newManagedTripEnd,
+      startDate: start,
+      endDate: end,
       budget,
       currency: newManagedTripCurrency,
       now,
     });
-    setState((prev) => {
-      const prevTrips = prev.trips?.length ? prev.trips : [activeTrip(prev)];
-      return migrateAppState({
-        ...prev,
-        ...peopleForSwitch(prev, newTrip.id),
-        trips: [...prevTrips.map((trip) => ({ ...trip, active: false })), newTrip],
-        activeTripId: newTrip.id,
-        tripName: newTrip.name,
-        tripDateRange: { start: newTrip.startDate, end: newTrip.endDate },
-        tripCurrency: nonHomeCurrencyForTrip(newTrip, prev.tripCurrency),
-        budget: newTrip.budget || 0,
-        customItinerary: newTrip.itinerary,
-        syncQueue: enqueueChange(prev.syncQueue, {
-          type: 'trip',
-          entityId: newTrip.id,
-          op: 'create',
-          payload: {
-            sourceId: newTrip.sourceId,
-            updatedAt: newTrip.updatedAt,
-          },
-        }),
-      });
-    });
+    setState(prev => migrateAppState({ ...prev, ...insertTrip(prev, newTrip) }));
     setDraftBase(tripEditKey(newTrip));
     setManagerTripId(newTrip.id);
     setMgrName(newTrip.name);

@@ -7,7 +7,7 @@ import { flushSync } from 'react-dom';
 import { CATEGORIES, PAYMENTS } from '../lib/constants';
 import { parseItemsText, serializeLineItems } from '../lib/receiptItems';
 import { currencyPrefix, formatReceiptAmount, perHkdForCurrency, receiptHkd, receiptForeign, SUPPORTED_CURRENCIES } from '../lib/currency';
-import { canBePrivateReceipt, getItinerary, getPersons, safePhotoUrl, todayForReceipts } from '../lib/domain';
+import { canBePrivateReceipt, getItinerary, getPersons, receiptCurrencyForDate, safePhotoUrl, todayForReceipts } from '../lib/domain';
 import { activeTrip } from '../domain/trip/normalize';
 import type { AppState, CategoryId, PaymentId, Receipt, ReceiptLineItem, SplitMode } from '../lib/types';
 import { prepareAttachment } from '../lib/receiptImage';
@@ -174,11 +174,7 @@ function ExpenseEditor({
   const ownerLabel = receipt?.createdByLabel && receipt.createdByLabel !== 'You'
     ? receipt.createdByLabel
     : '旅伴';
-  const currencyForDate = (date?: string) => (
-    itinerary.find((day) => day.date === date)?.currency
-    || state.tripCurrency
-    || 'JPY'
-  );
+  const currencyForDate = (date?: string) => receiptCurrencyForDate(state, date, itinerary);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [photoError, setPhotoError] = useState('');
   const photoRevision = useRef(0);
@@ -209,8 +205,8 @@ function ExpenseEditor({
     store: '',
     total: 0,
     date: todayForReceipts(state),
-    currency: currencyForDate(todayForReceipts(state)),
-    originalCurrency: currencyForDate(todayForReceipts(state)),
+    currency: currencyForDate(todayForReceipts(state, itinerary)),
+    originalCurrency: currencyForDate(todayForReceipts(state, itinerary)),
     category: 'food',
     payment: 'cash',
     personId: first?.id || '',

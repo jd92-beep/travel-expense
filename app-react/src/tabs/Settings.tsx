@@ -1,3 +1,5 @@
+import { insertTrip } from '../../../contracts/trip-selection';
+import { calendarEntry, localDate } from '../../../contracts/trip-draft';
 import { PasswordUpdate } from '../../../contracts/ui/PasswordUpdate';
 import { Eye as ShowPassword, EyeOff as HidePassword } from 'lucide-react';
 import { switchTrip } from '../../../contracts/trip-selection';
@@ -1060,8 +1062,11 @@ export function Settings({
       setStatus('請先輸入新旅程名稱');
       return;
     }
-    if (newManagedTripStart && newManagedTripEnd && newManagedTripEnd < newManagedTripStart) {
-      setStatus('結束日期唔可以早過開始日期');
+    const start = newManagedTripStart || localDate();
+    const end = newManagedTripEnd || start;
+    const calendar = calendarEntry(start, end);
+    if (calendar.error) {
+      setStatus(calendar.error);
       return;
     }
     const budget = newManagedTripBudget.trim() ? amountEntry(newManagedTripBudget, newManagedTripCurrency) : 0;
@@ -1073,46 +1078,13 @@ export function Settings({
     const newTrip = createTripProfile({
       name,
       destinationSummary: newManagedTripDest || name,
-      startDate: newManagedTripStart,
-      endDate: newManagedTripEnd,
+      startDate: start,
+      endDate: end,
       budget,
       currency: newManagedTripCurrency,
       now,
     });
-    const queueItem: SyncQueueItem = {
-      id: `sync_${now}_${Math.random().toString(16).slice(2)}`,
-      type: 'trip',
-      entityId: newTrip.id,
-      op: 'create',
-      status: 'queued',
-      attempts: 0,
-      createdAt: now,
-      updatedAt: now,
-      payload: {
-        sourceId: newTrip.sourceId,
-        updatedAt: newTrip.updatedAt,
-      },
-    };
-    setState((prev) => {
-      const prevTrips = prev.trips?.length ? prev.trips : [activeTrip(prev)];
-      const latest = new Map<string, SyncQueueItem>();
-      for (const item of [...(prev.syncQueue || []), queueItem]) {
-        if (item.status === 'synced') continue;
-        latest.set(`${item.type}:${item.entityId}`, item);
-      }
-      return migrateAppState({
-        ...prev,
-        trips: [...prevTrips.map((trip) => ({ ...trip, active: false })), newTrip],
-        ...peopleForSwitch(prev, newTrip.id),
-        activeTripId: newTrip.id,
-        tripName: newTrip.name,
-        tripDateRange: { start: newTrip.startDate, end: newTrip.endDate },
-        tripCurrency: currencyOfTrip(newTrip, prev.tripCurrency),
-        budget: newTrip.budget || 0,
-        customItinerary: newTrip.itinerary,
-        syncQueue: [...latest.values()],
-      });
-    });
+    setState(prev => migrateAppState({ ...prev, ...insertTrip(prev, newTrip) }));
     mgrDirtyRef.current = false;
     setDraftBase(tripEditKey(newTrip));
     setManagerTripId(newTrip.id);

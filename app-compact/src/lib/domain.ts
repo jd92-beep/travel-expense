@@ -218,6 +218,12 @@ export function isPendingReceipt(receipt: Receipt): boolean {
   return receipt.store?.startsWith('⏳ ') || false;
 }
 
+// The local FX card may suggest a destination currency. The amount button
+// must label what the editor will actually enter, including pre-trip dates.
+export function receiptCurrencyForDate(state: AppState, date?: string, itinerary = getItinerary(state)) {
+  return itinerary.find(day => day.date === date)?.currency || getResolvedTripCurrency(state, activeTrip(state));
+}
+
 export function getResolvedTripCurrency(state: AppState, trip: Parameters<typeof currencyOfTrip>[0]): string {
   return currencyOfTrip(trip, state.tripCurrency);
 }

@@ -53,7 +53,7 @@ function TripDropdown({
       <div>{trips.filter(trip => !trip.archived).map(trip => <button type="button" key={trip.id} aria-pressed={trip.id === activeTripId} onClick={() => { setOpen(false); ref.current?.querySelector('button')?.focus({ preventScroll: true }); onSelect(trip.id); }}>
         <strong>{trip.name}</strong><small>{trip.startDate} · {trip.destinationSummary || '未設定目的地'}</small>
       </button>)}</div>
-      {onCreateNew && <button type="button" className="journey-new-trip" onClick={() => { setOpen(false); onCreateNew(); }}><Plus size={16} /> 建立新旅程</button>}
+      {onCreateNew && <button type="button" className="journey-new-trip" onClick={() => { setOpen(false); ref.current?.querySelector("button")?.focus({ preventScroll: true }); onCreateNew(); }}><Plus size={16} /> 建立新旅程</button>}
     </div>}
   </div>;
 }

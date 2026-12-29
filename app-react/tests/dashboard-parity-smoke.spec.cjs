@@ -95,3 +95,30 @@ test('Dashboard travel reminders expose useful actions', async ({ page }) => {
   await page.getByRole('button', { name: '查看紀錄' }).click();
   await expect(page).toHaveURL(/#history/);
 });
+
+test('create another ledger with exact dates, currency, notes and a single pending write', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await openDashboard(page, false);
+  await page.getByRole('button', { name: 'Dashboard Test', exact: true }).first().click();
+  await page.getByRole('button', { name: /建立新旅程/ }).click();
+  await page.getByLabel('旅程名稱', { exact: true }).fill('Winter break');
+  await page.getByLabel('目的地（選填）').fill('Singapore');
+  const next = page.getByRole('button', { name: '下一步' });
+  await next.click();
+  await page.getByLabel('出發日期', { exact: true }).fill('2028-02-28');
+  await page.getByLabel('選擇旅程日數').selectOption('3');
+  await expect(page.getByLabel('回程日期', { exact: true })).toHaveValue('2028-03-01');
+  await next.click();
+  await expect(page.getByLabel('主結算幣種')).toHaveValue('SGD');
+  await page.getByLabel('旅程總預算 · SGD').fill('72.345');
+  await expect(next).toBeDisabled();
+  await page.getByLabel('旅程總預算 · SGD').fill('72.34');
+  await next.click();
+  await page.getByRole('dialog').locator('textarea').fill('Check in');
+  await page.getByRole('button', { name: '建立旅程', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => {
+    const s = JSON.parse(localStorage.getItem('boss-japan-tracker'));
+    return [s.trips.length, s.tripName, s.tripCurrency, s.budget, s.customItinerary?.[0].note,
+      s.syncQueue?.filter(q => q.type === 'trip' && q.entityId === s.activeTripId).length];
+  })).toEqual([2, 'Winter break', 'SGD', 72.34, 'Check in', 1]);
+});

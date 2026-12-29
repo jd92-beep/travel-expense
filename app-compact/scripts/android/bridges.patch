@@ -20,8 +20,8 @@
 +  const unsaved = useRef(false);
 +  unsaved.current = saveProblem === 'failed';
 +  nativeBack.current = () => {
-+    const invitation = document.querySelector<HTMLDialogElement>('dialog.trip-invitation[open]');
-+    if (invitation) { invitation.dispatchEvent(new Event('cancel', { cancelable: true })); return true; }
++    const dialog = document.querySelector<HTMLDialogElement>('dialog.trip-invitation[open], dialog.trip-flow[open]');
++    if (dialog) { dialog.dispatchEvent(new Event('cancel', { cancelable: true })); return true; }
 +    const sheets = Array.from(document.querySelectorAll<HTMLElement>('.modal-backdrop, .planner-tools-backdrop'))
 +      .filter(node => node.getClientRects().length > 0);
 +    const top = sheets[sheets.length - 1];

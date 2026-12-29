@@ -1,8 +1,8 @@
-import { switchTrip } from '../../../contracts/trip-selection';
+import { insertTrip, switchTrip } from '../../../contracts/trip-selection';
 import { budgetSnapshot, hasLargeCost, summarizeExpenses } from '../../../contracts/ledger-budget';
-import { amountEntry } from '../../../contracts/repayment';
+import { NewTripWizard } from '../../../contracts/ui/NewTripWizard';
+import { SUPPORTED_CURRENCIES } from '../lib/currency';
 import { moneyText } from '../../../contracts/ledger-money';
-import { currencyOfTrip } from '../../../contracts/trip-currency';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { 
   CalendarDays, 
@@ -42,7 +42,7 @@ import {
 } from '../lib/domain';
 import { isExpenseReceipt, isRepayment } from '../../../contracts/settlement';
 import { activeTrip, createTripProfile, scopedReceiptsForTrip } from '../domain/trip/normalize';
-import type { AppState, ItinerarySpot, Receipt, SyncQueueItem, TabId } from '../lib/types';
+import type { AppState, ItinerarySpot, Receipt, TabId } from '../lib/types';
 
 function displayDateRange(startDate: string, endDate: string) {
   const fmtDate = (date: string) => {
@@ -121,96 +121,9 @@ export function Dashboard({
   // Dropdown & Wizard States
   const [isTripDropdownOpen, setIsTripDropdownOpen] = useState(false);
   const [isWizardOpen, setIsWizardOpen] = useState(false);
-  const [wizardStep, setWizardStep] = useState(1);
-  
-  // Wizard Fields
-  const [newTripName, setNewTripName] = useState('');
-  const [newTripDestination, setNewTripDestination] = useState('');
-  const [newTripStartDate, setNewTripStartDate] = useState('');
-  const [newTripEndDate, setNewTripEndDate] = useState('');
-  const [newTripBudget, setNewTripBudget] = useState('');
-  const [newTripCurrency, setNewTripCurrency] = useState('JPY');
-  const [newTripDetails, setNewTripDetails] = useState('');
-
-  // Date duration auto-calc
-  const calculatedDuration = useMemo(() => {
-    if (!newTripStartDate || !newTripEndDate) return 0;
-    const start = new Date(`${newTripStartDate}T00:00:00`);
-    const end = new Date(`${newTripEndDate}T00:00:00`);
-    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return 0;
-    const diff = Math.max(1, Math.round((end.getTime() - start.getTime()) / 86_400_000) + 1);
-    return diff;
-  }, [newTripStartDate, newTripEndDate]);
-
   const handleSwitchTrip = (tripId: string) => {
     const selection = switchTrip(state, tripId);
     if (selection) updateState(selection);
-  };
-
-  const draftBudget = newTripBudget.trim() ? amountEntry(newTripBudget, newTripCurrency) : 0;
-  const badDates = !!(newTripStartDate && newTripEndDate && newTripEndDate < newTripStartDate);
-  const handleCreateTrip = (overrideName?: string) => {
-    if (badDates) { setWizardStep(2); return; }
-    if (draftBudget == null) { setWizardStep(3); return; }
-    const finalName = (overrideName || newTripName).trim();
-    if (!finalName) return;
-
-    const now = Date.now();
-    const newTrip = createTripProfile({
-      name: finalName,
-      destinationSummary: newTripDestination || finalName,
-      startDate: newTripStartDate,
-      endDate: newTripEndDate,
-      budget: draftBudget,
-      currency: newTripCurrency || 'JPY',
-      now,
-    });
-
-    const queueItem: SyncQueueItem = {
-      id: `sync_${now}_${Math.random().toString(16).slice(2)}`,
-      type: 'trip',
-      entityId: newTrip.id,
-      op: 'create',
-      status: 'queued',
-      attempts: 0,
-      createdAt: now,
-      updatedAt: now,
-      payload: {
-        sourceId: newTrip.sourceId,
-        updatedAt: now
-      }
-    };
-
-    setState((prev) => {
-      const trips = [...(prev.trips || []).map((item) => ({ ...item, active: false })), newTrip];
-      const nextQueue = [...(prev.syncQueue || []), queueItem];
-      
-      const latest = new Map<string, SyncQueueItem>();
-      for (const item of nextQueue) {
-        if (item.status === 'synced') continue;
-        latest.set(`${item.type}:${item.entityId}`, item);
-      }
-      return {
-        ...prev,
-        trips,
-        activeTripId: newTrip.id,
-        budget: newTrip.budget || 0,
-        tripCurrency: currencyOfTrip(newTrip, 'JPY'),
-        customItinerary: newTrip.itinerary,
-        tripDateRange: { start: newTrip.startDate, end: newTrip.endDate },
-        syncQueue: [...latest.values()]
-      };
-    });
-
-    setIsWizardOpen(false);
-    setWizardStep(1);
-    setNewTripName('');
-    setNewTripDestination('');
-    setNewTripStartDate('');
-    setNewTripEndDate('');
-    setNewTripBudget('');
-    setNewTripCurrency('JPY');
-    setNewTripDetails('');
   };
 
   const trip = activeTrip(state);
@@ -251,7 +164,7 @@ export function Dashboard({
           <button 
             className="flex items-center gap-1 text-[28px] font-black text-slate-800 tracking-tight font-serif border-none bg-transparent focus:outline-none cursor-pointer min-h-[44px] py-1"
             type="button" 
-            onClick={() => setIsTripDropdownOpen(!isTripDropdownOpen)}
+            aria-expanded={isTripDropdownOpen} onClick={() => setIsTripDropdownOpen(!isTripDropdownOpen)}
           >
             <span>{trip.name}</span>
             <ChevronDown size={22} className="text-slate-500 mt-1" />
@@ -300,7 +213,6 @@ export function Dashboard({
                 onClick={() => {
                   setIsTripDropdownOpen(false);
                   setIsWizardOpen(true);
-                  setWizardStep(1);
                 }}
               >
                 <span>➕ 建立新旅程</span>
@@ -754,188 +666,18 @@ export function Dashboard({
           </section>
         </div>
       )}
-      {/* 建立新旅程 Wizard 彈窗 */}
-      {isWizardOpen && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in">
-          <div className="bg-white/95 backdrop-blur-xl w-full max-w-md rounded-3xl border border-white/80 shadow-2xl p-6 relative overflow-hidden flex flex-col gap-4 scale-in">
-            <div className="absolute -top-12 -right-12 w-28 h-28 bg-[#D94132]/5 rounded-full blur-xl pointer-events-none" />
-            <div className="absolute -bottom-12 -left-12 w-28 h-28 bg-[#6D5643]/5 rounded-full blur-xl pointer-events-none" />
-
-            <div className="flex justify-between items-center border-b border-slate-100 pb-3">
-              <div className="flex flex-col">
-                <h3 className="text-lg font-bold text-slate-800 tracking-tight font-serif flex items-center gap-1.5">
-                  <span>⛩️</span>
-                  <span>建立新旅程</span>
-                </h3>
-                <p className="text-[10px] font-bold text-[#6D5643] tracking-widest uppercase mt-0.5">
-                  Step {wizardStep} of 4 • {wizardStep === 1 ? '基本資訊' : wizardStep === 2 ? '日期天數' : wizardStep === 3 ? '預算幣種' : '旅程詳情'}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsWizardOpen(false);
-                  setWizardStep(1);
-                }}
-                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-700 flex items-center justify-center transition-all border-none focus:outline-none cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="flex gap-1.5 h-1 w-full bg-slate-100 rounded-full overflow-hidden">
-              <div className="h-full bg-[#D94132] transition-all duration-300" style={{ width: `${(wizardStep / 4) * 100}%` }} />
-            </div>
-
-            <div className="flex-1 py-2 flex flex-col gap-4">
-              {wizardStep === 1 && (
-                <div className="flex flex-col gap-3.5 animate-slide-in">
-                  <div className="flex flex-col gap-1">
-                    <label className="text-xs font-bold text-slate-500">旅程名稱 <span className="text-[#D94132]">*</span></label>
-                    <input
-                      type="text"
-                      value={newTripName}
-                      onChange={(e) => setNewTripName(e.target.value)}
-                      placeholder="例如：名古屋櫻花祭 2026"
-                      className="w-full px-4 py-2.5 rounded-xl border border-slate-200 focus:border-[#6D5643] bg-slate-50/50 focus:bg-white text-sm focus:outline-none transition-all"
-                      required
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    <label className="text-xs font-bold text-slate-500">目的地</label>
-                    <input
-                      type="text"
-                      value={newTripDestination}
-                      onChange={(e) => setNewTripDestination(e.target.value)}
-                      placeholder="例如：名古屋、東京、大阪"
-                      className="w-full px-4 py-2.5 rounded-xl border border-slate-200 focus:border-[#6D5643] bg-slate-50/50 focus:bg-white text-sm focus:outline-none transition-all"
-                    />
-                  </div>
-                </div>
-              )}
-
-              {wizardStep === 2 && (
-                <div className="flex flex-col gap-3.5 animate-slide-in">
-                  <div className="flex flex-col gap-1">
-                    <label className="text-xs font-bold text-slate-500">開始日期</label>
-                    <input
-                      type="date"
-                      value={newTripStartDate}
-                      onChange={(e) => setNewTripStartDate(e.target.value)}
-                      className="w-full px-4 py-2.5 rounded-xl border border-slate-200 focus:border-[#6D5643] bg-slate-50/50 focus:bg-white text-sm focus:outline-none transition-all"
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    <label className="text-xs font-bold text-slate-500">結束日期</label>
-                    <input
-                      type="date"
-                      value={newTripEndDate}
-                      onChange={(e) => setNewTripEndDate(e.target.value)}
-                      className="w-full px-4 py-2.5 rounded-xl border border-slate-200 focus:border-[#6D5643] bg-slate-50/50 focus:bg-white text-sm focus:outline-none transition-all"
-                    />
-                  </div>
-                  {newTripStartDate && newTripEndDate && (
-                    <div className="bg-[#6D5643]/5 border border-[#6D5643]/10 px-4 py-2.5 rounded-xl flex items-center justify-between text-xs text-[#6D5643] font-bold">
-                      <span>📅 計算天數 (Duration)</span>
-                      <span>{calculatedDuration} 天</span>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {wizardStep === 2 && badDates && <p role="alert">結束日期不可早於開始日期。</p>}
-              {wizardStep === 3 && draftBudget == null && <p role="alert">請輸入有效的 {newTripCurrency} 預算，或留空稍後設定。</p>}
-              {wizardStep === 3 && (
-                <div className="flex flex-col gap-3.5 animate-slide-in">
-                  <div className="flex flex-col gap-1">
-                    <label className="text-xs font-bold text-slate-500" htmlFor="wizard-budget">旅程總預算 · {newTripCurrency}</label>
-                    <input id="wizard-budget"
-                      type="text" inputMode="decimal" maxLength={24}
-                      value={newTripBudget}
-                      onChange={(e) => setNewTripBudget(e.target.value)}
-                      placeholder="選填，稍後可設定"
-                      className="w-full px-4 py-2.5 rounded-xl border border-slate-200 focus:border-[#6D5643] bg-slate-50/50 focus:bg-white text-sm focus:outline-none transition-all"
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    <label className="text-xs font-bold text-slate-500">主結算幣種</label>
-                    <select
-                      value={newTripCurrency}
-                      onChange={(e) => setNewTripCurrency(e.target.value)}
-                      className="w-full px-4 py-2.5 rounded-xl border border-slate-200 focus:border-[#6D5643] bg-slate-50/50 focus:bg-white text-sm focus:outline-none transition-all cursor-pointer"
-                    >
-                      <option value="JPY">💴 日圓 (JPY)</option>
-                      <option value="HKD">💵 港幣 (HKD)</option>
-                      <option value="USD">💵 美元 (USD)</option>
-                    </select>
-                  </div>
-                </div>
-              )}
-
-              {wizardStep === 4 && (
-                <div className="flex flex-col gap-3.5 animate-slide-in">
-                  <div className="flex flex-col gap-1">
-                    <label className="text-xs font-bold text-slate-500">旅程詳情 (選填)</label>
-                    <textarea
-                      value={newTripDetails}
-                      onChange={(e) => setNewTripDetails(e.target.value)}
-                      placeholder="例如：名古屋城賞櫻、立山黑部雪之大谷、高山飛驒牛美食之旅..."
-                      rows={4}
-                      className="w-full px-4 py-2.5 rounded-xl border border-slate-200 focus:border-[#6D5643] bg-slate-50/50 focus:bg-white text-sm focus:outline-none transition-all resize-none"
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="flex justify-between items-center border-t border-slate-100 pt-4 gap-2">
-              {wizardStep > 1 ? (
-                <button
-                  type="button"
-                  onClick={() => setWizardStep(wizardStep - 1)}
-                  className="px-4 py-2.5 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 transition-all border-none focus:outline-none cursor-pointer"
-                >
-                  上一步
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const defaultName = `新旅程_${new Date().toLocaleDateString('zh-HK')}`;
-                    handleCreateTrip(newTripName.trim() || defaultName);
-                  }}
-                  className="px-4 py-2.5 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-700 transition-all border-none focus:outline-none cursor-pointer"
-                >
-                  稍後填寫 (快速跳過)
-                </button>
-              )}
-
-              {wizardStep < 4 ? (
-                <button
-                  type="button"
-                  disabled={(wizardStep === 1 && !newTripName.trim()) || (wizardStep === 2 && badDates) || (wizardStep === 3 && draftBudget == null)}
-                  onClick={() => setWizardStep(wizardStep + 1)}
-                  className={`px-5 py-2.5 rounded-xl text-xs font-bold text-white transition-all border-none focus:outline-none cursor-pointer ${
-                    wizardStep === 1 && !newTripName.trim()
-                      ? 'bg-slate-300 cursor-not-allowed'
-                      : 'bg-[#6D5643] hover:bg-[#5C4837]'
-                  }`}
-                >
-                  下一步
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => handleCreateTrip()}
-                  className="px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-[#D94132] hover:bg-red-700 transition-all border-none focus:outline-none cursor-pointer animate-pulse"
-                >
-                  完成創建 🎉
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      {isWizardOpen && <NewTripWizard icon={<Compass size={24} />}
+        currencies={SUPPORTED_CURRENCIES} initialCurrency={state.tripCurrency}
+        onDismiss={() => setIsWizardOpen(false)}
+        manual={input => {
+          const trip = createTripProfile(input);
+          if (input.details && trip.itinerary.length) trip.itinerary[0].note = input.details;
+          return trip;
+        }}
+        onCreate={trip => {
+          setState(prev => ({ ...prev, ...insertTrip(prev, trip) }));
+          setIsWizardOpen(false);
+        }} />}
 
       {/* 收據圖片大圖 Lightbox 彈窗 */}
       {viewPhoto && <ReceiptPhotoModal receipt={viewPhoto} onClose={() => setViewPhoto(null)} />}

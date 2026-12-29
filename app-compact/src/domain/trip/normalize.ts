@@ -1,3 +1,4 @@
+import { newTripId } from '../../../../contracts/trip-draft';
 import { currencyOfTrip } from '../../../../contracts/trip-currency';
 export { switchTrip } from '../../../../contracts/trip-selection';
 import { receiptSnapshot } from '../../../../contracts/ledger-currency';
@@ -187,7 +188,7 @@ export function createTripProfile(input: {
   const currency = String(input.currency || 'JPY').toUpperCase();
   const timezone = timezoneForDestination(destinationSummary);
   const intelligence = normalizeTripIntelligence(input.intelligence, destinationSummary, currency, timezone);
-  const id = `trip_${startDate.replace(/-/g, '')}_${slug(`${destinationSummary}_${now.toString(36)}`) || now.toString(36)}`;
+  const id = newTripId(startDate);
   const dates = inclusiveDateSeries(startDate, endDate);
   const itinerary = normalizeItinerary(
     (dates.length ? dates : [startDate]).map((date, idx) => ({

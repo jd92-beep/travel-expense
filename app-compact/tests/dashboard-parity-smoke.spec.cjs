@@ -296,8 +296,9 @@ Day 2 (2026-05-09): Jeju City.`,
   await page.getByRole('button', { name: /建立新旅程/ }).click();
   await expect(page.getByText('Step 1 of 4')).toBeVisible();
 
-  await page.getByPlaceholder('例如：名古屋櫻花祭 2026').fill('Seoul Spring Trip');
+  await page.getByLabel('旅程名稱', { exact: true }).fill('Seoul Spring Trip');
   await page.getByPlaceholder('例如：濟州、首爾、名古屋、東京').fill('濟州');
+  await page.getByRole('button', { name: '用 Wikivoyage 搜尋景點' }).click();
   await expect(page.getByText('網上景點建議')).toBeVisible();
   await expect(page.getByRole('button', { name: '城山日出峰' }).first()).toBeVisible();
   await page.getByRole('button', { name: '城山日出峰' }).first().click();
@@ -331,7 +332,7 @@ Day 2 (2026-05-09): Jeju City.`,
   await expect(page.getByText('Step 4 of 4')).toBeVisible();
   await expect(page.getByText('濟州 景點靈感')).toBeVisible();
   await expect(page.locator('textarea')).toContainText('城山日出峰');
-  await page.getByRole('button', { name: /完成創建/ }).click();
+  await page.getByRole('button', { name: /用 AI 排行程並建立/ }).click();
   await expect(page.getByText('Step 4 of 4')).toHaveCount(0);
 
   expect(tripIntelligenceCalls.length).toBe(1);
@@ -352,7 +353,8 @@ Day 2 (2026-05-09): Jeju City.`,
       countryCode: trip?.intelligence?.countryCode,
     };
   });
-  expect(created.tripName).toBe('濟州2026');
+  // The AI suggested a different name, but user-entered metadata wins.
+  expect(created.tripName).toBe('Seoul Spring Trip');
   expect(created.tripCurrency).toBe('KRW');
   expect(created.countryCode).toBe('KR');
   expect(created.itinerary).toHaveLength(10);
@@ -439,14 +441,14 @@ Day 2 (2026-05-09): Jeju City.`,
   });
   await page.getByRole('button', { name: '切換旅程 (Switch Trip)', exact: true }).click();
   await page.getByRole('button', { name: /建立新旅程/ }).click();
-  await page.getByPlaceholder('例如：名古屋櫻花祭 2026').fill('濟州2026');
+  await page.getByLabel('旅程名稱', { exact: true }).fill('濟州2026');
   await page.getByPlaceholder('例如：濟州、首爾、名古屋、東京').fill('濟州');
   await page.getByRole('button', { name: '下一步' }).click();
   await page.getByLabel('選擇旅程日數').selectOption('3');
   await page.getByRole('button', { name: '下一步' }).click();
   await page.getByRole('button', { name: '下一步' }).click();
   await page.locator('textarea').fill('想去濟州自然景點同咖啡店，請安排每日行程。');
-  await page.getByRole('button', { name: /完成創建/ }).click();
+  await page.getByRole('button', { name: /用 AI 排行程並建立/ }).click();
   await expect(page.getByText('Step 4 of 4')).toHaveCount(0);
 
   expect(calls.map((call) => call.path)).toEqual(['openrouter']);
@@ -482,13 +484,13 @@ test('Dashboard new trip wizard uses destination suggestions after non-quota mod
   });
   await page.getByRole('button', { name: '切換旅程 (Switch Trip)', exact: true }).click();
   await page.getByRole('button', { name: /建立新旅程/ }).click();
-  await page.getByPlaceholder('例如：名古屋櫻花祭 2026').fill('濟州2026');
+  await page.getByLabel('旅程名稱', { exact: true }).fill('濟州2026');
   await page.getByPlaceholder('例如：濟州、首爾、名古屋、東京').fill('濟州');
   await page.getByRole('button', { name: '下一步' }).click();
   await page.getByRole('button', { name: '下一步' }).click();
   await page.getByRole('button', { name: '下一步' }).click();
   await page.locator('textarea').fill('濟州行程需要 AI 安排。');
-  await page.getByRole('button', { name: /完成創建/ }).click();
+  await page.getByRole('button', { name: /用 AI 排行程並建立/ }).click();
 
   await expect(page.getByText('Step 4 of 4')).toHaveCount(0);
   expect(calls).toEqual(['deepseek/deepseek-v4.1-flash-1214']);
@@ -579,4 +581,112 @@ test('Dashboard compact itinerary and recent expenses show denser Home informati
   await expect(page.locator('.dashboard-compact-recent-row')).toHaveCount(6);
   await expect(page.locator('.dashboard-compact-recent-row').first()).toContainText('Hotel Water');
   await expect(page.locator('.dashboard-compact-recent-row').last()).toContainText('Station Coffee');
+});
+
+test('every tab creates in place, preserves drafts on Back and never transmits typed destinations by default', async ({ page }) => {
+  const calls = [];
+  await page.route('**/*wikivoyage.org/**', route => { calls.push('search'); return route.abort(); });
+  await page.route('**/openrouter/json', route => { calls.push('plan'); return route.abort(); });
+  await openDashboard(page, false, { autoSync: false, persons: [{ id: 'prior', name: 'Old traveller', color: '#125869', emoji: 'A' }], shareRatios: { prior: 80 } });
+  const trigger = page.getByRole('button', { name: '切換旅程 (Switch Trip)' });
+  const dialog = page.getByRole('dialog', { name: '旅程資料' });
+  for (const tab of ['行程', '紀錄', '天氣', '統計', '設定', '記帳']) {
+    await openTab(page, tab);
+    await trigger.click();
+    await page.getByRole('button', { name: /建立新旅程/ }).click();
+    await expect(dialog).toBeVisible();
+    if (tab === '記帳') break;
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+  }
+  await dialog.getByLabel('旅程名稱').fill('Summer');
+  await dialog.getByLabel('目的地（選填）').fill('Australia');
+  await expect(dialog.getByText(/AUD · 未設預算/)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: '繼續填寫' }).click();
+  await expect(dialog.getByLabel('旅程名稱')).toHaveValue('Summer');
+  const next = page.getByRole('button', { name: '下一步' });
+  await next.click();
+  await page.getByLabel('回程日期', { exact: true }).fill('2026-05-01');
+  await expect(next).toBeDisabled();
+  await page.getByLabel('選擇旅程日數').selectOption('3');
+  await next.click();
+  await page.getByLabel('主結算幣種').selectOption('HKD');
+  await page.getByLabel('旅程總預算 · HKD').fill('123.456');
+  await expect(next).toBeDisabled();
+  await page.getByLabel('旅程總預算 · HKD').fill('123.45');
+  await expect(page.getByText('每日約 HKD 41.15')).toBeVisible();
+  await page.getByRole('button', { name: '上一步' }).click();
+  await page.getByRole('button', { name: '上一步' }).click();
+  await dialog.getByLabel('目的地（選填）').fill('Seoul');
+  await expect(dialog.getByText(/HKD · 預算 123.45/)).toBeVisible();
+  await dialog.getByRole('button', { name: '直接建立' }).click();
+  await expect(trigger).toContainText('Summer');
+  await expect(page.locator('.journey-shell')).toHaveAttribute('data-active-tab', 'scan');
+  await expect.poll(() => page.evaluate(() => {
+    const state = JSON.parse(localStorage.getItem('boss-japan-tracker'));
+    return [state.trips.length, state.trips.filter(t => t.active).length, state.tripName, state.tripCurrency, state.budget,
+      state.customItinerary.length, state.persons.some(p => p.id === 'prior'), state.peopleByTripId?.dash_trip?.[0]?.id,
+      state.syncQueue.filter(x => x.type === 'trip' && x.entityId === state.activeTripId).length];
+  })).toEqual([2, 1, 'Summer', 'HKD', 123.45, 3, false, 'prior', 1]);
+  await expect(page.locator('.scan-amount-launch')).toContainText('HKD · 記帳');
+  await page.getByRole('button', { name: '手動', exact: true }).click();
+  await expect(page.getByRole('dialog').getByLabel('貨幣', { exact: true })).toHaveValue('HKD');
+  expect(calls).toEqual([]);
+});
+
+test('a cancelled itinerary cannot create a trip when the service replies late', async ({ page }) => {
+  await installPersonalAi(page,['kimi','google','mimo','openrouter','opencode'],false);
+  let release, received;
+  const pending = new Promise(resolve => { release = resolve; });
+  const started = new Promise(resolve => { received = resolve; });
+  await page.route('**/openrouter/json', async route => {
+    received();
+    await pending;
+    await route.fulfill({ status: 500, json: { ok: false, error: 'temporary model unavailable' } });
+  });
+  await openDashboard(page, false, {
+    credentialSession: 'wizard-cancellation-session',
+    credentialSessionExpiresAt: new Date('2026-05-08T10:00:00+08:00').valueOf() + 60_000,
+  });
+  const trigger = page.getByRole('button', { name: '切換旅程 (Switch Trip)' });
+  await trigger.click();
+  await page.getByRole('button', { name: /建立新旅程/ }).click();
+  await page.getByLabel('旅程名稱', { exact: true }).fill('Do not add');
+  for (let step = 1; step <= 3; step++) await page.getByRole('button', { name: '下一步' }).click();
+  await page.getByRole('button', { name: /用 AI 排行程並建立/ }).click();
+  await started;
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: '放棄草稿' }).click();
+  const settled = page.waitForResponse(response => response.url().includes('/openrouter/json'));
+  release();
+  await settled;
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await openTab(page, '記帳');
+  await expect(trigger).toContainText('Dashboard Test');
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('boss-japan-tracker')).trips.length)).toBe(1);
+});
+
+test('a wizard quota rejection is a hard stop; manual creation remains an explicit option', async ({ page }) => {
+  await installPersonalAi(page,['kimi','google','mimo','openrouter','opencode'],false);
+  let attempts = 0;
+  await page.route('**/openrouter/json', route => { attempts++; return route.fulfill({ status: 429, json: { ok: false, error: 'Quota' } }); });
+  await openDashboard(page, false, {
+    credentialSession: 'wizard-quota-session',
+    credentialSessionExpiresAt: new Date('2026-05-08T10:00:00+08:00').valueOf() + 60_000,
+  });
+  await page.getByRole('button', { name: '切換旅程 (Switch Trip)' }).click();
+  await page.getByRole('button', { name: /建立新旅程/ }).click();
+  await page.getByLabel('旅程名稱', { exact: true }).fill('春天');
+  await page.getByLabel('目的地（選填）').fill('Jeju');
+  for (let step = 1; step <= 3; step++) await page.getByRole('button', { name: '下一步' }).click();
+  await page.getByRole('dialog').locator('textarea').fill('日出');
+  await page.getByRole('button', { name: /用 AI 排行程並建立/ }).click();
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('quota');
+  await expect(page.getByRole('dialog').locator('textarea')).toHaveValue('日出');
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('boss-japan-tracker')).trips.length)).toBe(1);
+  await page.getByRole('button', { name: '建立旅程', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('boss-japan-tracker')).customItinerary[0].note)).toBe('日出');
+  expect(attempts).toBe(1);
 });

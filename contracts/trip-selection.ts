@@ -25,3 +25,29 @@ export function switchTrip<T extends Trip>(
     ...peopleForSwitch(state, tripId),
   };
 }
+
+type FreshTrip = Trip & { sourceId?: string; updatedAt: number };
+type QueueRecord = { type: string; entityId: string };
+
+// Use the newest state, not a snapshot captured before the trip editor or
+// AI request opened. A fresh ID cannot supersede another trip's pending work.
+export function insertTrip<T extends FreshTrip, Q extends QueueRecord>(
+  state: Parameters<typeof peopleForSwitch>[0] & { trips?: T[]; tripCurrency?: string; syncQueue?: Q[] },
+  trip: T,
+) {
+  const id = trip.id;
+  if (!id || state.trips?.some(t => t.id === id) || state.syncQueue?.some(q => q.type === 'trip' && q.entityId === id)) return null;
+  const selected = switchTrip({ ...state, trips: [...(state.trips || []), trip] }, id);
+  if (!selected) return null;
+  const now = trip.updatedAt;
+  const item = {
+    id: 'sync_' + id + '_' + now, type: 'trip', entityId: id, op: 'create',
+    status: 'queued', attempts: 0, createdAt: now, updatedAt: now,
+    payload: { tripId: id, sourceId: trip.sourceId || 'trip_' + id, updatedAt: now },
+  } as const;
+  return {
+    ...selected,
+    settingsUpdatedAt: now,
+    syncQueue: [...(state.syncQueue || []), item],
+  };
+}

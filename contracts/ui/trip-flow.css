@@ -1,0 +1,109 @@
+dialog.trip-flow {
+  --tf-paper: var(--journey-surface, var(--theme-surface, #fff));
+  --tf-ink: var(--journey-ink, var(--theme-text, #183a47));
+  --tf-soft: var(--journey-tint, var(--theme-bg, #f2f6f7));
+  --tf-rule: var(--journey-rule, var(--theme-border, #ccd8dc));
+  --tf-accent: var(--journey-accent, var(--theme-accent, #0f5563));
+  --tf-action: var(--journey-accent, #105965);
+  --tf-padding: clamp(15px, 5vw, 24px);
+  position: fixed; inset: 0; padding: 0; margin: auto;
+  width: min(32rem, calc(100% - 24px)); max-width: 100%;
+  max-height: calc(100vh - 52px);
+  max-height: calc(100dvh - 36px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  overflow: hidden; overscroll-behavior: contain;
+  background: var(--tf-paper); color: var(--tf-ink); border: 1px solid var(--tf-rule);
+  border-radius: 23px; box-shadow: 0 24px 80px rgb(3 27 35 / .28);
+  line-height: 1.5; font-size: 1rem;
+}
+dialog.trip-flow[open] { display: flex; flex-direction: column; }
+dialog.trip-flow::backdrop { background: rgb(7 23 32 / .55); backdrop-filter: blur(4px); }
+.trip-flow .tf-heading {
+  display: flex; flex: none; gap: 12px; align-items: center; padding: 17px var(--tf-padding) 15px;
+}
+.trip-flow .tf-heading > div { flex: 1; min-width: 0; }
+.trip-flow .tf-heading h2, .trip-flow .tf-body h3, .trip-flow p {
+  margin: 0; line-height: 1.45; color: inherit; overflow-wrap: anywhere;
+}
+.trip-flow .tf-heading h2 { font-size: 1.25rem; font-weight: 770; outline: none !important; }
+.trip-flow .tf-body h3 { font-size: 1.0625rem; font-weight: 720; }
+.trip-flow .tf-symbol {
+  display: grid; place-items: center; height: 44px; width: 44px; border-radius: 14px;
+  color: var(--tf-ink); background: color-mix(in srgb, var(--tf-accent) 13%, var(--tf-paper));
+}
+.trip-flow .tf-eyebrow {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+  font-size: .8125rem; font-weight: 640; margin-bottom: 1px;
+}
+.trip-flow .tf-progress { flex: none; height: 4px; margin-inline: var(--tf-padding); overflow: hidden; border-radius: 3px; background: var(--tf-rule); }
+.trip-flow .tf-progress > span { display: block; height: 100%; background: var(--tf-accent); border-radius: 3px; }
+.trip-flow .tf-body {
+  min-height: 0; overflow-y: auto; overflow-x: hidden; padding: var(--tf-padding);
+  display: flex; flex-direction: column; gap: 17px; overscroll-behavior: contain; scroll-padding-block: 16px;
+}
+.trip-flow .tf-body > * { flex: none; min-width: 0; }
+.trip-flow .tf-body > fieldset { display: grid; gap: 16px; padding: 0; margin: 0; border: none; }
+.trip-flow .tf-body label, .trip-flow .tf-field { display: grid; gap: 6px; min-width: 0; font-size: .9375rem; font-weight: 700; color: inherit; }
+.trip-flow small, .trip-flow p { font-size: .875rem; font-weight: 450; line-height: 1.55; color: inherit; }
+.trip-flow input:not([type="checkbox"],[type="radio"]), .trip-flow select, .trip-flow textarea {
+  color: var(--tf-ink); background: var(--tf-soft); min-height: 48px; border: 1px solid var(--tf-rule);
+  font: inherit; font-size: 1rem; font-weight: 500; border-radius: 12px; padding: 10px 12px;
+  min-width: 0; width: 100%; max-width: 100%; box-sizing: border-box; text-align: start;
+}
+.trip-flow input[type="date"] { appearance: none; display: block; }
+.trip-flow input[type="date"]::-webkit-date-and-time-value { text-align: start; }
+.trip-flow textarea { resize: vertical; min-height: 92px; }
+.trip-flow input::placeholder, .trip-flow textarea::placeholder { color: inherit; opacity: .73; }
+.trip-flow .tf-body :is(input, select, textarea):focus, .trip-flow :is(button, summary):focus-visible {
+  outline: 2px solid var(--tf-ink); outline-offset: 2px;
+}
+.trip-flow .tf-actions {
+  flex: none; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 10px; align-items: stretch;
+  padding: 14px var(--tf-padding) 17px; border-top: 1px solid var(--tf-rule);
+}
+.trip-flow button {
+  display: inline-flex; justify-content: center; align-items: center; gap: 6px;
+  min-width: 0; min-height: 44px; padding: 8px 12px; border-radius: 12px; cursor: pointer;
+  background: var(--tf-paper); border: 1px solid var(--tf-rule); color: inherit;
+  font-weight: 700; font-size: .9375rem; line-height: 1.3; overflow-wrap: anywhere;
+}
+.trip-flow .tf-close, .trip-flow .tf-square { width: 44px; flex: none; padding: 0; }
+.trip-flow .tf-close { border: none; margin-right: -8px; background: transparent; }
+.trip-flow .tf-actions button { min-height: 48px; }
+.trip-flow button.tf-primary { color: var(--journey-on-accent, white); background: var(--tf-action); border-color: var(--tf-action); }
+.trip-flow button.tf-text { background: transparent; border-color: transparent; padding-inline: 0; text-decoration: underline; text-underline-offset: .22em; }
+.trip-flow button:disabled { opacity: .55; cursor: not-allowed; }
+.trip-flow button:not(:disabled):active { filter: brightness(.91); }
+.trip-flow .tf-summary {
+  display: grid; gap: 5px; padding: 12px 14px; border-radius: 14px; background: var(--tf-soft);
+  border: 1px solid var(--tf-rule); font-size: .875rem; overflow-wrap: anywhere;
+}
+.trip-flow .tf-summary strong { font-size: 1rem; }
+.trip-flow .tf-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.trip-flow .tf-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.trip-flow .tf-body [role="alert"] {
+  font-weight: 650; font-size: .90625rem; padding: 10px 12px; border: 1px solid var(--tf-rule);
+  border-inline-start: 4px solid #dc7140; border-radius: 10px; color: var(--tf-ink);
+}
+@media (max-width: 540px) {
+  dialog.trip-flow {
+    margin: auto auto 0; width: 100%; border-bottom: 0; border-radius: 24px 24px 0 0;
+    max-height: calc(100dvh - max(16px, env(safe-area-inset-top, 0px)));
+  }
+  .trip-flow .tf-actions { padding-bottom: max(16px, env(safe-area-inset-bottom, 0px)); }
+}
+@media (max-height: 520px) {
+  dialog.trip-flow { --tf-padding: 14px; max-height: calc(100dvh - max(6px, env(safe-area-inset-top, 0px))); }
+  .trip-flow .tf-heading { padding-block: 5px; }
+  .trip-flow .tf-symbol { display: none; }
+  .trip-flow .tf-heading h2 { font-size: 1.0625rem; }
+  .trip-flow .tf-eyebrow { font-size: .75rem; }
+  .trip-flow .tf-actions { padding-block: 7px max(7px, env(safe-area-inset-bottom, 0px)); }
+  .trip-flow .tf-actions button { min-height: 44px; }
+}
+@media (max-height: 310px) {
+  dialog.trip-flow[open] { overflow-y: auto; }
+  .trip-flow .tf-body { flex: none; overflow: visible; }
+}
+.trip-flow .tf-wrap button[aria-pressed="true"] {
+  background: var(--tf-soft); border-color: currentColor; text-decoration: underline; text-underline-offset: .24em;
+}
