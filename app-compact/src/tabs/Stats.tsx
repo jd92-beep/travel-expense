@@ -25,7 +25,7 @@ type Model = ReturnType<typeof useTripBudget>;
 export function Stats({ state, setState, updateState, onReturnToItinerary, onRecord }: {
   state: AppState; setState?: Dispatch<SetStateAction<AppState>>;
   updateState: (patch: Partial<AppState>) => void; onTab?: (tab: any) => void;
-  onReturnToItinerary?: () => void; onRecord?: (row: Receipt) => void;
+  onReturnToItinerary?: () => void; onRecord?: (row: Receipt) => boolean;
 }) {
   const trip = activeTrip(state);
   const rows = useMemo(() => scopedReceiptsForTrip(state, trip).filter(isExpenseReceipt), [state, trip]);
@@ -205,7 +205,7 @@ export function Stats({ state, setState, updateState, onReturnToItinerary, onRec
       >
         <SettlementPlan key={trip.id} settlement={settlement} tripId={trip.id} today={today}
           toHkd={toHkd}
-          onRecord={trip.sharing?.role === 'viewer' ? undefined : onRecord}
+          onRecord={trip.archived || trip.sharing?.role === 'viewer' ? undefined : onRecord}
           avatar={person => <AvatarBadge person={person} size="sm" />}
           emptyState={<EmptyState title="暫時唔需要互相轉帳" description="所有共同支出與代付已經平衡。" />} />
       </DataPanel>

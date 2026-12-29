@@ -1,4 +1,5 @@
-import { appRatePatchFromSnapshot, fetchLiveCurrencySnapshot, loadCurrencySnapshot, perHkdForCurrency, usableSnapshot } from './currency';
+import { storedPerHkd } from '../../../contracts/ledger-currency';
+import { appRatePatchFromSnapshot, fetchLiveCurrencySnapshot, loadCurrencySnapshot, usableSnapshot } from './currency';
 import type { AppState } from './types';
 
 // Shared by Settings 匯率設定, the Scan rate sheet and the receipt editor so every surface
@@ -26,8 +27,9 @@ export function fixedRatePatch(state: AppState, code: string, rate: number): Par
 // The rate the user typed in Settings (or the Scan sheet) while fixed mode is confirmed.
 export function settingsFixedRate(state: AppState, code: string): number | undefined {
   if (state.rateMode !== 'fixed') return undefined;
-  const rate = perHkdForCurrency(state, code);
-  return Number.isFinite(rate) && rate > 0 ? rate : undefined;
+  const entry = state.rateTable?.[code];
+  if (entry?.source && entry.source !== 'manual') return undefined;
+  return storedPerHkd(state, code);
 }
 
 // Best known market rate without a network call: cached snapshot first, then live-mode state.

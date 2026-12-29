@@ -1,3 +1,4 @@
+import { useCaptureQueue } from '../../contracts/ui/useCaptureQueue';
 import { clearAccountSidecars, clearDeviceCopies, removeDeviceEntry } from '../../contracts/device-clearance';
 import { type ExitAction } from '../../contracts/account-exit';
 import { useAccountExit, type StartExit } from '../../contracts/ui/useAccountExit';
@@ -12,7 +13,7 @@ import { Shell } from './components/Shell';
 import { StorageNotice } from './components/StorageNotice';
 import { LoadingState, TabSkeleton } from './components/ui';
 import { Loader2 } from 'lucide-react';
-import { activeTrip, stampReceiptForTrip, stableSpotId } from './domain/trip/normalize';
+import { activeTrip, stableSpotId } from './domain/trip/normalize';
 import { applyItineraryEdit, bakeItineraryOverrides, getItinerary } from './lib/domain';
 import { hasCredentialBrokerSession, prepareGoogleAiSession, clearAccountAiData } from './lib/credentialBroker';
 import { canUseNotionMirror } from './lib/notionAccess';
@@ -125,27 +126,23 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
 }) {
   const isCloudSyncActive = hasSupabaseSession(effectiveSupabaseSession);
   const userEmail = effectiveSupabaseSession?.user?.email || null;
-  const { state, setState, updateState, upsertReceipt, deleteReceipt, resetLocal, flushPersist, setClearingDevice, isStorageReady, readFailed, retryLoad, saveProblem, retrySave } = useAppState(isCloudSyncActive, storageScope, userEmail);
+  const cloudAccountId = effectiveSupabaseSession?.user?.id || '';
+  const { state, setState, updateState, upsertReceipt, appendReceipts, deleteReceipt, resetLocal, flushPersist, setClearingDevice, isStorageReady, readFailed, retryLoad, saveProblem, retrySave } = useAppState(isCloudSyncActive, storageScope, userEmail, cloudAccountId);
 
   useEffect(() => {
     const session = supabaseAuth.session;
     if (session?.provider_token) void prepareGoogleAiSession({credentialBrokerUrl:state.credentialBrokerUrl}, session).catch(() => {});
   }, [supabaseAuth.session,state.credentialBrokerUrl]);
 
-  const [globalOcrBusy, setGlobalOcrBusy] = useState('');
-  const [batch, setBatch] = useState<Array<Receipt & { selected?: boolean }>>([]);
+  const { globalOcrBusy, batch, status: captureStatus, report, editing, original, closeEditor, setEditing, writable,
+    isCurrentTrip, acceptScanDraft, acceptScanBatch, acceptScanBusy, foreground } =
+    useCaptureQueue<Receipt>(storageScope, activeTrip(state), cloudAccountId);
   const [guideLatched, setGuideLatched] = useState(false);
   const [guideClosed, setGuideClosed] = useState(false);
   const [tripNotice, setTripNotice] = useState('');
   const [isNewTripWizardOpen, setIsNewTripWizardOpen] = useState(false);
   const bootSyncKeys = useRef(new Set<string>());
   const scanTripId = activeTrip(state).id;
-  const cloudAccountId = effectiveSupabaseSession?.user?.id || '';
-  const scanScopeRef = useRef({ storageScope, tripId: scanTripId });
-  if (scanScopeRef.current.storageScope !== storageScope || scanScopeRef.current.tripId !== scanTripId) {
-    scanScopeRef.current = { storageScope, tripId: scanTripId };
-  }
-  const scanScope = scanScopeRef.current;
 
   const handleSaveGuideTrip = (result: WelcomeGuideResult) => {
     const guide = prepareGuide(result);
@@ -190,30 +187,6 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
   const selectPlannerDate = (date: string) => setPlannerDay({ scope: storageScope, tripId: scanTripId, date });
   const [navigating, startTabTransition] = useTransition();
   const [direction, setDirection] = useState<number>(0);
-  const [foreground, setEditing] = useState<Receipt | 'calculator' | null | undefined>(undefined);
-  const [scanDrafts, setScanDrafts] = useState<Receipt[]>([]);
-  // A background result must never replace a manual draft, including a new (null) one.
-  const editing = foreground === 'calculator' ? null : foreground !== undefined ? foreground : scanDrafts[0];
-  const closeEditor = () => {
-    if (foreground !== undefined) setEditing(undefined);
-    else setScanDrafts(rows => rows.slice(1));
-  };
-  useLayoutEffect(() => {
-    setEditing(undefined);
-    setScanDrafts([]);
-    setBatch([]);
-    setGlobalOcrBusy('');
-  }, [scanScope]);
-  // Background extraction may finish after Scan unmounts, but never after leaving its trip.
-  const acceptScanDraft = useCallback((receipt: Receipt) => {
-    if (scanScopeRef.current === scanScope) setScanDrafts(rows => [...rows, receipt]);
-  }, [scanScope]);
-  const acceptScanBatch = useCallback((next: Parameters<typeof setBatch>[0]) => {
-    if (scanScopeRef.current === scanScope) setBatch(next);
-  }, [scanScope]);
-  const acceptScanBusy = useCallback((busy: string) => {
-    if (scanScopeRef.current === scanScope) setGlobalOcrBusy(busy);
-  }, [scanScope]);
   const bootSyncScheduledKey = useRef('');
   const bootSyncInitiated = useRef(false);
   const didHydrateTab = useRef(false);
@@ -402,13 +375,8 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
     else changeTab(next);
   };
 
-  const importReceipts = (receipts: Receipt[]) => {
-    if (scanScopeRef.current !== scanScope) return;
-    for (const receipt of receipts) {
-      upsertReceipt(stampReceiptForTrip(state, receipt));
-    }
-  };
-
+  const importReceipts = (rows: Receipt[]) => isCurrentTrip() && appendReceipts(rows);
+  const staleEntry = () => alert('呢筆紀錄、旅程或權限已變更，未有修改。請重新開啟最新紀錄。');
 
   const handleSyncRetry = useCallback(() => {
     syncEngine.retryFailedItems();
@@ -475,18 +443,23 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
               {safeTab === 'dashboard' && <Dashboard selectedDate={selectedPlannerDate} onSelectDate={selectPlannerDate} key={`${storageScope}:${scanTripId}`} state={state} setState={setState} updateState={updateState} onOpen={setEditing} onTab={changeTab} onPlanner={(view) => { setPlannerView(view); changeTab('timeline'); }} onManual={() => setEditing(null)} />}
               {safeTab === 'scan' && (
                 <Scan
-                  key={JSON.stringify([storageScope, scanTripId])}
+                  key={JSON.stringify([storageScope, scanTripId, writable])}
                   cloudAccountId={cloudAccountId}
                   state={state}
                   updateState={updateState}
                   onManual={calculate => setEditing(calculate ? 'calculator' : null)}
+                  onOpen={setEditing}
+                  writable={writable}
+                  covered={editing !== undefined}
                   onDraft={acceptScanDraft}
                   onImport={importReceipts}
                   onPull={syncEngine.pull}
                   cloudSyncAvailable={isCloudSyncActive}
                   processing={!!globalOcrBusy}
-                  isCurrentTrip={() => scanScopeRef.current === scanScope}
+                  isCurrentTrip={isCurrentTrip}
                   onBusyChange={acceptScanBusy}
+                  status={captureStatus}
+                  setStatus={report}
                   batch={batch}
                   setBatch={acceptScanBatch}
                 />
@@ -494,12 +467,12 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
               {safeTab === 'timeline' && <Timeline selectedDate={selectedPlannerDate} onSelectDate={selectPlannerDate} key={`${storageScope}:${scanTripId}`} state={state} setState={setState} scope={storageScope} plannerView={plannerView} onPlannerView={setPlannerView} onExpenses={openItineraryExpenses} />}
               {safeTab === 'history' && (
                 <History
+                  currentUserId={cloudAccountId}
                   state={state}
                   setState={setState}
                   onOpen={setEditing}
                   onConfirmPending={(receipt) => {
-                    const next = stampReceiptForTrip(state, { ...receipt, store: receipt.store.replace(/^⏳\s*/, ''), syncStatus: (isCloudSyncActive || canUseNotionMirror(state, false, userEmail)) ? 'queued' : 'local' });
-                    upsertReceipt(next);
+                    if (!upsertReceipt({ ...receipt, store: receipt.store.replace(/^⏳\s*/, '') }, receipt)) staleEntry();
                   }}
                   onFlushPersist={flushPersist}
                 />
@@ -516,28 +489,28 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
           key={editing?.id ?? 'new'}
           state={state}
           receipt={editing}
+          captureIssue={!original && editing?.source === 'react-ocr-manual' ? captureStatus : undefined}
           startInCalculator={foreground === 'calculator'}
           currentUserId={effectiveSupabaseSession?.user?.id || ''}
           onCancel={closeEditor}
           onSave={(receipt) => {
-            const stamped = stampReceiptForTrip(state, receipt);
-            upsertReceipt(stamped);
-            closeEditor();
+            if (isCurrentTrip() && upsertReceipt(receipt, original)) closeEditor();
+            else staleEntry();
           }}
-          onDelete={(receipt) => {
-            deleteReceipt(receipt);
-            closeEditor();
-          }}
+          onDelete={original ? receipt => {
+            if (isCurrentTrip() && deleteReceipt(receipt)) closeEditor();
+            else staleEntry();
+          } : undefined}
           onAddToItinerary={(receipt) => {
             const selectedTripId = activeTrip(state).id;
-            if (activeTrip(state).sharing?.role === 'viewer') return;
+            if (!isCurrentTrip()) return;
             if (!getItinerary(state).some((day) => day.date === receipt.date)) {
               alert('收據日期超出行程，請先調整日期。');
               return;
             }
             setState((prev) => {
               const trip = activeTrip(prev);
-              if (trip.id !== selectedTripId || trip.sharing?.role === 'viewer') return prev;
+              if (trip.id !== selectedTripId || trip.archived || trip.sharing?.role === 'viewer') return prev;
               const itinerary = (bakeItineraryOverrides(prev) || getItinerary(prev)).map((day) => ({ ...day, spots: [...day.spots] }));
               const target = itinerary.find((day) => day.date === receipt.date);
               if (!target) return prev;

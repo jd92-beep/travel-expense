@@ -1,3 +1,4 @@
+import { receiptEditable } from '../../../contracts/repayment';
 import { isVersionConflictError } from '../lib/changeJournal';
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { AlertTriangle, CalendarDays, Camera, ChevronRight, Mail, Search, SlidersHorizontal } from 'lucide-react';
@@ -136,6 +137,7 @@ function receiptHealthMarkers(
 }
 
 export function History({
+  currentUserId,
   state,
   setState,
   onOpen,
@@ -145,6 +147,7 @@ export function History({
   state: AppState;
   setState?: React.Dispatch<React.SetStateAction<AppState>>;
   onOpen: (receipt: Receipt) => void;
+  currentUserId?: string;
   onConfirmPending: (receipt: Receipt) => void;
   onFlushPersist?: () => void;
 }) {
@@ -387,7 +390,7 @@ export function History({
             <strong>待確認：{pending.length} 筆郵件收據</strong>
             <p>已匯入，等待確認以完成記帳</p>
           </div>
-          <button className="history-confirm-button" type="button" onClick={() => onConfirmPending(pending[0])}>
+          <button className="history-confirm-button" type="button" disabled={!receiptEditable(pending[0], trip, currentUserId)} onClick={() => onConfirmPending(pending[0])}>
             查看並確認
           </button>
         </section>

@@ -1,10 +1,12 @@
+import { capturedMoney, extractedRows } from '../../../contracts/receipt-batch';
 import type { TravelTask } from './credentialBroker';
 import { activeTrip, normalizeItinerary, normalizeTripIntelligence, tripFromLegacyState } from '../domain/trip/normalize';
 import { resolveTripContext, tripIntelligencePromptContract } from '../domain/trip/context';
 import { brokerAiJson } from './credentialBroker';
 import { DEFAULT_GOOGLE_BACKUP_MODEL, DEFAULT_TRIP_UPDATE_MODEL_ID, DEFAULT_SCAN_VOICE_MODEL_ID, AI_MODELS } from './constants';
 import type { AppState, CategoryId, ItineraryDay, PaymentId, Receipt, TripDraft, TripExtractionReport, TripIntelligence, TripProfile } from './types';
-import { compressPhoto, prepareForOCR } from './domain';
+import { prepareScan } from '../../../contracts/receipt-image';
+import { isCurrencyCode } from './currency';
 
 function slug(value: string): string {
   return String(value || '')
@@ -100,17 +102,6 @@ export function heuristicReceiptFromText(text: string, state: AppState): Receipt
     source: 'react-text',
     createdAt: Date.now(),
   };
-}
-
-export async function fileToBase64(file: File): Promise<{ base64: string; mime: string }> {
-  const dataUrl = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(reader.error || new Error('讀取圖片失敗'));
-    reader.readAsDataURL(file);
-  });
-  const [, meta = '', body = ''] = dataUrl.match(/^data:([^;]+);base64,(.*)$/) || [];
-  return { base64: body, mime: meta || file.type || 'image/jpeg' };
 }
 
 interface ModelAttempt {
@@ -543,9 +534,10 @@ async function callPreferredJson(
   prompt: TravelTask,
   kind: 'scan' | 'voice' | 'email' | 'trip',
   image?: { base64: string; mime: string },
+  isCurrent?: (id: string) => boolean,
 ) {
   const attempt = selectedModel(state, kind);
-  return brokerAiJson(state, attempt.provider, prompt, kind, image, attempt.model);
+  return withTimeout(brokerAiJson(state, attempt.provider, prompt, kind, image, attempt.model, isCurrent), kind === 'email' ? 60_000 : 45_000, attempt.label);
 }
 
 export async function testKimiConnection(state: AppState): Promise<string> {
@@ -560,21 +552,19 @@ export async function testGoogleBackupConnection(state: AppState): Promise<strin
   return requested + ' 個人模型連線正常';
 }
 
-export async function scanReceiptImage(file: File, state: AppState): Promise<Receipt> {
-  const image = await fileToBase64(file);
-  // Prepare for OCR (resize large image to avoid timeout and save token)
-  const imageForOCR = await prepareForOCR(image.base64, image.mime);
-
-  // Compress for local thumbnail storage (480px JPEG, ~30KB)
-  const photoThumb = await compressPhoto(image.base64, image.mime, 480);
-
-  const prompt: TravelTask = {task:'scan', range:state.tripDateRange};
-  const parsed = await callPreferredJson(state, prompt, 'scan', imageForOCR) as Partial<Receipt>;
+export async function scanReceiptImage(file: File, state: AppState, onPreview: (thumb: string) => void, isCurrentTrip: (id?: string) => boolean): Promise<Receipt> {
+  const { image, photoThumb } = await prepareScan(file, onPreview);
+  if (!isCurrentTrip()) throw new Error('旅程已切換，未有傳送相片。');
+  const prompt: TravelTask = { task: 'scan', range: state.tripDateRange };
+  const rows = extractedRows(await callPreferredJson(state, prompt, 'scan', image, isCurrentTrip));
+  if (rows.length !== 1) throw new Error('每張相只可包含一筆收據，請分開掃描。');
+  const parsed = rows[0] as Partial<Receipt>;
+  const money = capturedMoney(parsed.total, parsed.currency, isCurrencyCode);
   return {
     id: `scan_${Date.now()}_${Math.random().toString(16).slice(2)}`,
-    store: String(parsed.store || file.name.replace(/\.[^.]+$/, '') || '掃描收據'),
-    total: Number(parsed.total) || 0,
-    date: ymdFromText(String(parsed.date || ''), state.tripDateRange.start),
+    store: String(parsed.store || ''),
+    ...money,
+    date: /^\d{4}-\d{2}-\d{2}$/.test(String(parsed.date || '')) ? String(parsed.date) : '',
     time: String(parsed.time || ''),
     address: String(parsed.address || ''),
     bookingRef: String(parsed.bookingRef || ''),
@@ -591,27 +581,18 @@ export async function scanReceiptImage(file: File, state: AppState): Promise<Rec
 }
 
 
-export async function parseTextWithAi(text: string, state: AppState, source: string): Promise<Receipt[]> {
-  const prompt: TravelTask = {task:'receipts',source:text.slice(0,12000),range:state.tripDateRange};
-  let parsed: unknown;
-  try {
-    parsed = await callPreferredJson(state, prompt, source.includes('voice') ? 'voice' : 'email');
-  } catch (error) {
-    if (isQuotaOrRateLimitError(error)) throw error;
-    return [{
-      ...heuristicReceiptFromText(text, state),
-      source,
-      note: `${text.slice(0, 450)}\n\nAI fallback: ${error instanceof Error ? error.message : String(error)}`,
-    }];
-  }
-  const rows = Array.isArray(parsed) ? parsed : [parsed];
+export async function parseTextWithAi(text: string, state: AppState, source: string, isCurrentTrip?: (id?: string) => boolean): Promise<Receipt[]> {
+  if (text.length > 60000) throw new Error('每次最多 60,000 字，請分批核對。');
+  const prompt: TravelTask = { task: 'receipts', source: text, range: state.tripDateRange };
+  const parsed = await callPreferredJson(state, prompt, source.includes('voice') ? 'voice' : 'email', undefined, isCurrentTrip);
+  const rows = extractedRows(parsed);
   return rows.map((row, i) => {
     const r = row as Partial<Receipt>;
     return {
       id: `${source}_${Date.now()}_${i}_${Math.random().toString(16).slice(2)}`,
       store: String(r.store || '文字匯入'),
-      total: Number(r.total) || 0,
-      date: ymdFromText(String(r.date || ''), state.tripDateRange.start),
+      ...capturedMoney(r.total, r.currency, isCurrencyCode),
+      date: /^\d{4}-\d{2}-\d{2}$/.test(String(r.date || '')) ? String(r.date) : '',
       time: String(r.time || ''),
       address: String(r.address || ''),
       bookingRef: String(r.bookingRef || ''),

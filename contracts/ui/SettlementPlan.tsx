@@ -11,7 +11,7 @@ type Member = { id: string; name: string };
 // existing trip-aware receipt journal; this component has no network client.
 export function SettlementPlan<P extends Member>({ settlement, tripId, today, toHkd, avatar, emptyState, onRecord }: {
   settlement: LedgerSettlement<P>; tripId: string; today: string; toHkd: (amount: number) => number;
-  avatar: (p: P) => ReactNode; emptyState: ReactNode; onRecord?: (row: PaymentRecord) => void;
+  avatar: (p: P) => ReactNode; emptyState: ReactNode; onRecord?: (row: PaymentRecord) => boolean;
 }) {
   const [selected, setSelected] = useState('');
   const showProblems = settlement.problems.length > 0;
@@ -59,7 +59,12 @@ export function SettlementPlan<P extends Member>({ settlement, tripId, today, to
               {onRecord && (selected === key ? (
                 <RepaymentForm tripId={tripId} transfer={t} currency={settlement.currency} today={today}
                   onCancel={() => setSelected('')}
-                  onRecord={row => { setSelected(''); setCopyResult(undefined); onRecord(row); }} />
+                  onRecord={row => {
+                    if (!onRecord(row)) return false;
+                    setSelected('');
+                    setCopyResult(undefined);
+                    return true;
+                  }} />
               ) : (
                 <button type="button" className="secondary repayment-start"
                   aria-label={'記錄已還款：' + t.from.name + ' → ' + t.to.name}

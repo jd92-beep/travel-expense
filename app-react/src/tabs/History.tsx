@@ -1,3 +1,4 @@
+import { receiptEditable } from '../../../contracts/repayment';
 import { switchTrip } from '../../../contracts/trip-selection';
 import { useMemo, useState } from 'react';
 import { ChevronDown, RefreshCw, Search, X } from 'lucide-react';
@@ -13,6 +14,7 @@ import { ReceiptRow } from './Dashboard';
 import { ReceiptPhotoModal } from '../components/ReceiptPhotoModal';
 
 export function History({
+  currentUserId,
   state,
   setState,
   updateState,
@@ -29,6 +31,7 @@ export function History({
   onImport: (receipts: Receipt[]) => void;
   onHydrate?: (receipts: Receipt[], trips: TripProfile[]) => void;
   onOpen: (receipt: Receipt) => void;
+  currentUserId?: string;
   onConfirmPending: (receipt: Receipt) => void;
   onPull?: () => Promise<void>;
   cloudSyncAvailable?: boolean;
@@ -222,7 +225,7 @@ export function History({
           {pending.map((r) => (
             <div className="pending-row" key={r.id}>
               <span>{r.store.replace(/^⏳\s*/, '')}</span>
-              <button className="secondary" type="button" onClick={() => onConfirmPending(r)}>確認</button>
+              <button className="secondary" type="button" disabled={!receiptEditable(r, trip, currentUserId)} onClick={() => onConfirmPending(r)}>確認</button>
             </div>
           ))}
         </div>

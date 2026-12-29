@@ -144,8 +144,8 @@ test('Scan tab manual, voice, email, currency, and cleanup flows', async ({ page
   await page.getByRole('button', { name: '取消' }).click();
 
   await page.getByRole('button', { name: 'Email' }).click();
-  await page.getByRole('button', { name: '複製 Gmail' }).click();
-  await expect(page.getByText('ftjdfr+expense@gmail.com')).toBeVisible();
+  await expect(page.getByRole('button', { name: '複製 Gmail' })).toHaveCount(0);
+  await expect(page.getByText(/不讀取共享信箱/)).toBeVisible();
   await page.locator('#scan-email-image-input').setInputFiles({
     name: 'broken-email-screenshot.jpg',
     mimeType: 'image/jpeg',
@@ -154,14 +154,15 @@ test('Scan tab manual, voice, email, currency, and cleanup flows', async ({ page
   await expect(page.getByRole('heading', { name: '批次確認' })).toBeVisible();
   await expect(page.getByLabel('Batch recovery summary')).toContainText('1 需補資料');
   await page.getByRole('button', { name: '只選完成' }).click();
-  await expect(page.getByRole('button', { name: /全部儲存/ })).toContainText('(0)');
+  await expect(page.getByRole('button', { name: /全部儲存|儲存已選/ })).toContainText('(0)');
   await page.getByRole('button', { name: '取消' }).click();
+  await page.getByRole('button', { name: '放棄 1 筆' }).click();
   await page.getByPlaceholder('貼上預訂確認信').fill('2026-05-08 at M5 Email Lunch 888 yen booking REF55555');
   await page.getByRole('button', { name: '解析文字' }).click();
   await expect(page.getByRole('heading', { name: '批次確認' })).toBeVisible();
   await expect(page.getByLabel('Batch recovery summary')).toContainText('1 已選');
   await expect(page.getByLabel('Batch recovery summary')).toContainText('0 需補資料');
-  await page.getByRole('button', { name: /全部儲存/ }).click();
+  await page.getByRole('button', { name: /全部儲存|儲存已選/ }).click();
   await expect(page.getByText('已儲存 1 筆 email 待確認紀錄。')).toBeVisible();
 
   await page.getByRole('button', { name: '匯率' }).click();
@@ -216,3 +217,5 @@ test('Scan tab manual, voice, email, currency, and cleanup flows', async ({ page
   await expect(page.getByText('M5 Email')).toBeHidden();
   expect(consoleMessages.filter((message) => message.includes('Session invalid') || (message.includes('[AI Routing]') && message.includes('嘗試失敗')))).toHaveLength(0);
 });
+
+require('../../scripts/receipt-batch-smoke.cjs').receiptBatch(test, expect, APP_ORIGIN + '/travel-expense/compact/', 'compact');

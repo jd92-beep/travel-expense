@@ -22,22 +22,41 @@ async function hydrate(page, account) {
   await expect.poll(() => page.evaluate(() => window.api.isStorageReady)).toBe(true);
 }
 const receipt = { id: 'r1', sourceId: 'source1', tripId: 't1', store: 'original', total: 1, date: '2026-10-03', category: 'food', payment: 'cash', updatedAt: 10, version: 1 };
+const trip = { id: 't1', name: 'Current trip', currencies: ['JPY'], timezones: ['Asia/Tokyo'], itinerary: [], active: true, version: 1 };
 async function queueReceipt(page) {
-  await page.evaluate(receipt => window.api.setState(s => ({ ...s, receipts: [receipt], syncQueue: [{ id: 'q1', type: 'receipt', entityId: 'r1', op: 'upsert', status: 'queued', attempts: 0, createdAt: 10, updatedAt: 10, payload: { updatedAt: 10 } }] })), receipt);
+  await page.evaluate(({ receipt, trip }) => window.api.setState(s => ({ ...s, trips: [trip], activeTripId: trip.id, receipts: [receipt], syncQueue: [{ id: 'q1', type: 'receipt', entityId: 'r1', op: 'upsert', status: 'queued', attempts: 0, createdAt: 10, updatedAt: 10, payload: { updatedAt: 10 } }] })), { receipt, trip });
   await expect.poll(() => page.evaluate(() => window.api.state.receipts.length)).toBe(1);
   await page.evaluate(() => { window.pushDone = window.api.push(); });
   await expect.poll(() => page.evaluate(() => window.calls.length)).toBe(1);
 }
 test('StrictMode hydration preserves edits and deletions, then rejects an old account setter', async ({ page }) => {
   await boot(page);
-  await page.evaluate(receipt => { window.oldSet = window.api.setState; window.api.setState(s => ({ ...s, budget: 321 })); window.api.deleteReceipt(receipt); }, receipt);
-  await page.evaluate(receipt => window.hydrates.forEach(x => x.resolve({ ...window.seed('A'), receipts: [receipt], budget: 999 })), receipt);
+  // A deletion is only valid for a row present in the selected trip. Seed a
+  // real editable snapshot before the delayed storage response.
+  await page.evaluate(({ receipt, trip }) => {
+    window.oldSet = window.api.setState;
+    window.api.setState(s => ({ ...s, trips: [trip], activeTripId: trip.id, receipts: [receipt], budget: 321 }));
+  }, { receipt, trip });
+  await expect.poll(() => page.evaluate(() => window.api.state.receipts.length)).toBe(1);
+  expect(await page.evaluate(receipt => window.api.deleteReceipt(receipt), receipt)).toBe(true);
+  await page.evaluate(({ receipt, trip }) => window.hydrates.forEach(x => x.resolve({ ...window.seed('A'), trips: [trip], activeTripId: trip.id, receipts: [receipt], budget: 999 })), { receipt, trip });
+  await expect.poll(() => page.evaluate(() => window.api.isStorageReady)).toBe(true);
   await expect.poll(() => page.evaluate(() => ({ budget: window.api.state.budget, count: window.api.state.receipts.length }))).toEqual({ budget: 321, count: 0 });
   await page.evaluate(() => window.api.switchAccount('B'));
   await expect.poll(() => page.evaluate(() => window.api.account)).toBe('B');
   await page.evaluate(() => window.oldSet(s => ({ ...s, budget: 777 })));
   await hydrate(page, 'B');
   expect(await page.evaluate(() => window.views.filter(x => x.account === 'B').every(x => x.budget === 200))).toBe(true);
+});
+test('unseen or wrong-trip rows cannot be tombstoned during a late hydrate', async ({ page }) => {
+  await boot(page);
+  expect(await page.evaluate(receipt => window.api.deleteReceipt(receipt), receipt)).toBe(false);
+  await page.evaluate(({ receipt, trip }) => window.hydrates.forEach(x => x.resolve({ ...window.seed('A'),
+    trips: [trip, { ...trip, id: 't2', active: false }], activeTripId: 't2', receipts: [receipt] })), { receipt, trip });
+  await expect.poll(() => page.evaluate(() => window.api.isStorageReady)).toBe(true);
+  expect(await page.evaluate(() => window.api.deleteReceipt(window.api.state.receipts[0]))).toBe(false);
+  expect(await page.evaluate(() => [window.api.state.receipts.length, window.api.state.syncQueue.length,
+    Object.keys(window.api.state.receiptTombstones || {}).length])).toEqual([1, 0, 0]);
 });
 test('a late A push cannot settle into B or a fresh A mount', async ({ page }) => {
   await boot(page); await hydrate(page, 'A'); await queueReceipt(page);

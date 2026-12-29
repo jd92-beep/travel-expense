@@ -1,3 +1,4 @@
+import { perHkdForCurrency } from '../../../contracts/ledger-currency';
 import type { AppState } from './types';
 
 export const SUPPORTED_CURRENCIES = ['JPY', 'HKD', 'USD', 'KRW', 'TWD', 'CNY', 'EUR', 'GBP', 'AUD', 'SGD', 'THB', 'MYR', 'VND', 'CAD', 'NZD', 'CHF', 'PHP'] as const;
@@ -22,10 +23,6 @@ interface FetchCurrencyOptions {
 
 const CACHE_KEY = 'boss-japan-tracker:react-currency';
 const MAX_AGE = 60 * 60 * 1000; // 1 hour cache
-
-function jpyPerHkd(state: AppState): number {
-  return Math.max(0.1, Number(state.rate) || 20.36);
-}
 
 export function isCurrencyCode(value: string): value is CurrencyCode {
   return (SUPPORTED_CURRENCIES as readonly string[]).includes(value);
@@ -121,7 +118,7 @@ export function usableSnapshot(snapshot: CurrencySnapshot | null): CurrencySnaps
 export function convertAmount(amount: number, from: string, to: string, state: AppState, snapshot: CurrencySnapshot | null): number | null {
   const n = Number(amount) || 0;
   if (from === to) return n;
-  const rate = jpyPerHkd(state);
+  const rate = perHkdForCurrency(state, 'JPY');
   if (from === 'JPY' && to === 'HKD') return n / rate;
   if (from === 'HKD' && to === 'JPY') return n * rate;
   const rates = usableSnapshot(snapshot)?.rates;

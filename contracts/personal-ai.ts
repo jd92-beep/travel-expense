@@ -25,6 +25,8 @@ export function aiSessionScope(session: Session | null) {
     return {prefix: devicePrefix(claims.iss,session.user.id), sessionId: claims.session_id as string};
   } catch { return null; }
 }
+// Invalidate delayed grant/key writes as soon as device erasure starts.
+const deviceRevisions = new Map<string, number>();
 export function clearAccountAiData(session: Session) {
   // Device erasure also works when this account most recently signed in with email.
   let claims;
@@ -32,6 +34,7 @@ export function clearAccountAiData(session: Session) {
   catch { return; }
   if (claims?.sub !== session.user.id || typeof claims.iss !== 'string' || !claims.iss) return;
   const prefix = devicePrefix(claims.iss, session.user.id);
+  deviceRevisions.set(prefix, (deviceRevisions.get(prefix) || 0) + 1);
   let incomplete = false;
   for (const key of Object.keys(localStorage)) if (key.startsWith(prefix)) {
     try {
@@ -62,6 +65,15 @@ export function createPersonalAiClient<TSession extends Session>(
       headers: { 'Content-Type':'application/json', ['X-Supabase-Auth']:'Bearer ' + session.access_token }, body:JSON.stringify(body) });
     return parseBrokerResponse<T>(result);
   }
+  function sameLogin(session: TSession) {
+    const initial = aiSessionScope(session)!;
+    const revision = deviceRevisions.get(initial.prefix);
+    return async () => {
+      const now = aiSessionScope(await currentAiSession());
+      if (!now || initial.prefix !== now.prefix || initial.sessionId !== now.sessionId
+          || revision !== deviceRevisions.get(initial.prefix)) throw new Error('登入已變更，請再試。');
+    };
+  }
   const pendingGrants = new Map<string, Promise<Envelope>>();
   async function prepareGoogleAiSession(state: BrokerTarget, session: TSession) {
     const scope = aiSessionScope(session);
@@ -78,8 +90,10 @@ export function createPersonalAiClient<TSession extends Session>(
     const requestId = key + scope.sessionId;
     const pending = pendingGrants.get(requestId);
     if (pending) return pending;
+    const check = sameLogin(session);
     const request = personalPost<{grant:Envelope}>(state, '/ai/google-session', session, {providerToken:session.provider_token})
-      .then(result => {
+      .then(async result => {
+        await check();
         const grant = envelopeFrom(result.grant);
         localStorage.setItem(key, JSON.stringify({id:scope.sessionId, grant}));
         return grant;
@@ -102,18 +116,28 @@ export function createPersonalAiClient<TSession extends Session>(
   }
   async function savePersonalKey(state: BrokerTarget, expectedId: string, provider: AiProvider, key: string) {
     const session = await requireAiSession(expectedId);
+    const check = sameLogin(session);
     const grant = await prepareGoogleAiSession(state,session);
+    await check();
     const result = await personalPost<{envelope:Envelope}>(state,'/ai/key/seal',session,{provider,key,grant});
-    await requireAiSession(expectedId);
+    await check();
     localStorage.setItem(aiSessionScope(session)!.prefix + provider,JSON.stringify(envelopeFrom(result.envelope)));
   }
-  async function personalTask<T>(state: BrokerTarget, path: string, provider: AiProvider, body: object) {
+  async function personalTask<T>(state: BrokerTarget, path: string, provider: AiProvider, body: object,
+    isCurrent?: (userId: string) => boolean) {
     const session = await requireAiSession();
+    const check = sameLogin(session);
+    const checkScope = () => {
+      if (isCurrent && !isCurrent(session.user.id)) throw new Error('旅程已切換，未有傳送收據。');
+    };
+    checkScope();
     const stored = localStorage.getItem(aiSessionScope(session)!.prefix + provider);
     if (!stored) throw new Error('請到設定加入你嘅 ' + provider + ' 個人 API key。');
     const grant = await prepareGoogleAiSession(state,session);
+    await check();
+    checkScope();
     const result = await personalPost<T>(state,path,session,{...body,grant,envelope:envelopeFrom(JSON.parse(stored))});
-    await requireAiSession(session.user.id);
+    await check();
     return result;
   }
   function generateTripPostcard(state: BrokerTarget, tripId: string, date: string) {

@@ -415,6 +415,7 @@ export async function brokerAiJson(
   kind: 'scan' | 'voice' | 'email' | 'trip' | 'test',
   image?: { base64: string; mime: string },
   model?: string,
+  isCurrent?: (userId: string) => boolean,
 ): Promise<unknown> {
   const data = await personalTask<{ ok: boolean; data: unknown }>(state, `/${provider}/json`, provider, {
     input,
@@ -422,7 +423,7 @@ export async function brokerAiJson(
     outputLanguage: state.aiTranslationLanguage || 'yue-HK',
     image,
     model: model || (provider === 'kimi' ? 'kimi-code' : provider === 'mimo' ? 'mimo-v2.5' : provider === 'volcano' ? 'doubao-seed-2.0-lite' : state.googleBackupModel),
-  });
+  }, isCurrent);
   return data.data;
 }
 

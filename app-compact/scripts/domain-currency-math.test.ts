@@ -13,6 +13,7 @@ import {
 } from '../src/lib/domain.ts';
 import { amountToHkd, formatReceiptAmount, hkdToCurrency, perHkdForCurrency, receiptForeign, receiptHkd } from '../src/lib/currency.ts';
 import { migrateAppState, stampReceiptForTrip } from '../src/domain/trip/normalize.ts';
+import { settingsFixedRate } from '../src/lib/rateMode.ts';
 import type { AppState, Receipt } from '../src/lib/types.ts';
 
 const baseState = {
@@ -108,6 +109,24 @@ assert.equal(krwHkd, 1000);
 assert.equal(getReceiptTripAmount(krw, baseState, 'JPY'), Math.round(hkdToCurrency(1000, 'JPY', baseState)));
 
 // --- missing rate: perHkdForCurrency must not 1:1 a missing exotic as HKD when fallback exists ---
+const usdLedger: AppState = {
+  ...baseState, tripCurrency: 'USD', rateMode: 'fixed', rate: 0.13,
+  rateTable: { USD: { currency: 'USD', perHkd: 0.13, source: 'manual', fetchedAt: 1000 } },
+};
+assert.equal(perHkdForCurrency(usdLedger, 'USD'), 0.13);
+assert.equal(perHkdForCurrency(usdLedger, 'jpy'), 20.36);
+assert.equal(settingsFixedRate(usdLedger, 'JPY'), undefined, 'an offline reference is not a confirmed rate');
+assert.equal(settingsFixedRate(usdLedger, 'EUR'), undefined);
+assert.equal(settingsFixedRate(usdLedger, 'USD'), 0.13);
+assert.equal(stampReceiptForTrip(usdLedger, receipt({ total: 300, currency: 'JPY' })).hkdAmount, 14.73);
+assert.equal(stampReceiptForTrip(usdLedger, receipt({ total: 300, currency: 'JPY', exchangeRate: 15, hkdAmount: 20 })).hkdAmount, 20);
+assert.equal(perHkdForCurrency({ ...usdLedger, rate: 19 }, 'JPY'), 19, 'an independent historical JPY scalar remains valid');
+assert.equal(perHkdForCurrency({ ...usdLedger, rateTable: {
+  ...usdLedger.rateTable, JPY: { currency: 'JPY', perHkd: 0.13, source: 'manual', fetchedAt: 1001 },
+} }, 'JPY'), 0.13, 'an explicit JPY rate wins even if equal to another currency');
+assert.equal(perHkdForCurrency({ ...usdLedger, rateTable: {
+  ...usdLedger.rateTable, JPY: usdLedger.rateTable!.USD,
+} }, 'JPY'), 20.36, 'a mismatched currency tag does not override the reference rate');
 assert.equal(perHkdForCurrency(baseState, 'KRW'), 175);
 assert.equal(amountToHkd(175000, 'KRW', baseState), 1000);
 assert.equal(hkdToCurrency(1000, 'KRW', baseState), 175000);

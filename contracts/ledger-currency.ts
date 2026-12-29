@@ -2,7 +2,7 @@
 import { calculatorResult } from './calculator';
 import { currencyDigits } from './ledger-money';
 
-type ExchangeState = { rate: number; rateTable?: Record<string, { perHkd: number }> };
+type ExchangeState = { rate: number; rateTable?: Record<string, { perHkd: number; source?: string; currency?: string }> };
 type ReceiptMoney = { total: number; currency?: string; exchangeRate?: number; exchangeRatePinned?: boolean; hkdAmount?: number };
 
 export const FALLBACK_PER_HKD: Record<string, number> = {
@@ -43,18 +43,28 @@ export const FALLBACK_PER_HKD: Record<string, number> = {
   EGP: 6.3,
 };
 
-function jpyPerHkd(state: ExchangeState): number {
-  const rate = Number(state.rate);
-  return Number.isFinite(rate) && rate > 0 ? rate : 20.36;
+// Do not label an offline reference rate as one the traveller has set.
+// Older ledgers have an untagged JPY scalar. Some snapshots repeat a named
+// manual foreign quote there instead. A named JPY quote always takes priority,
+// and existing per-receipt snapshots are independent of this lookup.
+export function storedPerHkd(state: ExchangeState, currency: string): number | undefined {
+  const code = String(currency || 'JPY').toUpperCase();
+  if (code === 'HKD') return 1;
+  const entry = state.rateTable?.[code];
+  if (entry?.currency && String(entry.currency).toUpperCase() !== code) return undefined;
+  const explicit = Number(entry?.perHkd);
+  if (Number.isFinite(explicit) && explicit > 0 && Number.isFinite(1 / explicit)) return explicit;
+  if (code !== 'JPY') return undefined;
+  const legacy = Number(state.rate);
+  if (!Number.isFinite(legacy) || legacy <= 0 || !Number.isFinite(1 / legacy)) return undefined;
+  if (state.rateTable && Object.entries(state.rateTable).some(([name, quote]) =>
+    name !== 'JPY' && name !== 'HKD' && quote?.source === 'manual' && Number(quote.perHkd) === legacy)) return undefined;
+  return legacy;
 }
 
 export function perHkdForCurrency(state: ExchangeState, currency = 'JPY'): number {
   const code = String(currency || 'JPY').toUpperCase();
-  if (code === 'HKD') return 1;
-  const explicit = Number(state.rateTable?.[code]?.perHkd);
-  if (Number.isFinite(explicit) && explicit > 0) return explicit;
-  if (code === 'JPY') return jpyPerHkd(state);
-  return FALLBACK_PER_HKD[code] || 1;
+  return storedPerHkd(state, code) ?? (FALLBACK_PER_HKD[code] || 1);
 }
 
 // Use the keypad's exact decimal arithmetic even on half-cent boundaries. Tiny rates
@@ -66,8 +76,7 @@ function decimalOperand(value: number) {
 
 export function knownRate(state: ExchangeState, currency: string): boolean {
   const code = currency.toUpperCase();
-  const explicit = Number(state.rateTable?.[code]?.perHkd);
-  return (Number.isFinite(explicit) && explicit > 0) || Object.prototype.hasOwnProperty.call(FALLBACK_PER_HKD, code);
+  return storedPerHkd(state, code) != null || Object.prototype.hasOwnProperty.call(FALLBACK_PER_HKD, code);
 }
 
 // One final rounding at the target currency's precision, not a rounded

@@ -594,22 +594,6 @@ export function Settings({
     }
   }
 
-  async function copyShortcutUrl() {
-    const url = `shortcuts://run-shortcut?name=${encodeURIComponent('Travel Expense Email')}&input=${encodeURIComponent('ftjdfr+expense@gmail.com')}`;
-    await copyPublicShortcutText(url, '已複製 Shortcut URL 範本');
-  }
-
-  async function copyPublicShortcutText(text: string, ok: string) {
-    try {
-      if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
-      await navigator.clipboard.writeText(text);
-      setStatus(ok);
-    } catch {
-      // These are static public Shortcut templates, never invitation links.
-      setStatus(text);
-    }
-  }
-
   async function importBackup(file?: File) {
     if (!file) return;
     const request = ++backupRequest.current;
@@ -1197,19 +1181,9 @@ export function Settings({
       </AccordionCard>
 
       <AccordionCard id="settings-email" title="Email / Shortcut" icon={<Copy />}>
-        <p className="muted">
-          {cloudSyncAvailable
-            ? 'Public Supabase mode 不使用共享 Gmail inbox。請喺 Scan 貼上 email 文字或截圖；如已連接個人 Notion，可拉取你自己 notebook 入面嘅待確認紀錄。'
-            : 'Forward email 去 ftjdfr+expense@gmail.com；或者用 Shortcut URL 將文字送入同一流程。'}
-        </p>
+        <p className="muted">Public Supabase mode 不使用共享 Gmail inbox。請到記帳貼上已刪去私人資料嘅預訂文字，或上載截圖。</p>
         <div className="action-row wrap">
           <button className="secondary" type="button" disabled={!!busy} onClick={() => void pullPendingEmail()}><Download size={18} /> Pull pending email</button>
-          {!cloudSyncAvailable && (
-            <>
-              <button className="secondary" type="button" onClick={copyShortcutUrl}><Copy size={18} /> 複製 Shortcut URL</button>
-              <button className="secondary" type="button" onClick={() => copyPublicShortcutText('ftjdfr+expense@gmail.com', '已複製 Gmail 地址')}><Copy size={18} /> 複製 Gmail</button>
-            </>
-          )}
         </div>
       </AccordionCard>
 

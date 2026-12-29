@@ -221,8 +221,9 @@ test('AI routing stops provider fallback when broker quota is exceeded', async (
     ),
   });
   await expect(page.getByText('編輯紀錄')).toBeVisible();
-  await expect(page.getByLabel('店名 / 項目')).toHaveValue('quota-receipt');
-  await expect(page.getByLabel('備註')).toHaveValue(/Supabase AI daily quota exceeded/);
+  await expect(page.getByLabel('店名 / 項目')).toHaveValue('');
+  await expect(page.getByLabel('備註')).toHaveValue('');
+  await expect(page.getByRole('dialog').getByRole('status').filter({ hasText: /daily quota exceeded/i })).toBeVisible();
 
   expect(calls).toEqual([
     expect.objectContaining({ provider: 'google', kind: 'scan', model: 'gemma-4-31b-it' }),

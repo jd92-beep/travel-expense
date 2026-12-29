@@ -1,10 +1,18 @@
-import { Camera, CheckCircle2, Mail, Mic, RefreshCw, Repeat2 } from 'lucide-react';
+import { Camera, CheckCircle2, Mic, RefreshCw, Repeat2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties } from 'react';
 import { ActionRippleButton, GlassCard, Reveal, StatefulActionButton, StatusPill, Toast } from '../components/ui';
 import { ShimmerButton } from '../components/ui/shimmer-button';
-import { heuristicReceiptFromText, isQuotaOrRateLimitError, parseTextWithAi, scanReceiptImage } from '../lib/ai';
+import { isQuotaOrRateLimitError, parseTextWithAi, scanReceiptImage } from '../lib/ai';
 import { convertAmount, fetchLiveCurrencySnapshot, loadCurrencySnapshot, SUPPORTED_CURRENCIES, type CurrencySnapshot } from '../lib/currency';
-import { compressPhoto } from '../lib/domain';
+import { CATEGORIES } from '../lib/constants';
+import { opaqueId } from '../../../contracts/trip-draft';
+import { perHkdForCurrency } from '../../../contracts/ledger-currency';
+import { ReviewBatch, QuickLines } from '../../../contracts/ui/ReviewBatch';
+import { useReceiptCapture } from '../../../contracts/ui/useReceiptCapture';
+import type { ReviewRow } from '../../../contracts/receipt-batch';
+import { getItinerary, getPersons, receiptCurrencyForDate, todayForReceipts } from '../lib/domain';
+import { activeTrip } from '../domain/trip/normalize';
+import { redactedError } from '../lib/credentialBroker';
 import type { AppState, Receipt } from '../lib/types';
 import scanMasterpieceSuite from '../assets/scan/scan-masterpiece-suite.png';
 import travelAiAtlas from '../assets/atmosphere/travel-ai-atlas.webp';
@@ -16,18 +24,16 @@ const EMAIL_IMAGE_INPUT_ID = 'scan-email-image-input';
 const scanSuiteStyle = { backgroundImage: `url(${scanMasterpieceSuite})` };
 const travelAtlasStyle = { '--travel-ai-atlas': `url(${travelAiAtlas})` } as CSSProperties;
 
-function safeFileStem(file: File): string {
-  return file.name
-    .replace(/\.[^.]+$/, '')
-    .replace(/[<>&"'`]/g, '')
-    .replace(/[\u0000-\u001F\u007F]/g, '')
-    .trim()
-    .slice(0, 120) || '掃描收據';
-}
-
 export function Scan({
   onManual,
   onDraft,
+  onOpen,
+  covered,
+  writable,
+  processing,
+  isCurrentTrip,
+  status,
+  setStatus,
   onImport,
   onPull,
   cloudSyncAvailable = false,
@@ -38,13 +44,20 @@ export function Scan({
 }: {
   onManual: () => void;
   onDraft: (receipt: Receipt) => void;
-  onImport: (receipts: Receipt[]) => void;
+  onImport: (receipts: Receipt[]) => boolean;
+  onOpen: (receipt: Receipt) => void;
+  covered: boolean;
+  writable: boolean;
+  processing: boolean;
+  isCurrentTrip: (id?: string) => boolean;
+  status: string;
+  setStatus: (message: string) => void;
   onPull?: () => Promise<void>;
   cloudSyncAvailable?: boolean;
   state: AppState;
   onBusyChange?: (busy: string) => void;
-  batch: Array<Receipt & { selected?: boolean }>;
-  setBatch: React.Dispatch<React.SetStateAction<Array<Receipt & { selected?: boolean }>>>;
+  batch: ReviewRow<Receipt>[];
+  setBatch: React.Dispatch<React.SetStateAction<ReviewRow<Receipt>[]>>;
 }) {
   const cameraRef = useRef<HTMLInputElement | null>(null);
   const galleryRef = useRef<HTMLInputElement | null>(null);
@@ -57,20 +70,21 @@ export function Scan({
     onBusyChange?.(val);
   }, [onBusyChange]);
 
-  const [status, setStatus] = useState('');
   const [voiceText, setVoiceText] = useState('');
   const [emailText, setEmailText] = useState('');
 
-  const [savingBatch, setSavingBatch] = useState(false);
   const [mode, setMode] = useState<ScanMode>('scan');
-  const [inputKey, setInputKey] = useState(0);
-  const [lastScanFile, setLastScanFile] = useState<File | null>(null);
+  const trip = activeTrip(state);
+  const itinerary = useMemo(() => getItinerary(state), [state]);
+  const today = todayForReceipts(state, itinerary);
+  const [isListening, setIsListening] = useState(false);
+  const occupied = !writable || processing || !!busy || batch.length > 0;
   const [lastDraft, setLastDraft] = useState<Receipt | null>(null);
   const [from, setFrom] = useState('JPY');
   const [to, setTo] = useState('HKD');
   const [amount, setAmount] = useState('1000');
   const [fx, setFx] = useState<CurrencySnapshot | null>(() => loadCurrencySnapshot());
-  const rate = Math.max(0.1, Number(state.rate) || 20.36);
+  const rate = perHkdForCurrency(state, 'JPY');
 
   useEffect(() => {
     mountedRef.current = true;
@@ -85,11 +99,6 @@ export function Scan({
     };
   }, []);
 
-  useEffect(() => {
-    document.documentElement.classList.toggle('modal-open', batch.length > 0);
-    return () => document.documentElement.classList.remove('modal-open');
-  }, [batch.length]);
-
   const converted = useMemo(() => {
     const n = Number(amount) || 0;
     return convertAmount(n, from, to, state, fx);
@@ -100,53 +109,25 @@ export function Scan({
     onDraft(receipt);
   }, [onDraft]);
 
-  const handleImage = useCallback(async (file?: File, retry = false) => {
-    if (!file) {
-      if (mountedRef.current) setStatus('未收到圖片。相機無彈出時，請試相簿或手動記一筆。');
-      return;
-    }
-    if (file.size > 5_000_000) {
-      if (mountedRef.current) setStatus('圖片太大（超過 5MB），請先壓縮。');
-      return;
-    }
-    if (!retry) setLastScanFile(file);
-    setBusyWithGlobal('ocr');
-    if (mountedRef.current) setStatus('讀取收據圖片…');
-    let localThumb: string | undefined = undefined;
-    try {
-      // Pre-compress photo to avoid losing it on OCR failure
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.onerror = () => reject(reader.error || new Error('讀取相片失敗'));
-        reader.readAsDataURL(file);
-      });
-      const [, mime = '', base64 = ''] = dataUrl.match(/^data:([^;]+);base64,(.*)$/) || [];
-      const compressed = await compressPhoto(base64, mime, 480);
-      if (compressed) localThumb = compressed;
-    } catch (e) {
-      console.warn('Pre-compressing thumbnail failed:', e);
-    }
-
-    try {
-      const receipt = await scanReceiptImage(file, state);
-      openDraft(receipt);
-      if (mountedRef.current) setStatus('OCR 完成，請確認欄位。');
-    } catch (error) {
-      const draft = {
-        ...heuristicReceiptFromText(file.name, state),
-        store: safeFileStem(file),
-        note: `OCR 未完成：${error instanceof Error ? error.message : String(error)}`,
-        source: 'react-ocr-manual',
-        photoThumb: localThumb,
-      };
-      openDraft(draft);
-      if (mountedRef.current) setStatus('未能自動 OCR，已開啟 React 確認表俾你手動補資料。');
-    } finally {
-      if (mountedRef.current) setBusy('');
-      onBusyChange?.('');
-    }
-  }, [openDraft, state, onBusyChange]);
+  const people = useMemo(() => getPersons(state), [state]);
+  const primary = (day: string) => receiptCurrencyForDate(state, day, itinerary);
+  const { handleImage, handleEmailImages, handleText, lastScanFile } = useReceiptCapture<Receipt>({
+    tripId: trip.id, primary, personId: people[0]?.id || '', occupied, current: isCurrentTrip,
+    busy: setBusyWithGlobal, notify: setStatus, draft: openDraft, review: setBatch,
+    scan: (file, preview) => scanReceiptImage(file, state, preview, isCurrentTrip),
+    parse: (text, source) => parseTextWithAi(text, state, source, isCurrentTrip),
+    blank: () => ({
+      id: 'manual_' + opaqueId(), tripId: trip.id, tripLinkSource: 'explicit', store: '', date: '', total: 0,
+      category: 'other', payment: '', splitMode: 'shared', personId: people[0]?.id || '', createdAt: Date.now(),
+    }),
+    quota: isQuotaOrRateLimitError, message: redactedError,
+  });
+  function reopenDraft() {
+    if (!lastDraft) return;
+    const saved = state.receipts.find(r => r.id === lastDraft.id && r.tripId === trip.id);
+    if (saved) onOpen(saved);
+    else openDraft(lastDraft);
+  }
 
   const handleCameraChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
     const file = event.currentTarget.files?.[0];
@@ -160,42 +141,21 @@ export function Scan({
     if (file) void handleImage(file);
   }, [handleImage]);
 
-  const triggerCamera = useCallback(() => {
+  function triggerCamera() {
     setMode('scan');
-    setInputKey((k) => k + 1);
-    if (busy !== 'ocr') {
-      Promise.resolve().then(() => cameraRef.current?.click());
-    }
-  }, [busy]);
-
-  const triggerGallery = useCallback(() => {
+    cameraRef.current?.click();
+  }
+  function triggerGallery() {
     setMode('scan');
-    setInputKey((k) => k + 1);
-    if (busy !== 'ocr') {
-      Promise.resolve().then(() => galleryRef.current?.click());
-    }
-  }, [busy]);
+    galleryRef.current?.click();
+  }
 
   async function handleVoiceParse() {
-    if (!voiceText.trim()) return;
-    setBusyWithGlobal('voice');
-    try {
-      const receipts = await parseTextWithAi(voiceText, state, 'react-voice');
-      if (!receipts?.length) {
-        if (mountedRef.current) setStatus('解析不到任何收據');
-        return;
-      }
-      openDraft(receipts[0]);
-      if (mountedRef.current) setStatus('語音文字已解析，請確認欄位。');
-    } catch (error) {
-      if (mountedRef.current) setStatus(`語音解析失敗：${error instanceof Error ? error.message : String(error)}`);
-    } finally {
-      if (mountedRef.current) setBusy('');
-      onBusyChange?.('');
-    }
+    await handleText('voice', voiceText, () => setVoiceText(value => value === voiceText ? '' : value));
   }
 
   async function startSpeech() {
+    if (occupied || isListening || !isCurrentTrip()) return;
     const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SpeechRecognition) {
       setStatus('呢個瀏覽器唔支援 Web Speech API，可以直接貼語音文字。');
@@ -212,7 +172,10 @@ export function Scan({
     rec.interimResults = false;
     rec.onresult = (event: any) => {
       if (!mountedRef.current) return;
-      setVoiceText(event.results?.[0]?.[0]?.transcript || '');
+      if (speechRef.current === rec && isCurrentTrip()) {
+        const text = event.results?.[0]?.[0]?.transcript;
+        if (text) setVoiceText(value => [value.trim(), text].filter(Boolean).join('，'));
+      }
     };
     rec.onerror = (event: any) => {
       if (!mountedRef.current) return;
@@ -220,123 +183,28 @@ export function Scan({
     };
     rec.onend = () => {
       if (speechRef.current === rec) speechRef.current = null;
+      if (mountedRef.current) setIsListening(false);
     };
     speechRef.current = rec;
-    rec.start();
+    try {
+      rec.start();
+      setIsListening(true);
+    } catch {
+      speechRef.current = null;
+      setIsListening(false);
+      setStatus('無法啟動語音，請檢查咪高峰權限或直接輸入。');
+    }
   }
 
   async function handleEmailParse() {
-    if (!emailText.trim()) return;
-    setBusyWithGlobal('email');
-    try {
-      const receipts = await parseTextWithAi(emailText, state, 'react-email');
-      if (!receipts?.length) {
-        if (mountedRef.current) setStatus('解析不到任何收據');
-        return;
-      }
-      setBatch(receipts.map((r) => ({ ...r, store: r.store.startsWith('⏳ ') ? r.store : `⏳ ${r.store}`, selected: true })));
-      if (mountedRef.current) setStatus(`已解析 ${receipts.length} 筆，請喺 batch confirm 核對。`);
-    } catch (error) {
-      if (mountedRef.current) setStatus(`Email 解析失敗：${error instanceof Error ? error.message : String(error)}`);
-    } finally {
-      if (mountedRef.current) setBusy('');
-      onBusyChange?.('');
-    }
+    await handleText('email', emailText, () => setEmailText(value => value === emailText ? '' : value));
   }
-
-  const handleEmailImages = useCallback(async (files?: Iterable<File> | null) => {
-    const list = Array.from(files || []);
-    if (!list.length) return;
-    setBusyWithGlobal('email-image');
-    if (mountedRef.current) setStatus(`解析 ${list.length} 張 email 截圖…`);
-    try {
-      const receipts: Receipt[] = [];
-      let stopped = '';
-      for (const file of list) {
-        if (file.size > 5_000_000) {
-          if (mountedRef.current) setStatus('圖片太大（超過 5MB），請先壓縮。');
-          continue;
-        }
-        let localThumb: string | undefined = undefined;
-        try {
-          const dataUrl = await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(String(reader.result || ''));
-            reader.onerror = () => reject(reader.error || new Error('讀取相片失敗'));
-            reader.readAsDataURL(file);
-          });
-          const [, mime = '', base64 = ''] = dataUrl.match(/^data:([^;]+);base64,(.*)$/) || [];
-          const compressed = await compressPhoto(base64, mime, 480);
-          if (compressed) localThumb = compressed;
-        } catch (e) {
-          console.warn('Pre-compressing email batch thumbnail failed:', e);
-        }
-
-        try {
-          receipts.push(await scanReceiptImage(file, state));
-        } catch (error) {
-          if (isQuotaOrRateLimitError(error)) {
-            stopped = error instanceof Error ? error.message : '用量已達上限';
-            break;
-          }
-          receipts.push({
-            id: `email_img_${Date.now()}_${Math.random().toString(16).slice(2)}`,
-            store: `⏳ 截圖解析失敗: ${safeFileStem(file)}`,
-            total: 0,
-            date: '',
-            category: 'other',
-            payment: 'cash',
-            personId: '',
-            splitMode: 'shared',
-            note: `Error: ${error instanceof Error ? error.message : String(error)}`,
-            source: 'react-email-image',
-            photoThumb: localThumb,
-            createdAt: Date.now(),
-          } as Receipt);
-        }
-      }
-      setBatch(receipts.map((r) => ({ ...r, source: 'react-email-image', store: r.store.startsWith('⏳ ') ? r.store : `⏳ ${r.store}`, selected: true })));
-      if (mountedRef.current) setStatus(stopped ? `已停止：${stopped}。已完成 ${receipts.length} / ${list.length} 張。` : `已解析 ${receipts.length} 筆截圖，請核對後保存。`);
-    } catch (error) {
-      if (mountedRef.current) setStatus(`截圖解析失敗：${error instanceof Error ? error.message : String(error)}`);
-    } finally {
-      if (mountedRef.current) {
-        setBusy('');
-        window.setTimeout(() => {
-          if (mountedRef.current) setInputKey((key) => key + 1);
-        }, 100);
-      }
-      onBusyChange?.('');
-    }
-  }, [state, setBatch, onBusyChange]);
 
   const handleEmailImagesChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
     const files = event.currentTarget.files ? Array.from(event.currentTarget.files) : [];
     event.currentTarget.value = '';
     if (files.length) void handleEmailImages(files);
   }, [handleEmailImages]);
-
-  const triggerEmailImages = useCallback(() => {
-    setInputKey((k) => k + 1);
-    if (busy !== 'email-image') {
-      Promise.resolve().then(() => emailImageRef.current?.click());
-    }
-  }, [busy]);
-
-  function updateBatch(id: string, patch: Partial<Receipt & { selected?: boolean }>) {
-    setBatch((rows) => rows.map((row) => (row.id === id ? { ...row, ...patch } : row)));
-  }
-
-  function saveBatch() {
-    if (savingBatch) return;
-    setSavingBatch(true);
-    const selected = batch.filter((row) => row.selected !== false).map(({ selected: _selected, ...receipt }) => receipt);
-    onImport(selected);
-    setBatch([]);
-    setEmailText('');
-    setStatus(`已儲存 ${selected.length} 筆 email 待確認紀錄。`);
-    setSavingBatch(false);
-  }
 
   async function handlePullPending() {
     if (!navigator.onLine) {
@@ -351,25 +219,9 @@ export function Scan({
       setStatus('已透過 Sync Engine 拉取雲端資料。');
     } catch (error) {
       if (!mountedRef.current) return;
-      setStatus(`雲端同步失敗：${error instanceof Error ? error.message : String(error)}`);
+      setStatus(`雲端同步失敗：${redactedError(error)}`);
     } finally {
       if (mountedRef.current) setBusy('');
-    }
-  }
-
-  async function handleCopyGmail() {
-    const address = 'ftjdfr+expense@gmail.com';
-    try {
-      if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
-      await Promise.race([
-        navigator.clipboard.writeText(address),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('clipboard permission pending')), 800)),
-      ]);
-      if (!mountedRef.current) return;
-      setStatus(`已複製：${address}`);
-    } catch {
-      if (!mountedRef.current) return;
-      setStatus(`收帳 Gmail：${address}`);
     }
   }
 
@@ -382,7 +234,7 @@ export function Scan({
       setStatus(`已更新匯率：1 HKD = ${snapshot.rates.JPY.toFixed(2)} JPY（${snapshot.source}）`);
     } catch (error) {
       if (!mountedRef.current) return;
-      setStatus(`匯率更新失敗：${error instanceof Error ? error.message : String(error)}`);
+      setStatus(`匯率更新失敗：${redactedError(error)}`);
     } finally {
       if (mountedRef.current) setBusy('');
     }
@@ -393,10 +245,11 @@ export function Scan({
       <div className="japanese-sun-decor" />
       <div className="japanese-sakura-decor" />
       <div className="stack w-full relative z-10">
-        <input key={`camera-${inputKey}`} id={CAMERA_INPUT_ID} ref={cameraRef} className="visually-hidden-file" type="file" accept="image/*" capture="environment" onChange={handleCameraChange} />
-      <input key={`gallery-${inputKey}`} id={GALLERY_INPUT_ID} ref={galleryRef} className="visually-hidden-file" type="file" accept="image/*" onChange={handleGalleryChange} />
-      <input key={`email-${inputKey}`} id={EMAIL_IMAGE_INPUT_ID} ref={emailImageRef} className="visually-hidden-file" type="file" accept="image/*" multiple onChange={handleEmailImagesChange} />
+        <input disabled={occupied} id={CAMERA_INPUT_ID} ref={cameraRef} className="visually-hidden-file" type="file" accept="image/*" capture="environment" onChange={handleCameraChange} />
+      <input disabled={occupied} id={GALLERY_INPUT_ID} ref={galleryRef} className="visually-hidden-file" type="file" accept="image/*" onChange={handleGalleryChange} />
+      <input disabled={occupied} id={EMAIL_IMAGE_INPUT_ID} ref={emailImageRef} className="visually-hidden-file" type="file" accept="image/*" multiple onChange={handleEmailImagesChange} />
 
+          {writable && <p className="rb-privacy">掃描、解析會將相片或文字交畀所選 AI。語音由裝置或瀏覽器服務處理。</p>}
       <Reveal className="scan-reveal">
       <GlassCard className="scan-hero-card relative overflow-hidden p-6 sm:p-8 rounded-[40px] border-[2px] border-white shadow-[0_20px_60px_-15px_rgba(0,0,0,0.15),inset_0_0_40px_rgba(255,255,255,1)] bg-white/50 backdrop-blur-3xl mb-6">
         <div className="absolute inset-0 bg-gradient-to-br from-white/80 via-white/50 to-transparent backdrop-blur-lg" />
@@ -417,7 +270,7 @@ export function Scan({
           {/* CAMERA HERO BUTTON - Large & Prominent */}
           <ShimmerButton
             type="button"
-            disabled={busy === 'ocr'}
+            disabled={occupied}
             className={`scan-hero-button col-span-1 sm:col-span-2 relative overflow-hidden p-5 min-h-[140px] rounded-[28px] bg-gradient-to-r from-blue-600 via-indigo-600 to-indigo-700 text-white shadow-xl hover:shadow-2xl hover:scale-[1.01] active:scale-98 transition-all cursor-pointer whitespace-normal ${busy === 'ocr' ? 'opacity-50 cursor-not-allowed' : ''}`}
             onClick={triggerCamera}
             background="linear-gradient(110deg,#2563eb,#4f46e5,#312e81)"
@@ -436,7 +289,7 @@ export function Scan({
           {/* GALLERY SECONDARY BUTTON - Medium & Elegant */}
           <button
             type="button"
-            disabled={busy === 'ocr'}
+            disabled={occupied}
             className={`scan-secondary-button col-span-1 flex flex-col items-center justify-center gap-3 p-5 min-h-[140px] rounded-[28px] bg-white/70 backdrop-blur-xl border border-white/90 shadow-lg hover:bg-white/90 hover:scale-[1.01] active:scale-98 transition-all cursor-pointer ${busy === 'ocr' ? 'opacity-50 cursor-not-allowed' : ''}`}
             onClick={triggerGallery}
           >
@@ -452,7 +305,7 @@ export function Scan({
         <div className="relative z-10 grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
           <button 
             type="button"
-            onClick={onManual}
+            onClick={onManual} disabled={!writable}
             aria-label="手動"
             className="scan-utility-button flex flex-row items-center gap-3 p-3 rounded-2xl bg-white/60 backdrop-blur-xl border border-white/80 shadow-sm hover:bg-white/80 active:scale-95 transition-all cursor-pointer"
           >
@@ -466,7 +319,7 @@ export function Scan({
           <button 
             type="button"
             onClick={() => setMode('voice')}
-            aria-label="語音"
+            aria-label="語音" disabled={!writable}
             className={`scan-utility-button flex flex-row items-center gap-3 p-3 rounded-2xl bg-white/60 backdrop-blur-xl border border-white/80 shadow-sm hover:bg-white/80 active:scale-95 transition-all cursor-pointer ${mode === 'voice' ? 'ring-2 ring-blue-500 bg-white/80' : ''}`}
           >
             <span className="scan-function-art scan-function-art--voice" style={scanSuiteStyle} aria-hidden="true" />
@@ -479,7 +332,7 @@ export function Scan({
           <button 
             type="button"
             onClick={() => setMode('email')}
-            aria-label="Email"
+            aria-label="Email" disabled={!writable}
             className={`scan-utility-button flex flex-row items-center gap-3 p-3 rounded-2xl bg-white/60 backdrop-blur-xl border border-white/80 shadow-sm hover:bg-white/80 active:scale-95 transition-all cursor-pointer ${mode === 'email' ? 'ring-2 ring-blue-500 bg-white/80' : ''}`}
           >
             <span className="scan-function-art scan-function-art--email" style={scanSuiteStyle} aria-hidden="true" />
@@ -505,13 +358,23 @@ export function Scan({
 
         {/* Embedded Workspaces */}
         <div className="scan-workspace relative z-10 w-full overflow-hidden transition-all duration-300">
+          {batch.length > 0 && <ReviewBatch<Receipt> rows={batch} stored={state.receipts} trip={trip}
+            currencies={SUPPORTED_CURRENCIES} people={people} categories={CATEGORIES}
+            change={setBatch} save={onImport} status={status} notice={setStatus}
+            covered={covered} title="Batch Confirm"
+          />}
+          {writable ? <QuickLines day={today} primary={primary} personId={people[0]?.id || ''} tripId={trip.id}
+            disabled={occupied} onReview={rows => {
+              if (isCurrentTrip()) { setStatus(''); setBatch(rows); }
+            }} /> : <p className="rb-privacy" role="status">呢個旅程只供檢視，唔可以新增開支或傳送收據。</p>}
+
           {mode === 'scan' && (lastScanFile || lastDraft) && (
             <div className="scan-retry-panel p-4 bg-white/50 rounded-2xl border border-white/70 shadow-sm">
               <div className="flex gap-2 flex-wrap mb-2">
-                <ActionRippleButton className="secondary bg-white text-black" type="button" disabled={!lastScanFile || busy === 'ocr'} onClick={() => handleImage(lastScanFile || undefined, true)}>
+                <ActionRippleButton className="secondary bg-white text-black" type="button" disabled={!lastScanFile || occupied} onClick={() => handleImage(lastScanFile || undefined)}>
                   <RefreshCw size={16} /> 重試上一張
                 </ActionRippleButton>
-                <ActionRippleButton className="secondary bg-white text-black" type="button" disabled={!lastDraft} onClick={() => lastDraft && openDraft(lastDraft)}>
+                <ActionRippleButton className="secondary bg-white text-black" type="button" disabled={!lastDraft || occupied} onClick={reopenDraft}>
                   <Repeat2 size={16} /> 重開上次草稿
                 </ActionRippleButton>
               </div>
@@ -525,8 +388,8 @@ export function Scan({
           {mode === 'voice' && (
             <div className="p-4 bg-white/50 rounded-2xl border border-white/70 shadow-sm flex flex-col gap-3">
               <div className="flex gap-2">
-                <button className="secondary bg-white text-black flex-1 font-bold" type="button" onClick={startSpeech}><Mic size={18} /> 開始聽</button>
-                <StatefulActionButton className="primary flex-1 font-bold shadow-md" type="button" disabled={!voiceText.trim() || busy === 'voice'} onClick={handleVoiceParse}>解析</StatefulActionButton>
+                <button className="secondary bg-white text-black flex-1 font-bold" type="button" onClick={startSpeech} disabled={isListening || occupied}><Mic size={18} /> 開始聽</button>
+                <StatefulActionButton className="primary flex-1 font-bold shadow-md" type="button" disabled={!voiceText.trim() || occupied || isListening} onClick={handleVoiceParse}>解析</StatefulActionButton>
               </div>
               <textarea className="bg-white/80 border-white/60 rounded-xl p-3 text-black font-medium" value={voiceText} onChange={(e) => setVoiceText(e.target.value)} rows={3} placeholder="例：喺全家買飯糰同飲品 580 yen，用 Suica" />
             </div>
@@ -535,24 +398,17 @@ export function Scan({
           {mode === 'email' && (
             <div className="p-4 bg-white/50 rounded-2xl border border-white/70 shadow-sm flex flex-col gap-3">
               <div className="flex gap-2">
-                <button className="secondary bg-white text-black flex-1 font-bold" type="button" disabled={busy === 'notion'} onClick={handlePullPending}>
+                <button className="secondary bg-white text-black flex-1 font-bold" type="button" disabled={occupied} onClick={handlePullPending}>
                   <RefreshCw size={18} className={busy === 'notion' ? 'spin' : ''} /> 即時同步
                 </button>
-                {!cloudSyncAvailable && (
-                  <button className="secondary bg-white text-black flex-1 font-bold" type="button" onClick={handleCopyGmail}>
-                    <Mail size={18} /> 複製 Gmail
-                  </button>
-                )}
               </div>
-              {cloudSyncAvailable && (
-                <p className="muted">Public Supabase mode 不使用共享 Gmail inbox；請貼上 email 文字或上載截圖，資料只會入你自己帳號。</p>
-              )}
+              <p className="muted">不讀取共享信箱。解析前請刪去唔需要嘅個人資料。</p>
               <textarea className="bg-white/80 border-white/60 rounded-xl p-3 text-black font-medium" value={emailText} onChange={(e) => setEmailText(e.target.value)} rows={4} placeholder="貼 booking confirmation / email 文字" />
               <div className="flex gap-2">
-                <StatefulActionButton className="primary flex-1 font-bold shadow-md" type="button" disabled={!emailText.trim() || busy === 'email'} onClick={handleEmailParse}>
+                <StatefulActionButton className="primary flex-1 font-bold shadow-md" type="button" disabled={!emailText.trim() || occupied} onClick={handleEmailParse}>
                   解析文字
                 </StatefulActionButton>
-                <button className={`secondary bg-white text-black button-like scan-picker-label flex-1 text-center font-bold shadow-sm ${busy === 'email-image' ? 'opacity-50' : ''}`} type="button" disabled={busy === 'email-image'} onClick={triggerEmailImages}>
+                <button className={`secondary bg-white text-black button-like scan-picker-label flex-1 text-center font-bold shadow-sm ${busy === 'email-image' ? 'opacity-50' : ''}`} type="button" disabled={occupied} onClick={() => emailImageRef.current?.click()}>
                   揀 email 截圖
                 </button>
               </div>
@@ -586,41 +442,7 @@ export function Scan({
       </GlassCard>
       </Reveal>
 
-      {status && <Toast tone={/失敗|未能|error/i.test(status) ? 'warning' : 'info'}>{status}</Toast>}
-      {batch.length > 0 && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true">
-          <div className="modal sheet">
-            <div className="modal-head">
-              <div>
-                <h2>Batch Confirm</h2>
-                <p className="muted">核對 email / 截圖解析結果，未勾選嘅唔會保存。</p>
-              </div>
-              <button className="icon-btn" type="button" onClick={() => setBatch([])}>×</button>
-            </div>
-            <div className="batch-list">
-              {batch.map((row) => (
-                <div className="batch-item" key={row.id}>
-                  <label className="check-row">
-                    <input type="checkbox" checked={row.selected !== false} onChange={(e) => updateBatch(row.id, { selected: e.target.checked })} />
-                    保存
-                  </label>
-                  <div className="form-grid">
-                    <label>店名<input value={row.store} onChange={(e) => updateBatch(row.id, { store: e.target.value })} /></label>
-                    <label>金額<input type="text" inputMode="decimal" value={row.total || ''} onChange={(e) => updateBatch(row.id, { total: Number(e.target.value) || 0 })} /></label>
-                    <label>日期<input type="date" value={row.date} onChange={(e) => updateBatch(row.id, { date: e.target.value })} /></label>
-                    <label>Booking Ref<input value={row.bookingRef || ''} onChange={(e) => updateBatch(row.id, { bookingRef: e.target.value })} /></label>
-                  </div>
-                  <label>備註<textarea rows={2} value={row.note || ''} onChange={(e) => updateBatch(row.id, { note: e.target.value })} /></label>
-                </div>
-              ))}
-            </div>
-            <div className="modal-actions">
-              <button className="secondary" type="button" onClick={() => setBatch([])}>取消</button>
-              <StatefulActionButton className="primary" type="button" disabled={savingBatch} onClick={saveBatch}>全部儲存 ({batch.filter((row) => row.selected !== false).length})</StatefulActionButton>
-            </div>
-          </div>
-        </div>
-      )}
+      {!batch.length && status && <Toast tone={/失敗|未能|error/i.test(status) ? 'warning' : 'info'}>{status}</Toast>}
       </div>
     </section>
   );

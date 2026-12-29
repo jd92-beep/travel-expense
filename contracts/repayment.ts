@@ -6,8 +6,8 @@ type Transfer = { from: Member; to: Member; amount: number };
 
 // A ledger acknowledgement, never an instruction to initiate a payment.
 export function receiptEditable(row: { ownerId?: string; createdByLabel?: string; tripId?: string } | null | undefined,
-  trip: { id: string; sharing?: { role?: string } }, currentUserId?: string) {
-  if (trip.sharing?.role === 'viewer' || (row?.tripId && row.tripId !== trip.id)) return false;
+  trip: { id: string; archived?: boolean; sharing?: { role?: string } }, currentUserId?: string) {
+  if (trip.archived || trip.sharing?.role === 'viewer' || (row?.tripId && row.tripId !== trip.id)) return false;
   if (!row?.ownerId) return true;
   if (currentUserId && row.ownerId !== currentUserId) return false;
   return row.createdByLabel ? row.createdByLabel === 'You' : !!currentUserId;

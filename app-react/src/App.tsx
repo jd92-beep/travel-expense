@@ -1,3 +1,4 @@
+import { useCaptureQueue } from '../../contracts/ui/useCaptureQueue';
 import { clearAccountSidecars, clearDeviceCopies } from '../../contracts/device-clearance';
 import { type ExitAction } from '../../contracts/account-exit';
 import { useAccountExit, type StartExit } from '../../contracts/ui/useAccountExit';
@@ -12,7 +13,7 @@ import { ReceiptEditor } from './components/ReceiptEditor';
 import { Shell } from './components/Shell';
 import { LoadingState } from './components/ui';
 import { Loader2 } from 'lucide-react';
-import { activeTrip, stampReceiptForTrip, stableSpotId } from './domain/trip/normalize';
+import { activeTrip, stableSpotId } from './domain/trip/normalize';
 import { applyItineraryEdit, bakeItineraryOverrides } from './lib/domain';
 import { hasCredentialBrokerSession } from './lib/credentialBroker';
 import { canUseNotionMirror } from './lib/notionAccess';
@@ -108,15 +109,17 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
 }) {
   const isCloudSyncActive = hasSupabaseSession(effectiveSupabaseSession);
   const userEmail = effectiveSupabaseSession?.user?.email || null;
-  const { state, setState, updateState, upsertReceipt, deleteReceipt, resetLocal, pausePersistence, isHydratingScope } = useAppState(isCloudSyncActive, storageScope, userEmail);
+  const cloudAccountId = effectiveSupabaseSession?.user?.id || '';
+  const { state, setState, updateState, upsertReceipt, appendReceipts, deleteReceipt, resetLocal, pausePersistence, isHydratingScope } = useAppState(isCloudSyncActive, storageScope, userEmail, cloudAccountId);
   useEffect(() => {
     const session = supabaseAuth.session;
     if (session?.provider_token) void prepareGoogleAiSession({credentialBrokerUrl:state.credentialBrokerUrl},session).catch(() => {});
   }, [supabaseAuth.session,state.credentialBrokerUrl]);
 
   
-  const [globalOcrBusy, setGlobalOcrBusy] = useState('');
-  const [batch, setBatch] = useState<Array<Receipt & { selected?: boolean }>>([]);
+  const { globalOcrBusy, batch, status: captureStatus, report, editing, original, closeEditor, setEditing, writable,
+    isCurrentTrip, acceptScanDraft, acceptScanBatch, acceptScanBusy } =
+    useCaptureQueue<Receipt>(storageScope, activeTrip(state), cloudAccountId);
   const [tripNotice, setTripNotice] = useState('');
   const [guideLatched, setGuideLatched] = useState(false);
   const [guideClosed, setGuideClosed] = useState(false);
@@ -141,7 +144,6 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
   const syncEngine = useSyncEngine(state, setState, effectiveSupabaseSession, setTripNotice);
   const { pull, sync } = syncEngine;
   const [tab, setTab] = useState<TabId>(() => safeTabId((typeof window !== 'undefined' && window.location.hash.slice(1)) || DEFAULT_LAUNCH_TAB));
-  const [editing, setEditing] = useState<Receipt | null | undefined>(undefined);
   const bootSyncScheduledKey = useRef('');
   const bootSyncInitiated = useRef(false);
   const didHydrateTab = useRef(false);
@@ -255,15 +257,8 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
     }
   };
 
-  const importReceipts = (receipts: Receipt[]) => {
-    if (activeTrip(state).sharing?.role === 'viewer') {
-      updateState({ syncError: '你係呢個旅程嘅檢視者（viewer），冇權新增收據。' });
-      return;
-    }
-    for (const receipt of receipts) {
-      upsertReceipt(stampReceiptForTrip(state, receipt));
-    }
-  };
+  const importReceipts = (rows: Receipt[]) => isCurrentTrip() && appendReceipts(rows);
+  const staleEntry = () => alert('呢筆紀錄、旅程或權限已變更，未有修改。請重新開啟最新紀錄。');
 
   const importRemoteData = (receipts: Receipt[], trips: TripProfile[] = []) => {
     setState((prev) => mergePulledData(prev, receipts, trips));
@@ -320,18 +315,27 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
                 <Scan
                   state={state}
                   onManual={() => setEditing(null)}
-                  onDraft={setEditing}
+                  key={JSON.stringify([storageScope, activeTrip(state).id, writable])}
+                  processing={!!globalOcrBusy}
+                  isCurrentTrip={isCurrentTrip}
+                  onOpen={setEditing}
+                  writable={writable}
+                  covered={editing !== undefined}
+                  onDraft={acceptScanDraft}
                   onImport={importReceipts}
                   onPull={syncEngine.pull}
                   cloudSyncAvailable={isCloudSyncActive}
-                  onBusyChange={setGlobalOcrBusy}
+                  onBusyChange={acceptScanBusy}
+                  status={captureStatus}
+                  setStatus={report}
                   batch={batch}
-                  setBatch={setBatch}
+                  setBatch={acceptScanBatch}
                 />
               )}
               {safeTab === 'timeline' && <Timeline state={state} setState={setState} onOpen={setEditing} />}
               {safeTab === 'history' && (
                 <History
+                  currentUserId={cloudAccountId}
                   state={state}
                   setState={setState}
                   updateState={updateState}
@@ -339,8 +343,7 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
                   onImport={importReceipts}
                   onHydrate={importRemoteData}
                   onConfirmPending={(receipt) => {
-                    const next = stampReceiptForTrip(state, { ...receipt, store: receipt.store.replace(/^⏳\s*/, ''), syncStatus: (isCloudSyncActive || canUseNotionMirror(state, false, userEmail)) ? 'queued' : 'local' });
-                    upsertReceipt(next);
+                    if (!upsertReceipt({ ...receipt, store: receipt.store.replace(/^⏳\s*/, '') }, receipt)) staleEntry();
                   }}
                   onPull={syncEngine.pull}
                   cloudSyncAvailable={isCloudSyncActive}
@@ -357,23 +360,30 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
           currentUserId={effectiveSupabaseSession?.user?.id || ''}
           state={state}
           receipt={editing}
-          onCancel={() => setEditing(undefined)}
+          captureIssue={!original && editing?.source === 'react-ocr-manual' ? captureStatus : undefined}
+          onCancel={closeEditor}
           onSave={(receipt) => {
-            const stamped = stampReceiptForTrip(state, receipt);
-            upsertReceipt(stamped);
-            setEditing(undefined);
+            if (isCurrentTrip() && upsertReceipt(receipt, original)) closeEditor();
+            else staleEntry();
           }}
-          onDelete={(receipt) => {
-            deleteReceipt(receipt);
-            setEditing(undefined);
-          }}
+          onDelete={original ? receipt => {
+            if (isCurrentTrip() && deleteReceipt(receipt)) closeEditor();
+            else staleEntry();
+          } : undefined}
           onAddToItinerary={(receipt) => {
+            if (!isCurrentTrip()) return;
+            const selected = activeTrip(state);
+            if (!selected.itinerary.some(day => day.date === receipt.date)) {
+              alert('收據日期超出行程，請先調整日期。');
+              return;
+            }
             setState((prev) => {
               const trip = activeTrip(prev);
+              if (trip.id !== selected.id || trip.archived || trip.sharing?.role === 'viewer') return prev;
               const now = Date.now();
               const itinerary = trip.itinerary.map((day) => ({ ...day, spots: day.spots.map((spot) => ({ ...spot })) }));
-              const targetIdx = Math.max(0, itinerary.findIndex((day) => day.date === receipt.date));
-              const target = itinerary[targetIdx] || itinerary[0];
+              const target = itinerary.find(day => day.date === receipt.date);
+              if (!target) return prev;
               const spot = {
                 id: stableSpotId(trip.id, target.date, target.spots.length, { time: receipt.time || '12:00', name: receipt.store || '新增行程' }),
                 spotId: stableSpotId(trip.id, target.date, target.spots.length, { time: receipt.time || '12:00', name: receipt.store || '新增行程' }),
@@ -411,7 +421,7 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
                 ],
               };
             });
-            setEditing(undefined);
+            closeEditor();
             changeTab('timeline');
           }}
         />

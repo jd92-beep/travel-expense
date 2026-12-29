@@ -1,6 +1,8 @@
+import { flushSync } from 'react-dom';
+import { useReceiptWrites } from '../../../contracts/ui/useReceiptWrites';
 import { withPartyEdit } from '../../../contracts/ledger-people';
 import { useCallback, useLayoutEffect, useRef, useState, type SetStateAction } from 'react';
-import { migrateAppState, stampReceiptForTrip } from '../domain/trip/normalize';
+import { activeTrip, migrateAppState, stampReceiptForTrip } from '../domain/trip/normalize';
 import { DEFAULT_STATE } from './constants';
 import { hasCredentialBrokerSession } from './credentialBroker';
 import { clearStoredCredentials } from './storage';
@@ -124,7 +126,7 @@ function preferPreHydrateEdits(prev: AppState, hydrated: AppState, initial: AppS
   return merged;
 }
 
-export function useAppState(syncAvailable = false, storageScope = 'local', userEmail: string | null = null) {
+export function useAppState(syncAvailable = false, storageScope = 'local', userEmail: string | null = null, userId = '') {
   const [state, setState] = useState<AppState>(() => safeInitialState(storageScope, userEmail));
   const [hydratedScope, setHydratedScope] = useState('');
   const [indexedReadyScope, setIndexedReadyScope] = useState('');
@@ -220,86 +222,15 @@ export function useAppState(syncAvailable = false, storageScope = 'local', userE
     });
   }, [syncAvailable, storageScope, userEmail, commitState]);
 
-  const upsertReceipt = useCallback((receipt: Receipt) => {
-    commitState((prev) => {
-      const shouldQueue = prev.autoSync && (syncAvailable || hasCredentialBrokerSession(prev));
-      const stamped = stampReceiptForTrip(prev, {
-        ...receipt,
-        syncStatus: shouldQueue ? 'queued' : 'local',
-      });
-      const idx = prev.receipts.findIndex((r) => r.id === receipt.id);
-      const syncQueue = prev.autoSync && (syncAvailable || hasCredentialBrokerSession(prev))
-        ? enqueueChange(prev.syncQueue, {
-            type: 'receipt',
-            entityId: stamped.id,
-            op: idx < 0 ? 'create' : 'update',
-            payload: {
-              notionPageId: stamped.notionPageId,
-              supabaseId: stamped.supabaseId,
-              tripId: stamped.tripId,
-              sourceId: stamped.sourceId || stamped.id,
-              version: stamped.version,
-              syncRevision: stamped.syncRevision,
-              updatedAt: stamped.updatedAt,
-            },
-          })
-        : prev.syncQueue;
-      if (idx < 0) return { ...prev, receipts: [...prev.receipts, stamped], syncQueue };
-      const next = prev.receipts.slice();
-      next[idx] = { ...next[idx], ...stamped };
-      return { ...prev, receipts: next, syncQueue };
-    });
-  }, [syncAvailable, commitState]);
-
-  const deleteReceipt = useCallback((receipt: Receipt) => {
-    const rawSourceId = receipt.sourceId || receipt.id;
-    const tombstoneKey = receiptSourceTombstoneKey(receipt);
-    const deletedAt = Date.now();
-    commitState((prev) => ({
-      ...prev,
-      receipts: prev.receipts.filter((r) => r.id !== receipt.id),
-      // Dedupe before the 500-cap slice: repeated deletes of the same key must not push
-      // unique tombstone keys out of the window.
-      notionDeletedIds: receipt.notionPageId
-        ? [...new Set([...(prev.notionDeletedIds || []), receipt.notionPageId])].slice(-500)
-        : prev.notionDeletedIds,
-      notionDeletedSourceIds: tombstoneKey
-        ? [...new Set([...(prev.notionDeletedSourceIds || []), tombstoneKey])].slice(-500)
-        : prev.notionDeletedSourceIds,
-      receiptTombstones: {
-        ...(prev.receiptTombstones || {}),
-        [tombstoneKey]: {
-          supabaseId: receipt.supabaseId || receipt.id,
-          sourceId: rawSourceId,
-          tripId: receipt.tripId || prev.activeTripId || '',
-          version: Math.max(1, Number(receipt.version) || 1),
-          syncRevision: Math.max(0, Number(receipt.syncRevision) || 0),
-          deletedAt,
-          pending: true,
-        },
-      },
-      // Keep deletes durable even when automatic delivery is disabled.
-      syncQueue: (syncAvailable || hasCredentialBrokerSession(prev)
-        || !!receipt.supabaseId || !!receipt.notionPageId || prev.syncQueue?.some((item) => item.entityId === receipt.id))
-        ? enqueueChange(prev.syncQueue, {
-            type: 'delete-receipt',
-            entityId: receipt.id,
-            op: 'delete',
-            payload: {
-              notionPageId: receipt.notionPageId,
-              supabaseId: receipt.supabaseId,
-              tripId: receipt.tripId,
-              tripSupabaseId: prev.trips?.find((trip) => trip.id === receipt.tripId)?.supabaseId,
-              sourceId: rawSourceId,
-              tombstoneKey,
-              version: receipt.version,
-              syncRevision: receipt.syncRevision,
-              updatedAt: receipt.updatedAt,
-            },
-          })
-        : prev.syncQueue,
-    }));
-  }, [syncAvailable, commitState]);
+  const { upsertReceipt, appendReceipts, deleteReceipt } = useReceiptWrites<Receipt, SyncQueueItem, AppState>(
+    state, commitState, flushSync, {
+      trip: activeTrip(state), userId, connected: syncAvailable || hasCredentialBrokerSession(state),
+      stamp: (row, queued) => stampReceiptForTrip(state, { ...row, syncStatus: queued ? 'queued' : 'local' }),
+      deleted: row => isReceiptTombstoned(state, row),
+      tombstoneKey: receiptSourceTombstoneKey,
+      enqueue: enqueueChange,
+    },
+  );
 
   const resetLocal = useCallback(async () => {
     await clearIndexedState(storageScope);
@@ -315,6 +246,7 @@ export function useAppState(syncAvailable = false, storageScope = 'local', userE
     setState: commitState,
     updateState,
     upsertReceipt,
+    appendReceipts,
     deleteReceipt,
     resetLocal,
     ...writer,

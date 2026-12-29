@@ -10,7 +10,7 @@ import { currencyPrefix, formatReceiptAmount, perHkdForCurrency, receiptHkd, rec
 import { canBePrivateReceipt, getItinerary, getPersons, receiptCurrencyForDate, safePhotoUrl, todayForReceipts } from '../lib/domain';
 import { activeTrip } from '../domain/trip/normalize';
 import type { AppState, CategoryId, PaymentId, Receipt, ReceiptLineItem, SplitMode } from '../lib/types';
-import { prepareAttachment } from '../lib/receiptImage';
+import { prepareAttachment } from '../../../contracts/receipt-image';
 import { AmountCalculator, CalculatorButton } from './AmountCalculator';
 import { ReceiptPhotoModal } from './ReceiptPhotoModal';
 import { ReceiptPlaceMatch } from './ReceiptPlaceMatch';
@@ -130,6 +130,7 @@ function ItemLineInput({ item, prefix, hkdOf, fromHkd, onCommit, placeholder, ar
 type EditorProps = {
   state: AppState;
   receipt?: Receipt | null;
+  captureIssue?: string;
   startInCalculator?: boolean;
   onCancel: () => void;
   onSave: (receipt: Receipt) => void;
@@ -156,6 +157,7 @@ export function ReceiptEditor(props: EditorProps) {
 function ExpenseEditor({
   state,
   receipt,
+  captureIssue,
   startInCalculator = false,
   onCancel,
   onSave,
@@ -444,6 +446,7 @@ function ExpenseEditor({
           <button type="button" className="icon-btn" aria-label="關閉記帳視窗" onClick={onCancel}>×</button>
         </div>
         <div className="receipt-editor-fields">
+        {captureIssue && <p className="muted field-hint" role="status">{captureIssue}</p>}
         {foreignOwned && (
           <p className="muted field-hint" style={{ margin: '0 0 8px' }}>👤 呢筆由 {ownerLabel} 記錄，全團可見，僅建立者可修改或刪除。</p>
         )}

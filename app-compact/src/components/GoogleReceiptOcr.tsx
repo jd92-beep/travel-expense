@@ -1,6 +1,6 @@
 import { ArrowUpRight, Camera, ChevronDown, Cloud, ImagePlus, ScanText, ShieldCheck } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { imagePayload, prepareGoogleImage, OCR_MAX_BYTES as maxSize } from '../lib/receiptImage';
+import { imagePayload, prepareGoogleImage, OCR_MAX_BYTES as maxSize } from '../../../contracts/receipt-image';
 import { googleReceiptOcr } from '../lib/credentialBroker';
 import { googleOcrDraft } from '../lib/googleReceiptOcr';
 import type { AppState, Receipt } from '../lib/types';

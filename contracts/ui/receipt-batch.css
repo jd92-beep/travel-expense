@@ -1,0 +1,69 @@
+dialog.receipt-batch { width: min(35rem, calc(100% - 20px)); --tf-padding: clamp(13px, 4vw, 20px); }
+dialog.receipt-batch .tf-body { display: grid; gap: 14px; }
+dialog.receipt-batch .tf-actions { grid-template-columns: minmax(4rem, 1fr) minmax(0,2.1fr); }
+.receipt-batch .rb-overview, .receipt-batch .rb-row {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin: 0; padding: 0; border-radius: 0;
+  min-width: 0; background: none; border: 0; text-align: start; color: var(--tf-ink);
+}
+.receipt-batch .rb-row { padding-top: 10px; border-top: 1px solid var(--tf-rule); }
+.receipt-batch .rb-row-head, .receipt-batch .rb-row-head label, .receipt-batch .rb-summary, .receipt-batch .rb-controls,
+.receipt-batch .rb-totals, .receipt-batch label.rb-warning {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; min-width: 0;
+}
+.receipt-batch .rb-summary { font-weight: 650; font-size: .875rem; }
+.receipt-batch .rb-controls button {
+  background: transparent; color: inherit; padding: 8px; min-height: 44px; font-weight: 650;
+  flex: 1 1 auto; border-radius: 12px; border: 1px solid var(--tf-rule); font-size: .875rem;
+}
+.receipt-batch .rb-totals { background: var(--tf-soft); border-radius: 12px; padding: 12px; justify-content: flex-start; gap: 6px 16px; }
+.receipt-batch .rb-totals strong { font-size: 1.12rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.receipt-batch .tf-body p, .receipt-batch label, .receipt-batch summary { font-size: .9rem; line-height: 1.5; color: inherit; }
+.receipt-batch summary { min-height: 44px; cursor: pointer; padding-block: 12px; font-weight: 650; }
+.receipt-batch .rb-row label { min-width: 0; }
+.receipt-batch .rb-row input[type="checkbox"] { width: 21px; height: 21px; flex: none; margin: 0; accent-color: var(--tf-action); }
+.receipt-batch .rb-row-head label, .receipt-batch label.rb-warning { min-height: 44px; justify-content: flex-start; gap: 10px; flex-wrap: nowrap; }
+.receipt-batch :is(.rb-error,label.rb-warning) { border-inline-start: 3px solid var(--tf-ink); background: var(--tf-soft); padding: 8px 12px; }
+.receipt-batch .rb-row-head { font-weight: 700; font-size: .875rem; }
+.receipt-batch .rb-row :is(select, input:not([type="checkbox"]),textarea) {
+  font-size: 1rem; color: var(--tf-ink); width: 100%; margin: 4px 0 0; min-width: 0; box-sizing: border-box;
+  min-height: 46px; padding: 10px; border: 1px solid var(--tf-rule); border-radius: 11px; background: var(--tf-paper);
+}
+.receipt-batch .rb-row .rb-amount { display: flex; gap: 8px; align-items: end; }
+.receipt-batch .rb-amount > label:first-child { flex: 0 0 5.3rem; }
+.receipt-batch .rb-amount > label:nth-child(2) { flex: 1; }
+.receipt-batch .rb-amount > button { flex: 0 0 44px; min-height: 46px; }
+.receipt-batch .rb-row img { display: block; max-height: min(14rem, 40vh); object-fit: contain; max-width: 100%; margin: auto; }
+.receipt-batch .tf-actions .rb-discard { background: #a22238; color: white; border-color: #a22238; }
+button.rb-resume { display: flex; width: 100%; justify-content: center; min-height: 46px; }
+.receipt-batch .rb-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.receipt-batch .rb-row :is(p, details) { overflow-wrap: anywhere; white-space: normal; }
+.rb-quick, .rb-privacy, button.rb-resume {
+  --rb-paper: var(--journey-surface, #fff);
+  --rb-ink: var(--journey-ink, #193945);
+  --rb-rule: var(--journey-rule, #cadbdf);
+  --rb-action: var(--journey-accent, #105965);
+  margin: 0; padding: 0 14px; min-width: 0; line-height: 1.5; text-align: start;
+  border: 1px solid var(--rb-rule); border-radius: 16px; background: var(--rb-paper); color: var(--rb-ink);
+}
+.rb-quick summary { cursor: pointer; min-height: 50px; padding-block: 12px; }
+.rb-quick summary span { float: right; font-size: .875rem; }
+.rb-quick p, .rb-privacy { font-size: .875rem; padding-block: 8px; }
+.rb-quick textarea {
+  display: block; padding: 12px; border-radius: 10px; border: 1px solid var(--rb-rule); width: 100%;
+  min-height: 110px; font: inherit; font-size: 1rem; color: inherit; background: var(--rb-paper);
+}
+.rb-quick button, button.rb-resume {
+  display: flex; align-items: center; justify-content: center; min-height: 46px; padding: 10px;
+  background: var(--rb-action); color: var(--journey-on-accent, white); border-radius: 12px; font-size: 1rem; font-weight: 700;
+}
+.rb-quick button { width: 100%; margin-block: 12px; }
+.rb-quick button:disabled { color: var(--rb-ink); background: var(--rb-paper); border: 1px solid var(--rb-rule); opacity: .65; }
+@media (max-width: 335px) {
+  .receipt-batch .rb-options { grid-template-columns: minmax(0,1fr); }
+  .receipt-batch .rb-amount > label:first-child { flex-basis: 4.6rem; }
+  .receipt-batch .rb-row :is(input:not([type="checkbox"]),select) { padding-inline: 6px; }
+}
+@media (max-width: 540px) { dialog.receipt-batch { width: 100%; } }
+.receipt-batch .rb-row:focus { outline: 2px solid var(--tf-ink); outline-offset: 2px; }
+.receipt-batch .rb-controls button { padding-inline: 6px; }
+.receipt-batch .rb-row .rb-row-head label { display: inline-flex; }

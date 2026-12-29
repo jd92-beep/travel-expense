@@ -1,8 +1,10 @@
+import { flushSync } from 'react-dom';
+import { useReceiptWrites } from '../../../contracts/ui/useReceiptWrites';
 import { tripAccessRevision } from '../../../contracts/ledger-access';
 import { withPartyEdit } from '../../../contracts/ledger-people';
 import { restorePendingChanges } from '../../../contracts/ledger-recovery';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { migrateAppState, stampReceiptForTrip } from '../domain/trip/normalize';
+import { activeTrip, migrateAppState, stampReceiptForTrip } from '../domain/trip/normalize';
 import { DEFAULT_STATE, isBoss, MAX_SYNC_RETRY_ATTEMPTS } from './constants';
 import { hasCredentialBrokerSession } from './credentialBroker';
 import { clearStoredCredentials, hasStoredState, loadState, saveState } from './storage';
@@ -10,7 +12,7 @@ import { clearIndexedState, loadIndexedState } from '../storage/indexedDb';
 import { clearDeviceTrust } from '../security/deviceTrust';
 import { clearTrustedDevice } from '../security/trustedDevice';
 import { clearCurrencyCache } from './currency';
-import { receiptSourceTombstoneKey } from './syncMerge';
+import { isReceiptTombstoned, receiptSourceTombstoneKey } from './syncMerge';
 import type { AppState, Receipt, SyncQueueItem } from './types';
 
 function queueItem(type: SyncQueueItem['type'], entityId: string, op: SyncQueueItem['op'], payload?: SyncQueueItem['payload']): SyncQueueItem {
@@ -113,7 +115,7 @@ function migrateScopedState(input: unknown, storageScope: string, userEmail: str
   return withoutPublicDemoTrip(migrateAppState(input), storageScope, userEmail);
 }
 
-export function useAppState(syncAvailable = false, storageScope = 'local', userEmail: string | null = null) {
+export function useAppState(syncAvailable = false, storageScope = 'local', userEmail: string | null = null, userId = '') {
   const [state, setState] = useState<AppState>(() => {
     return restoreQueue(withoutPublicDemoTrip(loadState(storageScope), storageScope, userEmail));
   });
@@ -196,72 +198,19 @@ export function useAppState(syncAvailable = false, storageScope = 'local', userE
     });
   }, [syncAvailable, storageScope, userEmail]);
 
-  const upsertReceipt = useCallback((receipt: Receipt) => {
-    setState((prev) => {
-      const shouldQueue = prev.autoSync && (syncAvailable || hasCredentialBrokerSession(prev));
-      const stamped = stampReceiptForTrip(prev, {
-        ...receipt,
-        syncStatus: shouldQueue ? 'queued' : 'local',
-      });
-      const idx = prev.receipts.findIndex((r) => r.id === receipt.id);
-      const syncQueue = prev.autoSync && (syncAvailable || hasCredentialBrokerSession(prev))
-        ? enqueueSyncItem(prev.syncQueue, queueItem('receipt', stamped.id, idx < 0 ? 'create' : 'update', {
-            notionPageId: stamped.notionPageId,
-            supabaseId: stamped.supabaseId,
-            tripId: stamped.tripId,
-            sourceId: stamped.sourceId || stamped.id,
-            version: stamped.version,
-            syncRevision: stamped.syncRevision,
-            updatedAt: stamped.updatedAt,
-          }))
-        : prev.syncQueue;
-      if (idx < 0) return { ...prev, receipts: [...prev.receipts, stamped], syncQueue };
-      const next = prev.receipts.slice();
-      next[idx] = { ...next[idx], ...stamped };
-      return { ...prev, receipts: next, syncQueue };
-    });
-  }, [syncAvailable]);
-
-  const deleteReceipt = useCallback((receipt: Receipt) => {
-    const rawSourceId = receipt.sourceId || receipt.id;
-    const tombstoneKey = receiptSourceTombstoneKey(receipt);
-    const deletedAt = Date.now();
-    setState((prev) => ({
-      ...prev,
-      receipts: prev.receipts.filter((r) => r.id !== receipt.id),
-      notionDeletedIds: receipt.notionPageId
-        ? [...(prev.notionDeletedIds || []), receipt.notionPageId].slice(-500)
-        : prev.notionDeletedIds,
-      notionDeletedSourceIds: tombstoneKey
-        ? [...(prev.notionDeletedSourceIds || []), tombstoneKey].slice(-500)
-        : prev.notionDeletedSourceIds,
-      receiptTombstones: {
-        ...(prev.receiptTombstones || {}),
-        [tombstoneKey]: {
-          supabaseId: receipt.supabaseId || receipt.id,
-          sourceId: rawSourceId,
-          tripId: receipt.tripId || prev.activeTripId || '',
-          version: Math.max(1, Number(receipt.version) || 1),
-          syncRevision: Math.max(0, Number(receipt.syncRevision) || 0),
-          deletedAt,
-          pending: true,
-        },
+  const { upsertReceipt, appendReceipts, deleteReceipt } = useReceiptWrites<Receipt, SyncQueueItem, AppState>(
+    state, setState, flushSync, {
+      trip: activeTrip(state), userId, connected: syncAvailable || hasCredentialBrokerSession(state),
+      stamp: (row, queued) => stampReceiptForTrip(state, { ...row, syncStatus: queued ? 'queued' : 'local' }),
+      deleted: row => isReceiptTombstoned(state, row),
+      tombstoneKey: receiptSourceTombstoneKey,
+      enqueue: (queue, change) => {
+        const jobs = change.type === 'delete-receipt'
+          ? queue?.filter(job => job.type !== 'receipt' || job.entityId !== change.entityId) : queue;
+        return enqueueSyncItem(jobs, queueItem(change.type, change.entityId, change.op, change.payload));
       },
-      syncQueue: prev.autoSync && (syncAvailable || hasCredentialBrokerSession(prev))
-        ? enqueueSyncItem(prev.syncQueue, queueItem('delete-receipt', receipt.id, 'delete', {
-            notionPageId: receipt.notionPageId,
-            supabaseId: receipt.supabaseId,
-            tripId: receipt.tripId,
-            tripSupabaseId: prev.trips?.find(trip => trip.id === receipt.tripId)?.supabaseId,
-            sourceId: rawSourceId,
-            tombstoneKey,
-            version: receipt.version,
-            syncRevision: receipt.syncRevision,
-            updatedAt: receipt.updatedAt,
-          }))
-        : prev.syncQueue,
-    }));
-  }, [syncAvailable]);
+    },
+  );
 
   const resetLocal = useCallback(async () => {
     await clearIndexedState(storageScope);
@@ -272,5 +221,5 @@ export function useAppState(syncAvailable = false, storageScope = 'local', userE
     setState(withoutPublicDemoTrip({ ...DEFAULT_STATE, receipts: [] }, storageScope, userEmail));
   }, [storageScope, userEmail]);
 
-  return { state, setState, updateState, upsertReceipt, deleteReceipt, resetLocal, pausePersistence, hydratedScope, isHydratingScope: hydratedScope !== storageScope };
+  return { state, setState, updateState, upsertReceipt, appendReceipts, deleteReceipt, resetLocal, pausePersistence, hydratedScope, isHydratingScope: hydratedScope !== storageScope };
 }

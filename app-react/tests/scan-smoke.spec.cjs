@@ -1,8 +1,16 @@
+const {installPersonalAi} = require('../../app-compact/tests/helpers/personal-ai.cjs');
 const { test, expect } = require('@playwright/test');
 
 test.use({ viewport: { width: 390, height: 844 } });
 
 test('Scan tab manual, voice, email, currency, and cleanup flows', async ({ page }) => {
+  await installPersonalAi(page, ['google', 'kimi', 'mimo', 'volcano'], false, 'react');
+  await page.route('**/*/json', route => {
+    const { kind } = route.request().postDataJSON();
+    if (!['voice', 'email'].includes(kind)) return route.abort();
+    return route.fulfill({ json: { ok: true, data: [{ store: kind === 'voice' ? 'M5 Voice Cafe' : 'M5 Email Lunch',
+      date: '2026-05-08', total: kind === 'voice' ? 1234 : 888, currency: 'JPY' }] } });
+  });
   await page.addInitScript(() => {
     window.__disable_supabase_configured = true;
     localStorage.clear();
@@ -54,7 +62,9 @@ test('Scan tab manual, voice, email, currency, and cleanup flows', async ({ page
     buffer: Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
   });
   await expect(page.getByText('編輯紀錄')).toBeVisible();
-  await expect(page.getByLabel('店名 / 項目')).toHaveValue('m5-camera-receipt');
+  await expect(page.getByLabel('店名 / 項目')).toHaveValue('');
+  await expect(page.getByLabel('備註')).toHaveValue('');
+  await expect(page.getByRole('dialog').getByText(/未能自動辨識/)).toBeVisible();
   await page.getByRole('button', { name: '取消' }).click();
   await page.locator('#scan-camera-input').setInputFiles({
     name: 'm5-camera-receipt.jpg',
@@ -62,7 +72,9 @@ test('Scan tab manual, voice, email, currency, and cleanup flows', async ({ page
     buffer: Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
   });
   await expect(page.getByText('編輯紀錄')).toBeVisible();
-  await expect(page.getByLabel('店名 / 項目')).toHaveValue('m5-camera-receipt');
+  await expect(page.getByLabel('店名 / 項目')).toHaveValue('');
+  await expect(page.getByLabel('備註')).toHaveValue('');
+  await expect(page.getByRole('dialog').getByText(/未能自動辨識/)).toBeVisible();
   await page.getByRole('button', { name: '取消' }).click();
 
   await page.getByRole('button', { name: '手動', exact: true }).click();
@@ -103,8 +115,8 @@ test('Scan tab manual, voice, email, currency, and cleanup flows', async ({ page
   await page.getByRole('button', { name: '取消' }).click();
 
   await page.getByRole('button', { name: 'Email' }).click();
-  await page.getByRole('button', { name: '複製 Gmail' }).click();
-  await expect(page.getByText('ftjdfr+expense@gmail.com')).toBeVisible();
+  await expect(page.getByRole('button', { name: '複製 Gmail' })).toHaveCount(0);
+  await expect(page.getByText(/不讀取共享信箱/)).toBeVisible();
   await page.getByPlaceholder('貼 booking confirmation / email 文字').fill('2026-05-08 at M5 Email Lunch 888 yen booking REF55555');
   await page.getByRole('button', { name: '解析文字' }).click();
   await expect(page.getByRole('heading', { name: 'Batch Confirm' })).toBeVisible();
@@ -122,3 +134,5 @@ test('Scan tab manual, voice, email, currency, and cleanup flows', async ({ page
   await page.getByRole('dialog').getByRole('button', { name: '確認刪除' }).click();
   await expect(page.getByText('M5 Email')).toBeHidden();
 });
+
+require('../../scripts/receipt-batch-smoke.cjs').receiptBatch(test, expect, 'http://localhost:8902/travel-expense/react/', 'react');

@@ -169,7 +169,7 @@ export function AmountCalculator({ label, currency, initial = '', kind = 'amount
 
   return createPortal(
     <dialog ref={dialog} className="modal-backdrop amount-calc-layer" aria-labelledby={title} aria-describedby={hint}
-      onKeyDown={handleKey} onCancel={event => { event.preventDefault(); onClose(); }}
+      onKeyDown={handleKey} onCancel={event => { event.stopPropagation(); event.preventDefault(); onClose(); }}
       onClick={event => { event.stopPropagation(); if (event.target === event.currentTarget) onClose(); }}>
       <div className="modal sheet amount-calc-sheet">
         <div className="amount-calc-head">

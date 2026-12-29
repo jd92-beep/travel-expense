@@ -20,7 +20,7 @@
 +  const unsaved = useRef(false);
 +  unsaved.current = saveProblem === 'failed';
 +  nativeBack.current = () => {
-+    const dialog = document.querySelector<HTMLDialogElement>('dialog.trip-invitation[open], dialog.trip-flow[open]');
++    const dialog = document.querySelector<HTMLDialogElement>('dialog.amount-calc-layer[open]') || document.querySelector<HTMLDialogElement>('dialog.trip-invitation[open], dialog.trip-flow[open]');
 +    if (dialog) { dialog.dispatchEvent(new Event('cancel', { cancelable: true })); return true; }
 +    const sheets = Array.from(document.querySelectorAll<HTMLElement>('.modal-backdrop, .planner-tools-backdrop'))
 +      .filter(node => node.getClientRects().length > 0);
@@ -74,8 +74,8 @@
 +    };
 +  }, []);
 
-   const importReceipts = (receipts: Receipt[]) => {
-     if (scanScopeRef.current !== scanScope) return;
+   const importReceipts = (rows: Receipt[]) => isCurrentTrip() && appendReceipts(rows);
+   const staleEntry = () => alert('呢筆紀錄、旅程或權限已變更，未有修改。請重新開啟最新紀錄。');
 --- a/src/lib/supabase.ts
 +++ b/src/lib/supabase.ts
 @@ -216,16 +216,65 @@

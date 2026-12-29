@@ -35,7 +35,13 @@ export function TripFlow({ title, eyebrow, icon, progress, children, actions, on
   }, [stepKey]);
 
   return <dialog ref={dialog} className={'trip-flow ' + (className || '')} aria-labelledby={titleId} aria-modal="true"
-    onCancel={event => { event.preventDefault(); if (!locked) onDismiss(); }}
+    onCancel={event => {
+      // React also delivers cancel from a child portal (e.g. a calculator).
+      if (event.target !== event.currentTarget) return;
+      event.stopPropagation();
+      event.preventDefault();
+      if (!locked) onDismiss();
+    }}
     onClick={event => {
       if (locked || event.target !== event.currentTarget) return;
       const box = event.currentTarget.getBoundingClientRect();

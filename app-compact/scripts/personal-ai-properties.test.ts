@@ -61,3 +61,38 @@ for (const [n,provider] of providers.entries()) {
 }
 assert.equal(seals,6); assert.equal(uses,12);
 console.log('Personal AI device properties passed for six providers: ciphertext-only persistence, refresh, re-login, account isolation and scoped erasure.');
+
+// A delayed session proof must not repopulate a cleared device or send a
+// queued document under the next login, even for the same Google account.
+for (const mode of ['erase', 'relogin', 'trip']) {
+  const identity = sessionFor('delayed-fixture-' + mode);
+  session = identity;
+  const scope = aiSessionScope(identity)!;
+  storage.setItem(scope.prefix + 'google', JSON.stringify(seal));
+  let current = true;
+  let resume!: () => void;
+  let entered!: () => void;
+  const arrived = new Promise<void>(resolve => { entered = resolve; });
+  const delayed = new Promise<void>(resolve => { resume = resolve; });
+  let posted = 0;
+  globalThis.fetch = async url => {
+    if (String(url).endsWith('/ai/google-session')) {
+      entered();
+      await delayed;
+      return Response.json({ grant: seal });
+    }
+    posted++;
+    return Response.json({ ok: true });
+  };
+  const pending = client().personalTask({}, '/google/json', 'google', input, id => id === identity.user.id && current);
+  await arrived;
+  if (mode === 'erase') clearAccountAiData(identity);
+  else if (mode === 'relogin') session = sessionFor(identity.user.id, 'oauth', 'second-login');
+  else current = false;
+  resume();
+  await assert.rejects(pending);
+  assert.equal(posted, 0);
+  if (mode !== 'trip') assert.equal(storage.getItem(scope.prefix + 'session'), null);
+  clearAccountAiData(identity);
+}
+console.log('Personal AI delayed grant: erasure, same-user re-login and trip switch suppressed.');

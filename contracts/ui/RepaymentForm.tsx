@@ -8,13 +8,14 @@ type Transfer = { from: Member; to: Member; amount: number };
 
 export function RepaymentForm({ tripId, transfer, today, currency, onRecord, onCancel }: {
   tripId: string; transfer: Transfer; today: string; currency: string;
-  onRecord: (record: PaymentRecord) => void; onCancel: () => void;
+  onRecord: (record: PaymentRecord) => boolean; onCancel: () => void;
 }) {
   const [input, setInput] = useState(String(transfer.amount));
   const [date, setDate] = useState(today);
   const [note, setNote] = useState('');
   const form = useRef<HTMLFormElement>(null);
   const saved = useRef(false);
+  const [rejected, setRejected] = useState(false);
   const check = repaymentCheck(input, currency, transfer.amount);
   const show = (n: number) => currency + ' ' + moneyText(n, currency);
   useEffect(() => {
@@ -28,7 +29,10 @@ export function RepaymentForm({ tripId, transfer, today, currency, onRecord, onC
         event.preventDefault();
         if (!validPaymentDate(date) || !check.amount || saved.current) return;
         saved.current = true;
-        onRecord(newRepayment(tripId, transfer, check.amount, currency, date, note));
+        if (!onRecord(newRepayment(tripId, transfer, check.amount, currency, date, note))) {
+          saved.current = false;
+          setRejected(true);
+        }
       }}>
       <strong>{transfer.from.name} → {transfer.to.name}</strong>
       <p>只記錄已完成嘅還款，全團可見。唔會轉帳，亦唔會計入開支。</p>
@@ -41,6 +45,7 @@ export function RepaymentForm({ tripId, transfer, today, currency, onRecord, onC
       </p>
       <label>還款日期<input type="date" value={date} required onChange={e => setDate(e.target.value)} /></label>
       <label>備註（選填）<input maxLength={500} value={note} onChange={e => setNote(e.target.value)} /></label>
+      {rejected && <p role="alert">旅程或紀錄已變更，未有儲存。請核對最新餘額。</p>}
       <div className="repayment-actions">
         <button type="button" className="secondary" onClick={onCancel}>取消</button>
         <button type="submit" className="primary" disabled={!!check.error || !validPaymentDate(date)}>確認已還款</button>

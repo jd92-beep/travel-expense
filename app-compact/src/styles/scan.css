@@ -195,6 +195,18 @@
   letter-spacing: 0.14em;
 }
 
+.scan-stamp-face .scan-ai-flag { display: none; }
+@media (max-width: 639px) and (max-height: 660px) {
+  /* The explanatory heading is collapsed only on short screens. */
+  .scan-stamp-face .scan-ai-flag {
+    display: inline-block;
+    border: 1px solid currentColor;
+    padding: 2px 5px;
+    border-radius: 6px;
+    letter-spacing: 0;
+  }
+}
+
 /* ---------------------------------------------------------------- reading state */
 
 .scan-reading {

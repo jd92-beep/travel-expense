@@ -54,7 +54,7 @@ for (const [size, mask] of [[2, 2], [5, 13], [7, 72]]) {
     await expect(review).toHaveCount(size);
     const incomplete = rows.filter(r => !r.date);
     const complete = rows.filter(r => r.date);
-    await page.getByRole('button', { name: /全部儲存/ }).click();
+    await page.getByRole('button', { name: /全部儲存|儲存已選/ }).click();
     await expect(review).toHaveCount(incomplete.length);
     const own = async () => (await saved(page)).receipts.filter(r => r.store.includes('測試餐點'));
     await expect.poll(async () => (await own()).map(r => r.total).sort((a, b) => a - b)).toEqual(complete.map(r => r.total));
@@ -62,7 +62,7 @@ for (const [size, mask] of [[2, 2], [5, 13], [7, 72]]) {
       await expect(review.nth(index).getByLabel('店名', { exact: true })).toHaveValue('⏳ ' + item.store);
       await review.nth(index).getByLabel('日期', { exact: true }).fill(dates);
     }
-    await page.getByRole('button', { name: /全部儲存/ }).click();
+    await page.getByRole('button', { name: /全部儲存|儲存已選/ }).click();
     await expect(review).toHaveCount(0);
     const savedRows = await own();
     expect(savedRows.map(r => r.total).sort((a, b) => a - b)).toEqual(rows.map(r => r.total));
@@ -113,7 +113,7 @@ test('batch imports stay in selected trip when another trip has the same dates',
   await page.getByPlaceholder('貼上預訂確認信').fill('大阪批次午餐收據');
   await page.getByRole('button', { name: '解析文字' }).click();
   await expect(page.locator('.batch-item')).toHaveCount(1);
-  await page.getByRole('button', { name: /全部儲存/ }).click();
+  await page.getByRole('button', { name: /全部儲存|儲存已選/ }).click();
   await expect(page.locator('.batch-item')).toHaveCount(0);
   await expect.poll(async () => (await saved(page)).receipts.find(r => r.store.includes('大阪批次午餐'))).toMatchObject({ tripId: 'entry-osaka', tripLinkSource: 'explicit', total: 1000 });
 });
@@ -230,7 +230,7 @@ test('the batch keypad changes only its selected receipt and leaves the review o
   await expect(items.first().getByLabel('金額', { exact: true })).toHaveValue('125');
   await expect(items.last().getByLabel('金額', { exact: true })).toHaveValue('150');
   expect((await saved(page)).receipts).toHaveLength(1); // only the unrelated trip fixture
-  await page.getByRole('button', { name: /全部儲存/ }).click();
+  await page.getByRole('button', { name: /全部儲存|儲存已選/ }).click();
   await expect(items).toHaveCount(0);
   await expect.poll(async () => (await saved(page)).receipts.find(r => r.store === '⏳ 早餐')).toMatchObject({
     total: 150, originalAmount: 150, currency: 'JPY', hkdAmount: 7.5, tripId: 'entry-tokyo',

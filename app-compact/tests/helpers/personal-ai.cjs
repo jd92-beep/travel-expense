@@ -1,5 +1,6 @@
 // Only the browser test intercepts this module. The app receives a resolved Google session.
-async function installPersonalAi(page, providers = ['openrouter'], scopedApp = true) {
+async function installPersonalAi(page, providers = ['openrouter'], scopedApp = true, client = 'compact') {
+  if (!['react', 'compact'].includes(client)) throw new Error('Unexpected client.');
   await page.addInitScript((providers) => {
     const id = '97000000-0000-4000-8000-000000000001';
     const issuer = 'https://fixture.supabase.co/auth/v1';
@@ -15,7 +16,7 @@ async function installPersonalAi(page, providers = ['openrouter'], scopedApp = t
     };
   },providers);
   await page.route('**/src/lib/supabase.ts', route => route.fulfill({contentType:'application/javascript',body:`
-    export * from '/travel-expense/compact/src/lib/supabase.ts?actual';
+    export * from '/travel-expense/${client}/src/lib/supabase.ts?actual';
     window.installAiFixtureStorage();
     ${scopedApp ? 'export const useSupabaseAuth = () => ({configured:true,loading:false,session:window.aiFixtureSession});' : ''}
     export function getSupabaseClient(){

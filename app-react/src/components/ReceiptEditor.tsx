@@ -10,7 +10,8 @@ import { receiptEditable } from '../../../contracts/repayment';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CATEGORIES, PAYMENTS } from '../lib/constants';
 import { SUPPORTED_CURRENCIES } from '../lib/currency';
-import { getPersons, safePhotoUrl, todayForReceipts, compressPhoto } from '../lib/domain';
+import { getPersons, safePhotoUrl, todayForReceipts } from '../lib/domain';
+import { prepareAttachment } from '../../../contracts/receipt-image';
 import type { AppState, CategoryId, PaymentId, Receipt, SplitMode } from '../lib/types';
 import { ReceiptPhotoModal } from './ReceiptPhotoModal';
 
@@ -29,6 +30,7 @@ function validAmount(value: string): number | null {
 type EditorProps = {
   state: AppState;
   receipt?: Receipt | null;
+  captureIssue?: string;
   onCancel: () => void;
   currentUserId?: string;
   onSave: (receipt: Receipt) => void;
@@ -54,6 +56,7 @@ export function ReceiptEditor(props: EditorProps) {
 function ExpenseEditor({
   state,
   receipt,
+  captureIssue,
   onCancel,
   readOnly,
   onSave,
@@ -62,6 +65,9 @@ function ExpenseEditor({
 }: EditorProps & { readOnly: boolean }) {
   const persons = useMemo(() => getPersons(state), [state]);
   const first = persons[0] || { id: '', name: '' };
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoError, setPhotoError] = useState('');
+  const photoRevision = useRef(0);
   const photoRef = useRef<HTMLInputElement | null>(null);
   const mountedRef = useRef(true);
   const [viewPhoto, setViewPhoto] = useState<Receipt | null>(null);
@@ -109,22 +115,29 @@ function ExpenseEditor({
   const set = <K extends keyof Receipt>(key: K, value: Receipt[K]) => setDraft((d) => ({ ...d, [key]: value }));
 
   async function attachPhoto(file?: File) {
-    if (!file || readOnly) return;
-    const dataUrl = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result || ''));
-      reader.onerror = () => reject(reader.error || new Error('讀取相片失敗'));
-      reader.readAsDataURL(file);
-    });
-    if (!mountedRef.current) return;
-
-    const [, mime = '', base64 = ''] = dataUrl.match(/^data:([^;]+);base64,(.*)$/) || [];
-    
-    // Auto compress to 800px width to keep localStorage lightweight (~50-80KB) and prevent size limit crashes
-    const compressed = await compressPhoto(base64, mime, 800);
-    setDraft((d) => ({ ...d, photoThumb: compressed || base64 }));
-    
-    if (photoRef.current) photoRef.current.value = '';
+    if (!file || readOnly || photoBusy) return;
+    const revision = ++photoRevision.current;
+    setPhotoBusy(true);
+    setPhotoError('');
+    try {
+      const compressed = await prepareAttachment(file);
+      if (!mountedRef.current || revision !== photoRevision.current) return;
+      setDraft((d) => ({
+        ...d,
+        photoThumb: compressed,
+        photoUrl: '',
+        _photoSyncedToNotion: false,
+        _photoBodyBlockAdded: false,
+        notionFileUploadId: undefined,
+      }));
+    } catch {
+      if (mountedRef.current && revision === photoRevision.current) setPhotoError('加相失敗，請揀 24 MB 以內嘅 JPG 或 PNG。');
+    } finally {
+      if (mountedRef.current && revision === photoRevision.current) {
+        setPhotoBusy(false);
+        if (photoRef.current) photoRef.current.value = '';
+      }
+    }
   }
 
 
@@ -135,7 +148,7 @@ function ExpenseEditor({
         onSubmit={(event) => {
           event.preventDefault();
           const total = parsedTotal;
-          if (readOnly) return;
+          if (readOnly || photoBusy) return;
           const originalAmount = validAmount(originalText);
           if (total == null || originalAmount == null) {
             alert(`金額必須係 0 至 ${MAX_RECEIPT_AMOUNT.toLocaleString()} 之間嘅有效數字`);
@@ -174,6 +187,7 @@ function ExpenseEditor({
 
         {readOnly && <p className="muted" role="status">只可檢視：僅建立者可編輯或刪除此紀錄。</p>}
         <div className="expense-editor-scroll">
+        {captureIssue && <p className="muted field-hint" role="status">{captureIssue}</p>}
         <fieldset disabled={readOnly} className="expense-editor-fields">
         <label>店名 / 項目
           <input value={draft.store} onChange={(e) => set('store', e.target.value)} data-modal-initial-focus />
@@ -269,6 +283,8 @@ function ExpenseEditor({
           <textarea value={draft.note || ''} onChange={(e) => set('note', e.target.value)} rows={3} />
         </label>
         <input ref={photoRef} hidden type="file" accept="image/*" onChange={(e) => attachPhoto(e.target.files?.[0])} />
+        {photoError && <p role="alert">{photoError}</p>}
+        {photoBusy && <p role="status">整理收據相片中…</p>}
         <div className="photo-tools">
           {(draft.photoThumb || draft.photoUrl) && (
             <button className="photo-thumb" type="button" onClick={() => setViewPhoto(draft)}>
@@ -285,10 +301,10 @@ function ExpenseEditor({
               />
             </button>
           )}
-          <button type="button" className="secondary" onClick={() => photoRef.current?.click()}>加入 / 更換收據相</button>
+          <button type="button" className="secondary" disabled={photoBusy} onClick={() => photoRef.current?.click()}>加入 / 更換收據相</button>
           {((draft.photoThumb || draft.photoUrl) || onAddToItinerary) && (
             <div className="photo-secondary-actions">
-              {(draft.photoThumb || draft.photoUrl) && <button type="button" className="danger" onClick={() => setDraft((d) => ({ ...d, photoThumb: '', photoUrl: '' }))}>刪除相片</button>}
+              {(draft.photoThumb || draft.photoUrl) && <button type="button" className="danger" disabled={photoBusy} onClick={() => setDraft((d) => ({ ...d, photoThumb: '', photoUrl: '', _photoSyncedToNotion: false, notionFileUploadId: undefined, _photoBodyBlockAdded: false }))}>刪除相片</button>}
               {onAddToItinerary && <button type="button" className="secondary" onClick={() => {
                 const total = parsedTotal;
                 if (total == null) {
@@ -308,7 +324,7 @@ function ExpenseEditor({
             {receipt && onDelete && !readOnly ? <button type="button" className="danger" onClick={() => setShowDeleteConfirm(true)}>刪除</button> : null}
           </div>
           <div className="receipt-final-actions">
-            {!readOnly && <button type="submit" className="primary">儲存</button>}
+            {!readOnly && <button type="submit" disabled={photoBusy} className="primary">儲存</button>}
             <button type="button" className="secondary" onClick={onCancel}>取消</button>
           </div>
         </div>

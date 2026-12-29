@@ -1,5 +1,5 @@
 import { currencyOfTrip } from '../../../contracts/trip-currency';
-import { getReceiptHkdAmount, getReceiptTripAmount } from '../../../contracts/ledger-currency';
+import { getReceiptHkdAmount, getReceiptTripAmount, perHkdForCurrency } from '../../../contracts/ledger-currency';
 export { getReceiptHkdAmount, getReceiptTripAmount } from '../../../contracts/ledger-currency';
 import { CATEGORIES, ITINERARY, PAYMENTS } from './constants';
 import { settleLedger, isRepayment } from '../../../contracts/settlement';
@@ -174,8 +174,12 @@ export function isPendingReceipt(receipt: Receipt): boolean {
 }
 
 export function hkd(jpy: number, state: AppState): number {
-  const rate = Math.max(0.1, Number(state.rate) || 20.36);
+  const rate = perHkdForCurrency(state, 'JPY');
   return Math.round((Number(jpy) || 0) / rate);
+}
+
+export function receiptCurrencyForDate(state: AppState, date?: string, itinerary = getItinerary(state)) {
+  return itinerary.find(day => day.date === date)?.currency || getResolvedTripCurrency(state, activeTrip(state));
 }
 
 export function getResolvedTripCurrency(state: AppState, trip: Parameters<typeof currencyOfTrip>[0]): string {
@@ -416,71 +420,6 @@ export function exportCsv(state: AppState): void {
   a.download = `${(currentTrip.name || 'travel-expense').replace(/[^\w\u4e00-\u9fff-]+/g, '-')}-receipts-${todayYmd()}.csv`;
   a.click();
   window.setTimeout(() => URL.revokeObjectURL(a.href), 1500);
-}
-
-export async function compressPhoto(base64: string, mime?: string, maxWOverride?: number): Promise<string | null> {
-  if (!base64) return null;
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => {
-      try {
-        const maxW = maxWOverride || 480;
-        const scale = Math.min(1, maxW / img.width);
-        const c = document.createElement('canvas');
-        c.width = Math.round(img.width * scale);
-        c.height = Math.round(img.height * scale);
-        const ctx = c.getContext('2d');
-        if (!ctx) {
-          resolve(null);
-          return;
-        }
-        ctx.drawImage(img, 0, 0, c.width, c.height);
-        const dataUrl = c.toDataURL('image/jpeg', 0.65);
-        resolve(dataUrl.split(',')[1] || null);
-      } catch (e) {
-        console.warn('[compressPhoto] failed:', e instanceof Error ? e.message : String(e));
-        resolve(null);
-      }
-    };
-    img.onerror = () => resolve(null);
-    img.src = `data:${mime || 'image/jpeg'};base64,${base64}`;
-  });
-}
-
-export async function prepareForOCR(base64: string, mime?: string): Promise<{ base64: string; mime: string }> {
-  if (!base64) return { base64, mime: mime || 'image/jpeg' };
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => {
-      try {
-        const longer = Math.max(img.width, img.height);
-        if (longer <= 2016) {
-          resolve({ base64, mime: mime || 'image/jpeg' });
-          return;
-        }
-        const scale = 2016 / longer;
-        const w = Math.round(img.width * scale);
-        const h = Math.round(img.height * scale);
-        const c = document.createElement('canvas');
-        c.width = w;
-        c.height = h;
-        const ctx = c.getContext('2d');
-        if (!ctx) {
-          resolve({ base64, mime: mime || 'image/jpeg' });
-          return;
-        }
-        ctx.drawImage(img, 0, 0, w, h);
-        const dataUrl = c.toDataURL('image/jpeg', 0.85);
-        const out = dataUrl.split(',')[1] || base64;
-        resolve({ base64: out, mime: 'image/jpeg' });
-      } catch (e) {
-        console.warn('[prepareForOCR] failed, using original:', e instanceof Error ? e.message : String(e));
-        resolve({ base64, mime: mime || 'image/jpeg' });
-      }
-    };
-    img.onerror = () => resolve({ base64, mime: mime || 'image/jpeg' });
-    img.src = `data:${mime || 'image/jpeg'};base64,${base64}`;
-  });
 }
 
 export function openMapExternal(mapUrl: string | undefined, name: string, address?: string): void {

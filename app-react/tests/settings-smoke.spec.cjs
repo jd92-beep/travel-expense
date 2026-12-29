@@ -379,8 +379,8 @@ test('Settings expandable cards, safe broker actions, backup, restore, and trust
   await setAccordion(page, 'Email');
   await page.getByRole('button', { name: /Pull pending email/ }).click();
   await expect(page.getByText(/已同步檢查 .*暫時無待確認 email/)).toBeVisible();
-  await page.getByRole('button', { name: /複製 Shortcut URL/ }).click();
-  await expect(page.getByText(/shortcuts:\/\/|已複製 Shortcut URL/)).toBeVisible();
+  await expect(page.getByRole('button', { name: /複製 Shortcut URL|複製 Gmail/ })).toHaveCount(0);
+  await expect(page.getByText(/不使用共享 Gmail inbox/)).toBeVisible();
 
   await setAccordion(page, '資料管理');
   await page.locator('#settings-data-panel').getByRole('button', { name: /清除裝置信任/ }).click();

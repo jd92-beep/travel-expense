@@ -204,7 +204,11 @@ for (const failed of [false, true]) {
     await expect(page.locator('.scan-reading')).toHaveCount(0);
     await expect(editor.getByLabel('日期', { exact: true })).toHaveValue('');
     if (failed) {
-      await expect(editor.getByLabel('備註')).toContainText('OCR 未完成');
+      // Recognition diagnostics belong to this review, not the user's saved note.
+      const issue = editor.getByRole('status').filter({ hasText: '未能自動辨識' });
+      await expect(issue).toBeVisible();
+      await expect(issue).toContainText(/quota|429|用量|配額/i);
+      await expect(editor.getByLabel('備註')).toHaveValue('');
       await editor.getByLabel('店名 / 項目').fill('築地市場午餐');
       await editor.getByLabel('金額', { exact: true }).fill('2,480');
     } else {
@@ -219,6 +223,11 @@ for (const failed of [false, true]) {
     await editor.getByRole('button', { name: '儲存', exact: true }).click();
     await expect(editor).toHaveCount(0);
     expect((await saved(page)).receipts.find(r => r.store === '築地市場午餐')).toMatchObject({ total: 2480, hkdAmount: 124, currency: 'JPY', tripId: 'entry-tokyo' });
+    if (failed) {
+      const stored = (await saved(page)).receipts.find(r => r.store === '築地市場午餐');
+      expect(stored.note || '').toBe('');
+      expect(JSON.stringify(stored)).not.toMatch(/tsukiji|quota|disposable fixture/i);
+    }
     expect(calls).toBe(1);
   });
 }

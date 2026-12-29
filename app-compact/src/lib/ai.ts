@@ -1,3 +1,4 @@
+import { capturedAmount, capturedMoney, extractedRows } from '../../../contracts/receipt-batch';
 import { serializeLineItems } from './receiptItems';
 import { packingSuggestions, dayQuestions } from './journeyActivities';
 import type { TravelTask } from './credentialBroker';
@@ -10,7 +11,7 @@ import { DEFAULT_AI_MODEL_ID, DEFAULT_GOOGLE_BACKUP_MODEL, AI_MODELS } from './c
 import { resolveCatalogAiModelId } from './providerCatalog.ts';
 import type { AppState, CategoryId, ItineraryDay, PaymentId, Receipt, ReceiptLineItem, TripDraft, TripExtractionReport, TripIntelligence, TripProfile } from './types';
 import { validateItinerary } from './domain';
-import { prepareScan } from './receiptImage';
+import { prepareScan } from '../../../contracts/receipt-image';
 import { isCurrencyCode, SUPPORTED_CURRENCIES } from './currency';
 
 
@@ -91,14 +92,6 @@ function toHalfWidthDigits(text: string): string {
   return text.replace(/[０-９．]/g, (ch) => (ch === '．' ? '.' : String.fromCharCode(ch.charCodeAt(0) - 0xfee0)));
 }
 
-function coerceAmount(value: unknown): number {
-  if (typeof value === 'number') return Number.isFinite(value) ? Math.abs(value) : 0;
-  const digits = toHalfWidthDigits(String(value ?? '')).replace(/[^\d.]/g, '');
-  if (!digits) return 0;
-  const parsed = Number(digits);
-  return Number.isFinite(parsed) ? Math.abs(parsed) : 0;
-}
-
 function coerceTime(value: unknown): string {
   const m = toHalfWidthDigits(String(value ?? '')).match(/([01]?\d|2[0-3])[:：時]([0-5]\d)/);
   return m ? `${m[1].padStart(2, '0')}:${m[2]}` : '';
@@ -127,10 +120,10 @@ function parseLineItems(raw: unknown): ReceiptLineItem[] {
     if (!entry || typeof entry !== 'object') continue;
     const r = entry as Record<string, unknown>;
     const desc = String(r.desc || r.name || r.description || '').trim();
-    // coerceAmount tolerates weak-model output: "¥1,580", "１５８０円", numeric strings.
-    const amount = coerceAmount(r.amount ?? r.price ?? r.total);
+    // capturedAmount tolerates weak-model output: "¥1,580", "１５８０円", numeric strings.
+    const amount = capturedAmount(r.amount ?? r.price ?? r.total);
     if (!desc) continue;
-    const qty = Math.round(coerceAmount(r.qty));
+    const qty = Math.round(capturedAmount(r.qty));
     items.push({
       id: `li_${Date.now()}_${Math.random().toString(16).slice(2)}`,
       desc,
@@ -161,14 +154,6 @@ function validPayment(value: unknown): PaymentId {
   if (/suica|ic/.test(v)) return 'suica';
   if (/paypay/.test(v)) return 'paypay';
   return '';
-}
-
-// AI models sometimes hallucinate a currency code or return lowercase/garbage — validate
-// against SUPPORTED_CURRENCIES and drop anything invalid so normalize.ts's itinerary-day
-// derivation can still kick in as the fallback.
-function validCurrency(value: unknown): string | undefined {
-  const v = String(value || '').trim().toUpperCase();
-  return isCurrencyCode(v) ? v : undefined;
 }
 
 function localCalendarYmd(timeZone = 'Asia/Hong_Kong'): string {
@@ -371,11 +356,6 @@ export function isQuotaOrRateLimitError(error: unknown): boolean {
   if (status === 429) return true;
   const message = error instanceof Error ? error.message : String(error || '');
   return /(?:\b429\b|quota|daily limit|rate.?limit|too many requests|resource_?exhausted|用量|配額|配额|限額|限额|限流)/i.test(message);
-}
-
-function isBrokerRouteUnavailable(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error || '');
-  return /(?:\b404\b|not found|route|endpoint|Network error)/i.test(message);
 }
 
 function hasTravelPlan(day: ItineraryDay): boolean {
@@ -1093,15 +1073,17 @@ export function modelAttemptsForKind(state: AppState, kind: 'scan' | 'voice' | '
 async function callModelAttemptJson(
   state: AppState, attempt: ModelAttempt, prompt: TravelTask,
   kind: 'scan' | 'voice' | 'email' | 'trip', image?: { base64: string; mime: string },
+  isCurrent?: (id: string) => boolean,
 ) {
-  return brokerAiJson(state, attempt.provider, prompt, kind, image, attempt.model);
+  return brokerAiJson(state, attempt.provider, prompt, kind, image, attempt.model, isCurrent);
 }
 
 export async function callPreferredJson(
   state: AppState,
   prompt: TravelTask,
   kind: 'scan' | 'voice' | 'email' | 'trip',
-  image?: { base64: string; mime: string }
+  image?: { base64: string; mime: string },
+  isCurrent?: (id: string) => boolean,
 ) {
   const attempts = modelAttemptsForKind(state, kind);
   // Without a per-attempt timeout a hung broker fetch leaves Scan/Settings busy forever
@@ -1112,13 +1094,12 @@ export async function callPreferredJson(
   for (const attempt of attempts) {
     try {
       const result = coerceModelJson(await withTimeout(
-        callModelAttemptJson(state, attempt, prompt, kind, image), attemptTimeoutMs, attempt.label,
+        callModelAttemptJson(state, attempt, prompt, kind, image, isCurrent), attemptTimeoutMs, attempt.label,
       ));
       const rows = kind === 'scan' ? [result] : kind === 'trip' ? null : Array.isArray(result) ? result : [result];
-      if (rows && (!rows.length || rows.some(row => !row || typeof row !== 'object' || !String((row as Receipt).store || '').trim()))) throw new Error('Model returned no valid receipt records');
+      if (rows && (!rows.length || rows.some(row => !row || typeof row !== 'object' || Array.isArray(row) || (!('total' in row) && !String((row as Receipt).store || '').trim())))) throw new Error('Model returned no valid receipt records');
       return result;
     } catch (error) {
-      console.warn(`[AI Routing] ${attempt.label} 嘗試失敗:`, error);
       last = error;
       if (isQuotaOrRateLimitError(error)) {
         throw error instanceof Error ? error : new Error(String(error));
@@ -1140,27 +1121,24 @@ export async function testGoogleBackupConnection(state: AppState): Promise<strin
   return model + ' 個人模型連線正常';
 }
 
-export async function scanReceiptImage(file: File, state: AppState, onPreview: (thumb: string) => void, isCurrentTrip: () => boolean): Promise<Receipt> {
+export async function scanReceiptImage(file: File, state: AppState, onPreview: (thumb: string) => void, isCurrentTrip: (id?: string) => boolean): Promise<Receipt> {
   const { image: imageForOCR, photoThumb } = await prepareScan(file, onPreview);
   if (!isCurrentTrip()) throw new Error('旅程已切換，未有傳送相片。');
   const prompt: TravelTask = { task: 'scan', range: state.tripDateRange };
-  const parsed = coerceModelJson(await callPreferredJson(state, prompt, 'scan', imageForOCR)) as Partial<Receipt> & { lineItems?: unknown };
+  const parsed = coerceModelJson(await callPreferredJson(state, prompt, 'scan', imageForOCR, isCurrentTrip)) as Partial<Receipt> & { lineItems?: unknown };
   const lineItems = parseLineItems(parsed.lineItems);
-  const currency = validCurrency(parsed.currency);
+  const money = capturedMoney(parsed.total, parsed.currency, isCurrencyCode);
   return {
     id: `scan_${Date.now()}_${Math.random().toString(16).slice(2)}`,
-    store: String(parsed.store || file.name.replace(/\.[^.]+$/, '') || '掃描收據'),
-    total: coerceAmount(parsed.total),
+    store: String(parsed.store || ''),
+    ...money,
     date: /^\d{4}-\d{2}-\d{2}$/.test(String(parsed.date || '')) ? String(parsed.date) : '',
     time: coerceTime(parsed.time),
     address: String(parsed.address || ''),
     bookingRef: String(parsed.bookingRef || ''),
     category: validCategory(parsed.category),
     payment: validPayment(parsed.payment),
-    // normalize.ts falls back to the itinerary day's currency when this is undefined.
-    currency,
-    originalCurrency: currency,
-    itemsText: lineItems.length ? serializeLineItems(lineItems, (currency || '') + ' ') : String(parsed.itemsText || ''),
+    itemsText: lineItems.length ? serializeLineItems(lineItems, (money.currency || '') + ' ') : String(parsed.itemsText || ''),
     lineItems: lineItems.length ? lineItems : undefined,
     note: String(parsed.note || ''),
     personId: state.persons?.[0]?.id || '',
@@ -1172,35 +1150,26 @@ export async function scanReceiptImage(file: File, state: AppState, onPreview: (
 }
 
 
-export async function parseTextWithAi(text: string, state: AppState, source: string): Promise<Receipt[]> {
-  const prompt: TravelTask = { task: 'receipts', source: text.slice(0, 60000), range: state.tripDateRange };
-  let parsed: unknown;
-  try {
-    parsed = coerceModelJson(await callPreferredJson(state, prompt, source.includes('voice') ? 'voice' : 'email'));
-  } catch (error) {
-    throw error instanceof Error ? error : new Error(redactedError(error));
-  }
-  if (!parsed) throw new Error('AI returned empty response');
-  const rows = Array.isArray(parsed) ? parsed.filter((r): r is NonNullable<typeof r> => r != null) : parsed ? [parsed] : [];
-  if (!rows.length) throw new Error('AI 冇擷取到紀錄，請檢查原文或選擇另一款模型。');
+export async function parseTextWithAi(text: string, state: AppState, source: string, isCurrentTrip?: (id?: string) => boolean): Promise<Receipt[]> {
+  if (text.length > 60000) throw new Error('每次最多 60,000 字，請分批核對。');
+  const prompt: TravelTask = { task: 'receipts', source: text, range: state.tripDateRange };
+  const parsed = await callPreferredJson(state, prompt, source.includes('voice') ? 'voice' : 'email', undefined, isCurrentTrip);
+  const rows = extractedRows(parsed);
   return rows.map((row, i) => {
     const r = row as Partial<Receipt>;
-    const currency = validCurrency(r.currency);
+    const money = capturedMoney(r.total, r.currency, isCurrencyCode);
     const lineItems = parseLineItems(r.lineItems);
     return {
       id: `${source}_${Date.now()}_${i}_${Math.random().toString(16).slice(2)}`,
       store: String(r.store || '文字匯入'),
-      total: coerceAmount(r.total),
+      ...money,
       date: /^\d{4}-\d{2}-\d{2}$/.test(String(r.date || '')) ? String(r.date) : '',
       time: String(r.time || ''),
       address: String(r.address || ''),
       bookingRef: String(r.bookingRef || ''),
       category: validCategory(r.category),
       payment: validPayment(r.payment),
-      // normalize.ts falls back to the itinerary day's currency when this is undefined.
-      currency,
-      originalCurrency: currency,
-      itemsText: lineItems.length ? serializeLineItems(lineItems, (currency || '') + ' ') : String(r.itemsText || ''),
+      itemsText: lineItems.length ? serializeLineItems(lineItems, (money.currency || '') + ' ') : String(r.itemsText || ''),
       lineItems,
       note: String(r.note || ''),
       personId: state.persons?.[0]?.id || '',
@@ -1647,8 +1616,6 @@ export async function parseTripParagraph(paragraph: string, state: AppState): Pr
         // Quota / 429 is a hard stop — do not fall through to other models or local extraction.
         if (explicitlySelected || isTripHardStop(error)) throw error;
         warnings.push(redactedError(error));
-        const routeLabel = isBrokerRouteUnavailable(error) ? 'backend unavailable' : 'attempt failed';
-        console.warn(`[AI Routing] Trip update ${attempt.label} ${routeLabel}:`, redactedError(error));
       }
     }
     if (explicitlySelected) throw new Error('所選模型冇返回可用行程。');

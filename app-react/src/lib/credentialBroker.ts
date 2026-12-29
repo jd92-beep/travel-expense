@@ -320,13 +320,14 @@ export async function brokerAiJson(
   kind: 'scan' | 'voice' | 'email' | 'trip' | 'test',
   image?: { base64: string; mime: string },
   model?: string,
+  isCurrent?: (userId: string) => boolean,
 ): Promise<unknown> {
   const data = await personalTask<{ ok: boolean; data: unknown }>(state, `/${provider}/json`, provider, {
     input,
     kind,
     image,
     model: model || (provider === 'kimi' ? 'kimi-code' : provider === 'mimo' ? 'mimo-v2.5' : state.googleBackupModel),
-  });
+  }, isCurrent);
   return data.data;
 }
 

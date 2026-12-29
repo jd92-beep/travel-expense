@@ -34,7 +34,7 @@ import '../styles/stats.css';
 
 type StatBucket = { id: string; name: string; color: string; total: number; totalHkd: number; icon?: string };
 
-export function Stats({ state, updateState, onRecord }: { state: AppState; onRecord?: (row: Receipt) => void; updateState: (patch: Partial<AppState>) => void }) {
+export function Stats({ state, updateState, onRecord }: { state: AppState; onRecord?: (row: Receipt) => boolean; updateState: (patch: Partial<AppState>) => void }) {
   const trip = activeTrip(state);
   const scopedState = { ...state, receipts: scopedReceiptsForTrip(state, trip).filter(isExpenseReceipt) };
   const settlement = useMemo(() => computeSettlements(state), [state]);
@@ -118,7 +118,7 @@ export function Stats({ state, updateState, onRecord }: { state: AppState; onRec
       >
         <SettlementPlan key={trip.id} settlement={settlement} tripId={trip.id} today={today}
           toHkd={amount => amount / activeRate}
-          onRecord={trip.sharing?.role === 'viewer' ? undefined : onRecord}
+          onRecord={trip.archived || trip.sharing?.role === 'viewer' ? undefined : onRecord}
           avatar={person => <AvatarBadge person={person} size="sm" />}
           emptyState={<EmptyState title="暫時唔需要互相轉帳" description="所有共同支出與代付已經平衡。" />} />
       </DataPanel>
