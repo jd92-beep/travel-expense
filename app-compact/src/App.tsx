@@ -692,7 +692,7 @@ export function App() {
                 />
               )}
               {safeTab === 'weather' && <Weather state={state} />}
-              {safeTab === 'stats' && <Stats state={state} setState={setState} updateState={updateState} onTab={changeTab} onReturnToItinerary={canReturnToItinerary ? returnToItinerary : undefined} />}
+              {safeTab === 'stats' && <Stats state={state} onRecord={upsertReceipt} setState={setState} updateState={updateState} onTab={changeTab} onReturnToItinerary={canReturnToItinerary ? returnToItinerary : undefined} />}
               {safeTab === 'settings' && <Settings initialSection={settingsSection} onSectionOpened={() => setSettingsSection('')} state={state} setState={setState} updateState={updateState} onReset={resetLocal} syncState={syncEngine.engineState} onPull={syncEngine.pull} onPush={syncEngine.push} onRetryFailed={handleSyncRetry} cloudSyncAvailable={isCloudSyncActive} storageScope={storageScope} supabaseAccountId={effectiveSupabaseSession?.user?.id || ''} supabaseSessionExpiresAt={(effectiveSupabaseSession?.expires_at || 0) * 1000} changeTab={changeTab} updatePassword={supabaseAuth.updatePassword} userEmail={userEmail} onSignOut={signOut} onClearDeviceData={clearSupabaseDeviceData} onReopenGuide={handleReopenGuide} onOpenPlannerView={(view) => { setPlannerView(view); changeTab('timeline'); }} />}
             </ErrorBoundary>
           </div>

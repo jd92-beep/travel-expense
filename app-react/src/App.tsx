@@ -434,7 +434,7 @@ function AccountApp({ storageScope, supabaseAuth, effectiveSupabaseSession }: {
                   />
                 )}
                 {safeTab === 'weather' && <Weather state={state} />}
-                {safeTab === 'stats' && <Stats state={state} updateState={updateState} />}
+                {safeTab === 'stats' && <Stats state={state} onRecord={upsertReceipt} updateState={updateState} />}
                 {safeTab === 'settings' && <Settings state={state} setState={setState} updateState={updateState} onReset={resetLocal} syncState={syncEngine.engineState} onPull={syncEngine.pull} onPush={syncEngine.push} onPushSettings={syncEngine.pushSettings} cloudSyncAvailable={isCloudSyncActive} storageScope={storageScope} changeTab={changeTab} updatePassword={supabaseAuth.updatePassword} userEmail={userEmail} onSignOut={supabaseAuth.signOut} onClearDeviceData={clearSupabaseDeviceData} />}
               </div>
             ) : (
@@ -485,7 +485,7 @@ function AccountApp({ storageScope, supabaseAuth, effectiveSupabaseSession }: {
                     />
                   )}
                   {safeTab === 'weather' && <Weather state={state} />}
-                  {safeTab === 'stats' && <Stats state={state} updateState={updateState} />}
+                  {safeTab === 'stats' && <Stats state={state} onRecord={upsertReceipt} updateState={updateState} />}
                  {safeTab === 'settings' && <Settings state={state} setState={setState} updateState={updateState} onReset={resetLocal} syncState={syncEngine.engineState} onPull={syncEngine.pull} onPush={syncEngine.push} onPushSettings={syncEngine.pushSettings} cloudSyncAvailable={isCloudSyncActive} storageScope={storageScope} changeTab={changeTab} updatePassword={supabaseAuth.updatePassword} userEmail={userEmail} onSignOut={supabaseAuth.signOut} onClearDeviceData={clearSupabaseDeviceData} />}
                 </motion.div>
               </AnimatePresence>
@@ -493,6 +493,8 @@ function AccountApp({ storageScope, supabaseAuth, effectiveSupabaseSession }: {
           </Suspense>
           {editing !== undefined && (
         <ReceiptEditor
+          key={editing?.id ?? 'new'}
+          currentUserId={effectiveSupabaseSession?.user?.id || ''}
           state={state}
           receipt={editing}
           onCancel={() => setEditing(undefined)}

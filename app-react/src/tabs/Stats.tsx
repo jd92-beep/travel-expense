@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useMemo } from 'react';
 import { perHkdForCurrency } from '../../../contracts/ledger-currency';
 import type { CSSProperties, ReactNode } from 'react';
 import { motion } from 'motion/react';
@@ -15,7 +15,8 @@ import {
   hkd,
   getResolvedTripCurrency,
   getReceiptHkdAmount,
-  getReceiptTripAmount
+  getReceiptTripAmount,
+  todayForReceipts
 } from '../lib/domain';
 import type { AppState, CategoryId, PaymentId, Receipt } from '../lib/types';
 import { EmptyState, GlassCard, StatusPill } from '../components/ui';
@@ -28,29 +29,18 @@ import { GlareHover } from '../components/ui/glare-hover';
 import { RetroGrid } from '../components/ui/retro-grid';
 import { VisualIcon } from '../components/VisualIcon';
 import { categoryIconId } from '../lib/iconManifest';
-import { isExpenseReceipt, settlementText } from '../../../contracts/settlement';
+import { SettlementPlan } from '../../../contracts/ui/SettlementPlan';
+import { isExpenseReceipt } from '../../../contracts/settlement';
 import { moneyText } from '../../../contracts/ledger-money';
 import '../styles/stats.css';
-import '../../../contracts/settlement.css';
 
 type StatBucket = { id: string; name: string; color: string; total: number; totalHkd: number; icon?: string };
 
-export function Stats({ state, updateState }: { state: AppState; updateState: (patch: Partial<AppState>) => void }) {
+export function Stats({ state, updateState, onRecord }: { state: AppState; onRecord?: (row: Receipt) => void; updateState: (patch: Partial<AppState>) => void }) {
   const trip = activeTrip(state);
   const scopedState = { ...state, receipts: scopedReceiptsForTrip(state, trip).filter(isExpenseReceipt) };
   const settlement = useMemo(() => computeSettlements(state), [state]);
   const blocked = settlement.problems.length > 0;
-  const plan = settlementText(settlement);
-  const [copyResult, setCopyResult] = useState<{ text: string; copied: boolean }>();
-  async function copyPlan() {
-    if (!plan) return;
-    try {
-      await navigator.clipboard.writeText(plan);
-      setCopyResult({ text: plan, copied: true });
-    } catch {
-      setCopyResult({ text: plan, copied: false });
-    }
-  }
   const exact = (n: number) => (settlement.currency === 'JPY' ? '¥' : settlement.currency + ' ') + moneyText(n, settlement.currency);
   const persons = getPersons(state);
   const itinerary = getItinerary(state);
@@ -168,60 +158,11 @@ export function Stats({ state, updateState }: { state: AppState; updateState: (p
         title="分帳結算"
         status={<StatusPill tone={blocked || settlement.transfers.length ? 'warning' : 'ok'}>{blocked ? '待核對' : settlement.transfers.length ? '需要結算' : '不用轉帳'}</StatusPill>}
       >
-        {blocked ? (
-          <div role="status" className="settlement-check">
-            <strong>有 {settlement.problems.length} 項資料待核對，暫不建議轉帳。</strong>
-            <ul>{settlement.problems.slice(0, 6).map((issue, i) => (
-              <li key={issue.id || i}>{[issue.date, issue.store, issue.message].filter(Boolean).join(' · ')}</li>
-            ))}</ul>
-            <small>請到「紀錄」核對相關金額及付款人，或到「設定」檢查旅伴資料。</small>
-          </div>
-        ) : settlement.transfers.length ? settlement.transfers.map((t) => {
-          const amountHkd = t.amount / activeRate;
-          return (
-            <motion.div
-              className="transfer transfer-modern stats-transfer flex items-center justify-between gap-2 p-2 rounded-lg bg-white/40 mb-2 border border-white/60 shadow-sm overflow-hidden"
-              key={`${t.from.id}-${t.to.id}-${t.amount}`}
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.24, ease: 'easeOut' }}
-            >
-              <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                <span className="stats-transfer-person"><AvatarBadge person={t.from} size="sm" /> <span>{t.from.name}</span></span>
-                <b className="text-gray-400 shrink-0">→</b>
-                <span className="stats-transfer-person"><AvatarBadge person={t.to} size="sm" /> <span>{t.to.name}</span></span>
-              </div>
-              <div className="flex flex-col items-end">
-                <strong>{exact(t.amount)}</strong>
-                {settlement.currency !== 'HKD' && <small>≈ HK$ {moneyText(amountHkd, 'HKD')}</small>}
-              </div>
-            </motion.div>
-          );
-        }) : <EmptyState title="暫時唔需要互相轉帳" description="所有共同支出與代付已經平衡。" />}
-        {!blocked && (
-          <div className="settlement-details">
-            {settlement.paymentCount > 0 && <p>已扣除 {settlement.paymentCount} 筆還款，還款不計入開支。</p>}
-            {plan && <>
-              <button type="button" className="secondary" onClick={() => void copyPlan()}>複製分帳建議</button>
-              <div role="status">{copyResult?.text === plan && (copyResult.copied
-                ? '已複製旅伴名字及金額，未發送給任何人。'
-                : <label>請長按複製 <textarea readOnly value={plan} onFocus={e => e.currentTarget.select()} /></label>)}</div>
-            </>}
-            <details>
-              <summary>每人收支明細 · {settlement.currency}</summary>
-              {settlement.balances.map(b => (
-                <div className="settlement-balance" key={b.id}>
-                  <b>{b.name}</b>
-                  <strong>{!b.balance ? '已平衡' : (b.balance > 0 ? '應收 ' : '應付 ') + exact(Math.abs(b.balance))}</strong>
-                  <small>共同開支已付 {exact(b.paidShared)} · 應分攤 {exact(b.shouldPayShared)}
-                    {!!b.repaidNet && ' · ' + (b.repaidNet > 0 ? '已還 ' : '已收回 ') + exact(Math.abs(b.repaidNet))}
-                  </small>
-                </div>
-              ))}
-              <small>結餘包括代付及已記錄的還款。互相抵銷後的收款人未必是原付款人。只提供記帳建議，不會轉帳。</small>
-            </details>
-          </div>
-        )}
+        <SettlementPlan key={trip.id} settlement={settlement} tripId={trip.id} today={todayForReceipts(state)}
+          toHkd={amount => amount / activeRate}
+          onRecord={trip.sharing?.role === 'viewer' ? undefined : onRecord}
+          avatar={person => <AvatarBadge person={person} size="sm" />}
+          emptyState={<EmptyState title="暫時唔需要互相轉帳" description="所有共同支出與代付已經平衡。" />} />
       </DataPanel>
 
       <DataPanel icon={<WalletCards size={19} />} title="付款人" status={<StatusPill tone="neutral">全 receipts</StatusPill>}>

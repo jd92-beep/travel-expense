@@ -89,13 +89,9 @@ export function normalizeState(input: unknown): AppState {
   // Never add a phantom participant to the split on each reload.
   if (!Array.isArray(state.persons) || !state.persons.length) state.persons = [...DEFAULT_STATE.persons];
   state.receipts = state.receipts.filter((r) => !(typeof r.id === 'string' && r.id.startsWith('__meta_')));
-  // Privacy guard (keep in sync with canBePrivateReceipt in domain.ts): owner-only visibility
-  // is only legal on personal records — a shared-split or cross-person 代付 record hidden from
-  // the people it charges would corrupt their settlement view.
-  state.receipts = state.receipts.map((r) =>
-    r.visibility === 'private' && !(r.splitMode === 'private' && (!r.beneficiaryId || r.beneficiaryId === r.personId))
-      ? { ...r, visibility: undefined }
-      : r);
+  // A malformed private row still belongs only to its owner. Do not change
+  // its audience during hydration: settlement ignores it, the mirror skips it,
+  // and cloud writes must wait for the owner to correct the invalid split.
   const journal = restoreJournal(state.syncQueue);
   state.syncQueue = journal.queue;
   state.globalSyncStatus = journal.status;

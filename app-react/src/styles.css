@@ -242,6 +242,7 @@ textarea:focus-visible {
 }
 .modal-open .fixed-tab-bar,
 .modal-open .fixed-tab-bar > * {
+  display: none !important;
   pointer-events: none !important;
 }
 

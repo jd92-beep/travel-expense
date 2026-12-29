@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { createServer } from 'node:net';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -425,7 +427,8 @@ async function ensureServer({ name, cwd, url, port, base, expectedMarker, allowP
   const viteCli = resolve(cwd, 'node_modules', 'vite', 'bin', 'vite.js');
   const server = spawn(process.execPath, [viteCli, '--host', '127.0.0.1', '--port', String(targetPort), '--strictPort'], {
     cwd,
-    env: safeEnv({ FORCE_COLOR: '0', VITE_BASE_PATH: base }),
+    env: safeEnv({ FORCE_COLOR: '0', VITE_BASE_PATH: base,
+      COMPACT_SMOKE_CACHE: resolve(smokeCache, 'compact'), REACT_SMOKE_CACHE: resolve(smokeCache, 'react') }),
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
@@ -758,6 +761,9 @@ function assertCompatibleSchema(label, state) {
 
 const startedServers = [];
 let browser;
+// Concurrent dev sessions can invalidate optimized dependencies while a
+// parity assertion is running. Each owned fixture gets a fresh cache.
+const smokeCache = await mkdtemp(resolve(tmpdir(), 'ledger-parity-'));
 
 try {
   const compactServer = await ensureServer({
@@ -849,4 +855,5 @@ try {
   for (const server of startedServers.reverse()) {
     if (server) await stopServer(server, 'owned dev server');
   }
+  await rm(smokeCache, { recursive: true, force: true });
 }

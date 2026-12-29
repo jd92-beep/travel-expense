@@ -36,6 +36,8 @@ export default defineConfig({
     },
   },
   resolve: {
+    // Shared TSX resolves against this app's runtime, never a second React.
+    dedupe: ['react', 'react-dom'],
     alias: {
       '@/lib/cn': cnPath,
       '@': srcPath,

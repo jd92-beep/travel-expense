@@ -1648,7 +1648,7 @@ export function ReceiptRow({
   const cat = categoryById(receipt.category);
   const persons = getPersons(state);
   const person = persons.find((p) => p.id === (receipt.personId || persons[0].id)) || persons[0];
-  const beneficiary = receipt.splitMode === 'private' && receipt.beneficiaryId && receipt.beneficiaryId !== receipt.personId
+  const beneficiary = !isRepayment(receipt) && receipt.splitMode === 'private' && receipt.beneficiaryId && receipt.beneficiaryId !== receipt.personId
     ? persons.find((p) => p.id === receipt.beneficiaryId)
     : null;
   const photoSrc = safePhotoUrl(receipt.photoUrl, receipt.photoThumb);

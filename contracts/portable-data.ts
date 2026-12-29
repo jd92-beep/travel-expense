@@ -203,6 +203,11 @@ function receiptData(value: unknown, tripId: string, fallbackDate: string) {
   const hidden = r.visibility === 'private';
   required(r.visibility == null || hidden || r.visibility === 'trip', '收據私隱設定無效');
   required(!hidden || (!settlement && (!r.beneficiaryId || r.personId === r.beneficiaryId)), '私人收據不可包含跨人還款');
+  if (hidden) {
+    for (const parts of [r.splits, r.payers]) {
+      if (parts != null) required(list(parts).every(part => object(part).personId === r.personId), '私人收據不可包括其他旅伴的分攤或付款');
+    }
+  }
   const field = (v: unknown) => v == null || v === '' ? undefined : id(v);
   const splitType = option(r.splitType, ['equal','shares','exact','percent','adjustment','itemized'] as const);
   required(!r.splitType || splitType, '無法辨識備份內的分帳方式');

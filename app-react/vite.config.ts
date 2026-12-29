@@ -12,8 +12,11 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   // A disposable test server should never load developer credentials.
   envDir: process.env.REACT_SMOKE_SAFE_MODE === '1' ? false : undefined,
+  cacheDir: process.env.REACT_SMOKE_SAFE_MODE === '1' ? process.env.REACT_SMOKE_CACHE : undefined,
   base,
   resolve: {
+    // Shared TSX resolves against this app's runtime, never a second React.
+    dedupe: ['react', 'react-dom'],
     alias: {
       '@/lib/cn': cnPath,
       '@': srcPath,

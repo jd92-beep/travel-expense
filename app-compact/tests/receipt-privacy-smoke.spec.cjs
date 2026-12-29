@@ -11,6 +11,7 @@ const PERSONS = [
 function seed(page, state) {
   return page.addInitScript((payload) => {
     window.__disable_supabase_configured = true;
+    if (localStorage.getItem('boss-japan-tracker')) return;
     localStorage.clear();
     localStorage.setItem('travel-expense-react:device-trust:v1', JSON.stringify({ ok: true, exp: Date.now() + 31_536_000_000 }));
     localStorage.setItem('boss-japan-tracker', JSON.stringify(payload));
@@ -66,7 +67,7 @@ test('可見度 gating: only personal 私人 records can be 🔒, saved + marked
   expect(saved?.splitMode).toBe('private');
 });
 
-test('normalize strips illegal private visibility (shared split / cross 代付)', async ({ page }) => {
+test('malformed private rows stay private on hydration and never change group debt', async ({ page }) => {
   await seed(page, {
     lastTab: 'history',
     receipts: [
@@ -89,10 +90,17 @@ test('normalize strips illegal private visibility (shared split / cross 代付)'
   });
   await page.goto(`${APP_ORIGIN}/travel-expense/compact/#history`);
   await expect(page.locator('.receipt-main', { hasText: '合法私人單' }).first()).toBeVisible();
-  // Only the legal personal record keeps its 🔒 after normalizeState.
-  await expect(page.locator('.history-private-mini')).toHaveCount(1);
+  // A corrupt allocation is not permission to disclose a private receipt.
+  await expect(page.locator('.history-private-mini')).toHaveCount(3);
+  await page.reload();
+  await expect(page.locator('.history-private-mini')).toHaveCount(3);
   const row = page.locator('.receipt-main', { hasText: '合法私人單' });
   await expect(row.locator('.history-private-mini')).toHaveCount(1);
+  await page.goto(`${APP_ORIGIN}/travel-expense/compact/#stats`);
+  await page.reload();
+  await expect(page.locator('.settlement-card')).toBeVisible();
+  await expect(page.locator('.settlement-card .transfer-modern')).toHaveCount(0);
+  await expect(page.locator('.settlement-card')).not.toContainText('違規共享單');
 });
 
 test('settlement is identical with and without a 🔒 private record', async ({ page }) => {

@@ -1,5 +1,8 @@
 import { resolveTripIdentities } from '../../../contracts/trip-identity';
 import { selectAllPaged, selectScopedPages } from '../../../contracts/ledger-pages';
+import { privateEligible } from '../../../contracts/repayment';
+import { oncePerProfile, withTimeout } from '../../../contracts/ledger-request';
+import { allocationFields } from '../../../contracts/ledger-allocation-wire';
 import { accountingSnapshots, resolvedWeights } from '../../../contracts/ledger-people';
 import { cloudDataOrigin } from '../../../contracts/cloud-data-origin';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -8,7 +11,7 @@ import { activeTrip, normalizeItinerary, normalizeTripIntelligence, stampReceipt
 import { canonicalizeItineraryRange, isNagoyaCanonicalRange } from '../domain/trip/itineraryContract';
 import { tripIntelligenceColumns } from '../domain/trip/context';
 import { DEFAULT_NOTION_DB, ITINERARY, normalizeAiModelSettings, parseThemePreference } from './constants';
-import type { AppState, CategoryId, ItineraryDay, PaymentId, Person, Receipt, ReceiptPayer, ReceiptSplit, ReceiptTombstone, SplitType, TripInviteSummary, TripMemberRole, TripMemberSummary, TripProfile, TripSharingInviteDraft, TripSharingState } from './types';
+import type { AppState, CategoryId, ItineraryDay, PaymentId, Person, Receipt, ReceiptTombstone, TripInviteSummary, TripMemberRole, TripMemberSummary, TripProfile, TripSharingInviteDraft, TripSharingState } from './types';
 
 const VALID_CATEGORIES = new Set(['flight', 'transport', 'food', 'shopping', 'lodging', 'ticket', 'localtour', 'medicine', 'other']);
 const VALID_PAYMENTS = new Set(['cash', 'credit', 'paypay', 'suica']);
@@ -21,35 +24,6 @@ function safeCategoryId(value: unknown): CategoryId {
 function safePaymentId(value: unknown): PaymentId {
   const v = String(value || '').toLowerCase();
   return VALID_PAYMENTS.has(v) ? v as PaymentId : '';
-}
-
-function safeSplitType(value: unknown): SplitType | undefined {
-  const v = String(value || '');
-  return ['equal', 'shares', 'exact', 'percent', 'adjustment', 'itemized'].includes(v) ? v as SplitType : undefined;
-}
-
-function safeReceiptSplits(value: unknown): ReceiptSplit[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const rows = value.map((raw) => {
-    const row = raw as Record<string, unknown>;
-    return {
-      personId: String(row.personId || ''),
-      weight: Number.isFinite(Number(row.weight)) ? Number(row.weight) : undefined,
-      amount: Number.isFinite(Number(row.amount)) ? Number(row.amount) : undefined,
-      pct: Number.isFinite(Number(row.pct)) ? Number(row.pct) : undefined,
-      adjust: Number.isFinite(Number(row.adjust)) ? Number(row.adjust) : undefined,
-    };
-  }).filter((row) => row.personId);
-  return rows.length ? rows : undefined;
-}
-
-function safeReceiptPayers(value: unknown): ReceiptPayer[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const rows = value.map((raw) => {
-    const row = raw as Record<string, unknown>;
-    return { personId: String(row.personId || ''), amount: Number(row.amount) || 0 };
-  }).filter((row) => row.personId && row.amount >= 0);
-  return rows.length ? rows : undefined;
 }
 
 type SupabaseTripRow = {
@@ -180,15 +154,6 @@ const rawKey = String(import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || import.me
 
 let client: SupabaseClient | null = null;
 const resolvedDataOrigin = () => cloudDataOrigin(import.meta.env.VITE_CLOUD_DATA_ORIGIN, rawUrl);
-
-function withTimeout<T>(promise: PromiseLike<T>, ms = 30000): Promise<T> {
-  return Promise.race([
-    Promise.resolve(promise),
-    new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error(`Request timeout after ${ms}ms`)), ms)
-    ),
-  ]);
-}
 
 function isoFromMs(value: unknown, fallback = Date.now()): string {
   const n = Number(value) || fallback;
@@ -555,9 +520,7 @@ function rowToReceiptForTrip(row: SupabaseReceiptRow, state: AppState, trip: Tri
     personId: row.person_id || undefined,
     beneficiaryId: row.beneficiary_id || undefined,
     splitMode: row.split_mode === 'private' || visibility === 'private' ? 'private' : 'shared',
-    splitType: safeSplitType(row.split_type),
-    splits: safeReceiptSplits(row.splits),
-    payers: safeReceiptPayers(row.payers),
+    ...allocationFields({ splitType: row.split_type, splits: row.splits, payers: row.payers }),
     source: 'supabase',
     sourceId: row.source_id || row.id,
     visibility: visibility === 'private' ? 'private' : undefined,
@@ -789,17 +752,20 @@ export function useSupabaseAuth() {
   };
 }
 
-export async function ensureSupabaseProfile(session: Session, state: AppState): Promise<void> {
+const ensureSupabaseProfile = oncePerProfile(ensureSupabaseProfileOnce);
+
+async function ensureSupabaseProfileOnce(session: Session): Promise<void> {
   const supabase = getSupabaseClient(session);
   if (!supabase) return;
   const user = session.user as User;
   const displayName = user.user_metadata?.full_name || user.user_metadata?.name || user.email?.split('@')[0] || 'Travel user';
-  const { error } = await supabase.from('profiles').upsert({
+  // Another device may already have saved edits to this account. Never overwrite them.
+  const { error } = await withTimeout(supabase.from('profiles').upsert({
     id: user.id,
     display_name: displayName,
     home_currency: 'HKD',
     locale: navigator.language || 'zh-HK',
-  }, { onConflict: 'id' });
+  }, { onConflict: 'id', ignoreDuplicates: true }));
   if (error) throw error;
 }
 
@@ -850,7 +816,7 @@ async function upsertSupabaseAccountingPeople(
 export async function pushSupabaseSettings(session: Session, state: AppState): Promise<void> {
   const supabase = getSupabaseClient(session);
   if (!supabase) return;
-  await ensureSupabaseProfile(session, state);
+  await ensureSupabaseProfile(session);
   const { error } = await supabase
     .from('profiles')
     .update({ app_settings: buildAppSettings(state) })
@@ -891,7 +857,7 @@ async function existingTripUuid(supabase: SupabaseClient, userId: string, trip?:
 export async function upsertSupabaseTrip(session: Session, state: AppState, trip: TripProfile): Promise<TripProfile> {
   const supabase = getSupabaseClient(session);
   if (!supabase) return trip;
-  await ensureSupabaseProfile(session, state);
+  await ensureSupabaseProfile(session);
   const userId = session.user.id;
   const id = await findTripUuid(supabase, userId, trip);
   const explicitSharedTrip = !!cleanUuid(trip.supabaseId) && !!trip.sharing && trip.sharing.role !== 'owner';
@@ -1115,6 +1081,9 @@ async function findReceiptUuid(supabase: SupabaseClient, tripUuid: string, userI
 export async function upsertSupabaseReceipt(session: Session, state: AppState, receipt: Receipt): Promise<Receipt> {
   const supabase = getSupabaseClient(session);
   if (!supabase) return receipt;
+  if (receipt.visibility === 'private' && !privateEligible({ ...receipt, splitMode: receipt.splitMode || 'private' })) {
+    throw new Error('23514 私人紀錄不可包括共同分攤、還款或代付，請先核對紀錄。');
+  }
   // The current receipt RPC clamps negatives to zero. Never acknowledge a
   // corrupted refund, or overwrite the local signed amount with its response.
   if ([receipt.total, receipt.originalAmount, receipt.hkdAmount].some((amount) => Number(amount) < 0)) {
@@ -1122,7 +1091,7 @@ export async function upsertSupabaseReceipt(session: Session, state: AppState, r
   }
   const trip = receipt.tripId ? state.trips?.find((candidate) => candidate.id === receipt.tripId) : activeTrip(state);
   if (!trip) throw new Error('Receipt trip is unavailable; select or restore its original trip before syncing');
-  await ensureSupabaseProfile(session, state);
+  await ensureSupabaseProfile(session);
   const syncedTrip = cleanUuid(trip.supabaseId)
     ? trip
     : await upsertSupabaseTrip(session, state, trip);
@@ -1132,6 +1101,7 @@ export async function upsertSupabaseReceipt(session: Session, state: AppState, r
   const recordKind = receipt.recordKind === 'settlement' || receipt.isSettlement || String(receipt.category) === 'settlement'
     ? 'settlement'
     : 'expense';
+  const allocation = allocationFields(receipt);
   const visibility = receipt.visibility === 'private' ? 'private' : 'trip';
   const row = {
     store: receipt.store || '未命名',
@@ -1154,9 +1124,9 @@ export async function upsertSupabaseReceipt(session: Session, state: AppState, r
     source_id: sourceIdForReceipt(receipt),
     visibility,
     split_mode: visibility === 'private' || receipt.splitMode === 'private' ? 'private' : 'shared',
-    split_type: receipt.splitType || null,
-    splits: receipt.splits?.length ? receipt.splits : null,
-    payers: receipt.payers?.length ? receipt.payers : null,
+    split_type: allocation.splitType || null,
+    splits: allocation.splits ?? null,
+    payers: allocation.payers ?? null,
     person_id: receipt.personId || null,
     beneficiary_id: receipt.beneficiaryId || null,
     confidence: null,
@@ -1211,7 +1181,7 @@ export async function archiveSupabaseReceipt(session: Session, state: AppState, 
 export async function pullSupabaseData(session: Session, state: AppState): Promise<SupabasePullResult> {
   const supabase = getSupabaseClient(session);
   if (!supabase) return { trips: [], receipts: [], tombstones: [] };
-  await ensureSupabaseProfile(session, state);
+  await ensureSupabaseProfile(session);
   const [profileResult, tripRows] = await withTimeout(Promise.all([
     supabase.from('profiles').select('app_settings').eq('id', session.user.id).maybeSingle(),
     selectAllPaged<SupabaseTripRow>(

@@ -483,9 +483,7 @@ export function roundZeroSum(values: number[]): number[] {
 // A receipt may be owner-only ('private' visibility) ONLY when it cannot affect anyone else's
 // balance: personal split (payer bears 100%) without a cross-person beneficiary. This keeps every
 // pairwise debt computable identically by both parties from the records each of them can see.
-export function canBePrivateReceipt(r: Pick<Receipt, 'splitMode' | 'beneficiaryId' | 'personId'>): boolean {
-  return r.splitMode === 'private' && (!r.beneficiaryId || r.beneficiaryId === r.personId);
-}
+export { privateEligible as canBePrivateReceipt } from '../../../contracts/repayment';
 
 export function computeSettlements(state: AppState): SettlementSnapshot {
   const trip = activeTrip(state);

@@ -417,7 +417,14 @@ export function History({
           <div className="history-record-stack">
             {items.map((r) => {
               const cat = categoryById(r.category);
-              const person = people.find((p) => p.id === r.personId) || people[0];
+              const person = people.find((p) => p.id === r.personId) || (!r.personId ? people[0] : undefined);
+              const repayment = isRepayment(r);
+              const payerText = r.payers?.length
+                ? r.payers.map(p => people.find(member => member.id === p.personId)?.name || '待核對').join('、')
+                : person?.name || '待核對';
+              const detail = repayment
+                ? ['還款', payerText + ' → ' + (people.find(p => p.id === r.beneficiaryId)?.name || '待核對')]
+                : [cat.name, r.region || r.regionSnapshot, payerText];
               const photoSrc = safePhotoUrl(r.photoUrl, r.photoThumb);
               const healthMarkers = receiptHealthMarkers(r, failedQueueIndex, sourceIdCounts, photoSrc);
               return (
@@ -426,7 +433,7 @@ export function History({
                   className="receipt-row history-ledger-row"
                   onClick={() => onOpen(r)}
                 >
-                  <VisualIcon id={r.category as CategoryId} size="md" className="history-ledger-icon washi-nippon-stamp" />
+                  <VisualIcon id={repayment ? 'other' : r.category as CategoryId} size="md" className="history-ledger-icon washi-nippon-stamp" />
                   <span className="receipt-main history-ledger-main">
                     <strong>
                       {isRepayment(r) && <span className="history-pending-mini">還款 · 不計開支</span>}
@@ -437,7 +444,7 @@ export function History({
                       )}
                       <button type="button" className="history-open-receipt" aria-label={`開啟紀錄：${displayStore(r)}`}>{displayStore(r)}</button>
                     </strong>
-                    <small className="history-entry-meta">{[cat.name, r.region || r.regionSnapshot, person?.name].filter(Boolean).map((label, i) =>
+                    <small className="history-entry-meta">{detail.filter(Boolean).map((label, i) =>
                       <span key={i}>{label}</span>)}</small>
                     {healthMarkers.length > 0 && (
                       <span className="history-health-markers" aria-label={`Receipt health markers for ${displayStore(r)}`}>

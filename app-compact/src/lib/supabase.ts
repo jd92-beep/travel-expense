@@ -1,5 +1,8 @@
 import { resolveTripIdentities } from '../../../contracts/trip-identity';
 import { selectAllPaged, selectScopedPages } from '../../../contracts/ledger-pages';
+import { privateEligible } from '../../../contracts/repayment';
+import { oncePerProfile, withTimeout } from '../../../contracts/ledger-request';
+import { allocationFields } from '../../../contracts/ledger-allocation-wire';
 import { accountingSnapshots, resolvedWeights } from '../../../contracts/ledger-people';
 import { cloudDataOrigin } from '../../../contracts/cloud-data-origin';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -9,7 +12,7 @@ import { canonicalizeItineraryRange, isNagoyaCanonicalRange } from '../domain/tr
 import { tripIntelligenceColumns } from '../domain/trip/context';
 import { DEFAULT_NOTION_DB, ITINERARY, normalizeAiModelSettings, parseThemePreference } from './constants';
 import type { MirrorJob, SharedTripOutboxAdapters } from './sharedTripNotionOutbox';
-import type { AppState, CategoryId, ItineraryDay, PaymentId, Person, Receipt, ReceiptPayer, ReceiptSplit, ReceiptTombstone, SplitType, TripInviteSummary, TripMemberRole, TripMemberSummary, TripProfile, TripSharingInviteDraft, TripSharingState } from './types';
+import type { AppState, CategoryId, ItineraryDay, PaymentId, Person, Receipt, ReceiptTombstone, TripInviteSummary, TripMemberRole, TripMemberSummary, TripProfile, TripSharingInviteDraft, TripSharingState } from './types';
 
 const VALID_CATEGORIES = new Set(['flight', 'transport', 'food', 'shopping', 'lodging', 'ticket', 'localtour', 'medicine', 'other']);
 const VALID_PAYMENTS = new Set(['cash', 'credit', 'paypay', 'suica']);
@@ -23,16 +26,6 @@ const rehomedTripIds = new Map<string, string>();
 // Receipts whose photo has already been mirrored to Notion this session.
 const notionPhotoMirroredReceipts = new Set<string>();
 
-async function withTimeout<T>(promise: PromiseLike<T>, ms = 30000): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try { return await Promise.race([
-    Promise.resolve(promise),
-    new Promise<never>((_, reject) =>
-      timer = setTimeout(() => reject(new Error(`Request timeout after ${ms}ms`)), ms)
-    ),
-  ]); } finally { clearTimeout(timer); }
-}
-
 function safeCategoryId(value: unknown): CategoryId {
   const v = String(value || 'other').toLowerCase();
   return VALID_CATEGORIES.has(v) ? v as CategoryId : 'other';
@@ -41,35 +34,6 @@ function safeCategoryId(value: unknown): CategoryId {
 function safePaymentId(value: unknown): PaymentId {
   const v = String(value || '').toLowerCase();
   return VALID_PAYMENTS.has(v) ? v as PaymentId : '';
-}
-
-function safeSplitType(value: unknown): SplitType | undefined {
-  const v = String(value || '');
-  return ['equal', 'shares', 'exact', 'percent', 'adjustment', 'itemized'].includes(v) ? v as SplitType : undefined;
-}
-
-function safeReceiptSplits(value: unknown): ReceiptSplit[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const rows = value.map((raw) => {
-    const row = raw as Record<string, unknown>;
-    return {
-      personId: String(row.personId || ''),
-      weight: Number.isFinite(Number(row.weight)) ? Number(row.weight) : undefined,
-      amount: Number.isFinite(Number(row.amount)) ? Number(row.amount) : undefined,
-      pct: Number.isFinite(Number(row.pct)) ? Number(row.pct) : undefined,
-      adjust: Number.isFinite(Number(row.adjust)) ? Number(row.adjust) : undefined,
-    };
-  }).filter((row) => row.personId);
-  return rows.length ? rows : undefined;
-}
-
-function safeReceiptPayers(value: unknown): ReceiptPayer[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const rows = value.map((raw) => {
-    const row = raw as Record<string, unknown>;
-    return { personId: String(row.personId || ''), amount: Number(row.amount) || 0 };
-  }).filter((row) => row.personId && row.amount >= 0);
-  return rows.length ? rows : undefined;
 }
 
 type SupabaseTripRow = {
@@ -599,9 +563,7 @@ function rowToReceiptForTrip(row: SupabaseReceiptRow, state: AppState, trip: Tri
     personId: row.person_id || undefined,
     beneficiaryId: row.beneficiary_id || undefined,
     splitMode: row.split_mode === 'private' || visibility === 'private' ? 'private' : 'shared',
-    splitType: safeSplitType(row.split_type),
-    splits: safeReceiptSplits(row.splits),
-    payers: safeReceiptPayers(row.payers),
+    ...allocationFields({ splitType: row.split_type, splits: row.splits, payers: row.payers }),
     source: 'supabase',
     sourceId: row.source_id || row.id,
     visibility: visibility === 'private' ? 'private' : undefined,
@@ -857,22 +819,7 @@ export function useSupabaseAuth() {
   };
 }
 
-// One profile check per user per page load: every pull/push/upsert used to re-SELECT
-// the row, and concurrent first syncs raced two INSERTs into a duplicate-key failure.
-const ensuredProfiles = new Map<string, Promise<void>>();
-
-function ensureSupabaseProfile(session: Session): Promise<void> {
-  const userId = session.user.id;
-  let pending = ensuredProfiles.get(userId);
-  if (!pending) {
-    pending = ensureSupabaseProfileOnce(session).catch((error) => {
-      ensuredProfiles.delete(userId);
-      throw error;
-    });
-    ensuredProfiles.set(userId, pending);
-  }
-  return pending;
-}
+const ensureSupabaseProfile = oncePerProfile(ensureSupabaseProfileOnce);
 
 async function ensureSupabaseProfileOnce(session: Session): Promise<void> {
   const supabase = getSupabaseClient(session);
@@ -890,7 +837,7 @@ async function ensureSupabaseProfileOnce(session: Session): Promise<void> {
   if (existing) {
     const patch: Record<string, unknown> = {};
     if (!String(existing.display_name || '').trim()) patch.display_name = displayName;
-    if (!existing.avatar_url) patch.avatar_url = user.user_metadata?.avatar_url || null;
+    if (!existing.avatar_url && user.user_metadata?.avatar_url) patch.avatar_url = user.user_metadata.avatar_url;
     if (!String(existing.home_currency || '').trim()) patch.home_currency = 'HKD';
     if (!String(existing.locale || '').trim()) patch.locale = navigator.language || 'zh-HK';
     if (!Object.keys(patch).length) return;
@@ -898,13 +845,14 @@ async function ensureSupabaseProfileOnce(session: Session): Promise<void> {
     if (error) throw error;
     return;
   }
-  const { error } = await supabase.from('profiles').insert({
+  // Another device may already have saved edits to this account. Never overwrite them.
+  const { error } = await withTimeout(supabase.from('profiles').upsert({
     id: user.id,
     display_name: displayName,
     avatar_url: user.user_metadata?.avatar_url || null,
     home_currency: 'HKD',
     locale: navigator.language || 'zh-HK',
-  });
+  }, { onConflict: 'id', ignoreDuplicates: true }));
   if (error) throw error;
 }
 
@@ -1297,6 +1245,9 @@ export async function upsertSupabaseTrip(session: Session, state: AppState, trip
 export async function upsertSupabaseReceipt(session: Session, state: AppState, receipt: Receipt): Promise<Receipt> {
   const supabase = getSupabaseClient(session);
   if (!supabase) return receipt;
+  if (receipt.visibility === 'private' && !privateEligible({ ...receipt, splitMode: receipt.splitMode || 'private' })) {
+    throw new Error('23514 私人紀錄不可包括共同分攤、還款或代付，請先核對紀錄。');
+  }
   // The current receipt RPC clamps negatives to zero. Never acknowledge a
   // corrupted refund, or overwrite the local signed amount with its response.
   if ([receipt.total, receipt.originalAmount, receipt.hkdAmount].some((amount) => Number(amount) < 0)) {
@@ -1314,6 +1265,7 @@ export async function upsertSupabaseReceipt(session: Session, state: AppState, r
   const recordKind = receipt.recordKind === 'settlement' || receipt.isSettlement || String(receipt.category) === 'settlement'
     ? 'settlement'
     : 'expense';
+  const allocation = allocationFields(receipt);
   const visibility = receipt.visibility === 'private' ? 'private' : 'trip';
   const row = {
     store: receipt.store || '未命名',
@@ -1336,9 +1288,9 @@ export async function upsertSupabaseReceipt(session: Session, state: AppState, r
     source_id: sourceIdForReceipt(receipt),
     visibility,
     split_mode: visibility === 'private' || receipt.splitMode === 'private' ? 'private' : 'shared',
-    split_type: receipt.splitType || null,
-    splits: receipt.splits?.length ? receipt.splits : null,
-    payers: receipt.payers?.length ? receipt.payers : null,
+    split_type: allocation.splitType || null,
+    splits: allocation.splits ?? null,
+    payers: allocation.payers ?? null,
     person_id: receipt.personId || null,
     beneficiary_id: receipt.beneficiaryId || null,
     confidence: null,

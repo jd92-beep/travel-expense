@@ -1,3 +1,7 @@
+import { AllocationFields, useAllocation } from '../../../contracts/ui/AllocationFields';
+import { PaymentEditor } from '../../../contracts/ui/PaymentEditor';
+import { isRepayment } from '../../../contracts/settlement';
+import { receiptEditable } from '../../../contracts/repayment';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { CATEGORIES, PAYMENTS } from '../lib/constants';
@@ -123,16 +127,7 @@ function ItemLineInput({ item, prefix, hkdOf, fromHkd, onCommit, placeholder, ar
   );
 }
 
-export function ReceiptEditor({
-  state,
-  receipt,
-  startInCalculator = false,
-  onCancel,
-  onSave,
-  onDelete,
-  onAddToItinerary,
-  currentUserId,
-}: {
+type EditorProps = {
   state: AppState;
   receipt?: Receipt | null;
   startInCalculator?: boolean;
@@ -141,26 +136,41 @@ export function ReceiptEditor({
   onDelete?: (receipt: Receipt) => void;
   onAddToItinerary?: (receipt: Receipt) => void;
   currentUserId?: string;
-}) {
+};
+
+export function ReceiptEditor(props: EditorProps) {
+  const { state, receipt, currentUserId, onCancel, onSave, onDelete } = props;
+  const trip = activeTrip(state);
+  const current = receipt && state.receipts.find(r => r.id === receipt.id);
+  const readOnly = !receiptEditable(receipt, trip, currentUserId) || !receiptEditable(current, trip, currentUserId);
+  if (receipt && isRepayment(receipt)) {
+    const currency = receipt.currency || receipt.originalCurrency || state.tripCurrency;
+    const rate = receipt.exchangeRate && receipt.exchangeRate > 0 ? receipt.exchangeRate : perHkdForCurrency(state, currency);
+    return <PaymentEditor receipt={receipt} people={getPersons(state)} currency={currency} rate={rate}
+      readOnly={readOnly || !current} onCancel={onCancel} onSave={patch => onSave({ ...receipt, ...patch })}
+      onDelete={onDelete && current ? () => onDelete(receipt) : undefined} />;
+  }
+  return <ExpenseEditor key={receipt?.id ?? 'new'} {...props} readOnly={readOnly} />;
+}
+
+function ExpenseEditor({
+  state,
+  receipt,
+  startInCalculator = false,
+  onCancel,
+  onSave,
+  onDelete,
+  onAddToItinerary,
+  readOnly,
+  currentUserId,
+}: EditorProps & { readOnly: boolean }) {
   const persons = useMemo(() => getPersons(state), [state]);
   const first = persons[0] || { id: '', name: '' };
   const itinerary = useMemo(() => getItinerary(state), [state]);
   // Viewers on a shared trip are read-only — they can't save or delete receipts (RLS enforces
   // this server-side; this prevents a confusing failed write on the client).
   const viewerReadOnly = activeTrip(state).sharing?.role === 'viewer';
-  // A receipt owned by ANOTHER trip member is read-only too: the canonical RPC rejects
-  // non-owner updates/deletes with 42501, and the local optimistic edit/tombstone would
-  // otherwise diverge from the server copy forever (edit wins every merge via newer
-  // updatedAt; delete hides a row that still exists for everyone else). Two signals:
-  // ownerId vs the live session id, or the pull-time createdByLabel ('You' = mine) —
-  // either one saying "not mine" is enough.
-  const foreignOwned = !!receipt
-    && !!receipt.ownerId
-    && (
-      (!!currentUserId && receipt.ownerId !== currentUserId)
-      || (!!receipt.createdByLabel && receipt.createdByLabel !== 'You')
-    );
-  const readOnly = viewerReadOnly || foreignOwned;
+  const foreignOwned = readOnly && !viewerReadOnly;
   const ownerLabel = receipt?.createdByLabel && receipt.createdByLabel !== 'You'
     ? receipt.createdByLabel
     : '旅伴';
@@ -291,7 +301,11 @@ export function ReceiptEditor({
     onRate: (rate: number) => { if (rate !== editPerHkd) pinRate(rate); },
   };
   const effectivePayerId = draft.personId || first?.id || '';
-  const privacyEligible = canBePrivateReceipt({ splitMode: draft.splitMode || 'shared', beneficiaryId: draft.beneficiaryId, personId: effectivePayerId });
+  const allocation = useAllocation({
+    initial: receipt, people: persons, ratios: state.shareRatios, total: parsedTotal, currency: editCurrencyCode,
+    payer: effectivePayerId, beneficiaryId: draft.beneficiaryId, mode: draft.splitMode || 'shared', readOnly,
+  });
+  const privacyEligible = !allocation.draft.multiple && canBePrivateReceipt({ splitMode: draft.splitMode || 'shared', beneficiaryId: draft.beneficiaryId, personId: effectivePayerId });
   const validateDraft = (): number | null => {
     setDateTouched(true);
     setAmountTouched(true);
@@ -389,14 +403,18 @@ export function ReceiptEditor({
             && receipt.originalAmount != null
             && !currencyChanged
             && (!totalCorrected || !originalMirrorsTotal);
+          if (allocation.showProblem()) return;
+          if (receipt?.visibility === 'private' && (!privacyEligible || draft.visibility !== 'private')
+            && !window.confirm('這筆原本只有你看得到。儲存後會改為全團可見，確定繼續？')) return;
           onSave({
             ...draft,
+            ...allocation.result.fields,
             store: draft.store.trim() || '未命名',
             total,
             originalAmount: keepOriginalAmount && receipt ? Number(receipt.originalAmount) : total,
             originalCurrency: nextOriginalCurrency,
             currency: nextCurrency,
-            personId: draft.personId || first?.id || '',
+            beneficiaryId: draft.splitMode === 'private' ? allocation.result.fields.beneficiaryId || draft.beneficiaryId : undefined,
             splitMode: draft.splitMode || 'shared',
             // 鎖定匯率：pinned 就 stamp 用户輸入嘅匯率；HKD 永遠 1:1 唔使 pin。
             // Existing receipts keep their saved rate until the user explicitly changes it.
@@ -546,7 +564,9 @@ export function ReceiptEditor({
         </div>
         <div className="form-grid form-grid--pair">
           <label>付款人
-            <select value={draft.personId || first?.id || ''} onChange={(e) => set('personId', e.target.value)} disabled={readOnly}>
+            <select aria-label="付款人" value={draft.personId || first?.id || ''} disabled={readOnly || allocation.draft.multiple}
+              onChange={e => set('personId', e.target.value)}>
+              {effectivePayerId && !persons.some(p => p.id === effectivePayerId) && <option value={effectivePayerId}>請重新選擇</option>}
               {persons.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           </label>
@@ -557,6 +577,7 @@ export function ReceiptEditor({
             </select>
           </label>
         </div>
+        {allocation.draft.multiple && <small className="muted field-hint">以「多人付款」明細為準。</small>}
         {draft.splitMode === 'private' && (
           <label>受惠人
             <select aria-label="受惠人" value={draft.beneficiaryId || draft.personId || first?.id || ''} onChange={(e) => set('beneficiaryId', e.target.value)} disabled={readOnly}>
@@ -564,6 +585,7 @@ export function ReceiptEditor({
             </select>
           </label>
         )}
+        <AllocationFields allocation={allocation} />
         <label>可見度
           {/* Locked to 全團可見 unless the record is personal (私人 split, no cross 代付) —
               a hidden record must never change another member's balance. */}

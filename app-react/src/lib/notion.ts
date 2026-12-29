@@ -1,3 +1,4 @@
+import { ALLOCATION_COLUMN, mirrorAllocationProperties, mirrorMember, readMirrorAllocation } from '../../../contracts/ledger-allocation-wire';
 import { isSignedStorageUrl } from '../../../contracts/ledger-snapshot';
 import { mirrorPages, personalMirrorTrip } from '../../../contracts/ledger-mirror';
 import { CATEGORIES, DEFAULT_NOTION_DB, PAYMENTS, normalizeAiModelSettings, parseThemePreference, isBoss } from './constants';
@@ -26,6 +27,7 @@ const N = {
   person: ['旅伴', '👥 旅伴', 'Person', 'People', 'Companion', '👥 Person'],
   sourceId: ['SourceID', '🔑 SourceID', 'Source ID'],
   hkd: ['HKD', '💵 HKD', 'HKD Amount', 'Amount (HKD)'],
+  beneficiary: ['🎁 受惠人', '受惠人', 'Beneficiary', 'Paid For'],
   split: ['🔒 類型', 'Split', 'Sharing'],
   objectType: ['Object Type', '物件類型'],
   // ── Trip-specific fields ──
@@ -40,6 +42,7 @@ const N = {
   tripVersion: ['Trip Version', 'Version'],
   updatedAt: ['Updated At', 'Updated', 'Last Updated'],
   active: ['Active'],
+  allocation: [ALLOCATION_COLUMN],
   tripJson: ['Trip JSON', 'JSON'],
   tripIntelligence: ['Trip Intelligence', 'Trip Context'],
   currency: ['Currency', '幣種'],
@@ -152,13 +155,13 @@ async function ensureSchema(state: AppState): Promise<SchemaMap> {
       'sourceId', 'objectType',
       // 2. Receipt core — the fields Boss actually sees
       'store', 'amount', 'date', 'time', 'cat', 'pay', 'region', 'address',
-      'bookingRef', 'items', 'note', 'photoUrl', 'person', 'hkd', 'split',
+      'bookingRef', 'items', 'note', 'photoUrl', 'person', 'hkd', 'split', 'beneficiary',
       // 3. Multi-currency
       'currency', 'originalAmount', 'exchangeRate', 'mapUrl',
       // 4. Trip-specific
       'tripId', 'tripName', 'destination', 'startDate', 'endDate',
       'homeCurrency', 'tripCurrencies', 'timezones', 'tripVersion',
-      'updatedAt', 'active', 'tripJson',
+      'updatedAt', 'active', 'allocation', 'tripJson',
     ];
 
     for (const k of resolutionOrder) {
@@ -220,7 +223,6 @@ async function ensureSchema(state: AppState): Promise<SchemaMap> {
       }
     }
     schemaCache = { db: activeDb, map: map as SchemaMap, propertyTypes };
-    console.log('[notion] schema resolved:', JSON.stringify(map));
     return schemaCache.map;
   })();
   schemaPromise = { db: activeDb, promise };
@@ -271,6 +273,7 @@ function buildProps(state: AppState, receipt: Receipt, schema: SchemaMap) {
   const persons = getPersons(state);
   const person = persons.find((p) => p.id === receipt.personId) || persons[0];
 
+  const beneficiary = receipt.beneficiaryId ? persons.find(p => p.id === receipt.beneficiaryId) : undefined;
   const photoCol = propName(schema, 'photoUrl');
   const photoType = schemaCache?.propertyTypes?.[photoCol];
   const photoProp = photoType === 'files'
@@ -310,6 +313,12 @@ function buildProps(state: AppState, receipt: Receipt, schema: SchemaMap) {
     [propName(schema, 'person')]: { rich_text: [{ text: { content: person ? `${person.emoji} ${person.name}` : '' } }] },
     [propName(schema, 'sourceId')]: { rich_text: [{ text: { content: receipt.sourceId || receipt.id } }] },
     [propName(schema, 'hkd')]: { number: receipt.hkdAmount ?? hkd(receipt.total, state) },
+    ...(schemaCache?.propertyTypes?.[propName(schema, 'beneficiary')] === 'rich_text'
+      ? { [propName(schema, 'beneficiary')]: { rich_text: beneficiary ? [{ text: { content: beneficiary.emoji + ' ' + beneficiary.name } }] : [] } } : {}),
+    ...mirrorAllocationProperties(receipt, receipt.tripId || activeTrip(state).id,
+      schemaCache?.db === getActiveNotionDb(state) && schemaCache.propertyTypes?.[ALLOCATION_COLUMN] === 'rich_text'
+      && schemaCache.propertyTypes?.[propName(schema, 'sourceId')] === 'rich_text'
+      && schemaCache.propertyTypes?.[propName(schema, 'tripId')] === 'rich_text'),
     [propName(schema, 'split')]: { select: { name: receipt.splitMode === 'private' ? '🔒 私人' : '👫 共同' } },
     [propName(schema, 'tripId')]: { rich_text: [{ text: { content: receipt.tripId || activeTrip(state).id } }] },
     [propName(schema, 'tripVersion')]: { number: receipt.tripVersion || activeTrip(state).version },
@@ -747,13 +756,6 @@ function paymentIdFromName(name: string): PaymentId {
     || '';
 }
 
-function personIdFromText(personText: string, persons: ReturnType<typeof getPersons>): string | undefined {
-  const clean = personText.replace(/\p{Extended_Pictographic}/gu, '').normalize('NFKC').trim();
-  return persons.find((p) => clean === p.name || clean === p.id)?.id
-    || persons.find((p) => clean.includes(p.name))?.id
-    || persons[0]?.id;
-}
-
 function parseStructuredNoteMeta(rawNote: string) {
   const text = String(rawNote || '').replace(/<br\s*\/?>/gi, '\n');
   const firstLineEnd = text.indexOf('\n');
@@ -812,8 +814,10 @@ function receiptFromPage(state: AppState, page: any, schema: SchemaMap): Receipt
     itemsText: rawItems,
     note: parsedMeta.note,
     photoUrl: readUrlProp(props, 'photoUrl', schema, { allowLoose: false }),
-    personId: personIdFromText(personText, persons),
+    personId: mirrorMember(personText, persons, persons[0]?.id),
+    beneficiaryId: mirrorMember(readRichTextProp(props, 'beneficiary', schema, { allowLoose: false }), persons),
     splitMode: String(readSelectProp(props, 'split', schema, { allowLoose: false }) || '').includes('私人') ? 'private' as const : 'shared' as const,
+    ...readMirrorAllocation(readAllText(props[ALLOCATION_COLUMN], 'rich_text'), sourceId, tripId),
     source: 'notion',
     createdAt: page.created_time ? new Date(page.created_time).getTime() : Date.now(),
     updatedAt: page.last_edited_time ? new Date(page.last_edited_time).getTime() : undefined,
@@ -1019,6 +1023,8 @@ export async function migrateNotionSchema(state: AppState): Promise<string> {
     updatedAt: { date: {} },
     active: { checkbox: {} },
     tripIntelligence: { rich_text: {} },
+    beneficiary: { rich_text: {} },
+    allocation: { rich_text: {} },
     tripJson: { rich_text: {} },
     currency: { select: { options: ['JPY', 'HKD', 'USD', 'KRW', 'TWD', 'CNY', 'EUR', 'GBP', 'AUD', 'SGD', 'THB', 'MYR', 'VND'].map((name) => ({ name, color: 'default' })) } },
     originalAmount: { number: { format: 'number' } },

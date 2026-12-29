@@ -97,3 +97,39 @@
   }
   .stats-cockpit .settlement-card .stats-transfer > div:last-child { align-items: center; }
 }
+
+.stats-tab.stats-cockpit .settlement-action-plan {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.stats-tab.stats-cockpit .settlement-card .stats-transfer {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  justify-items: center;
+  gap: 10px;
+  padding: 14px;
+  text-align: center;
+}
+.stats-tab.stats-cockpit .settlement-action-card .settlement-amount {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  gap: 4px 10px;
+}
+.stats-tab.stats-cockpit .settlement-card .settlement-amount strong { font-size: 22px; }
+.stats-tab.stats-cockpit .settlement-card .settlement-subtotal {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 7px 0;
+  border: none;
+  border-bottom: 1px solid var(--journey-rule, var(--theme-border));
+  border-radius: 0;
+  background: transparent;
+  font-size: 14px;
+}

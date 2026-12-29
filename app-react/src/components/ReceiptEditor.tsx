@@ -1,3 +1,12 @@
+import { activeTrip } from '../domain/trip/normalize';
+import { privateEligible as canBePrivateReceipt } from '../../../contracts/repayment';
+import { perHkdForCurrency, receiptHkd } from '../../../contracts/ledger-currency';
+import { useModalAccessibility } from '../../../contracts/ui/useModalAccessibility';
+import { useModalOpenClass } from '../../../contracts/ui/useModalOpenClass';
+import { AllocationFields, useAllocation } from '../../../contracts/ui/AllocationFields';
+import { PaymentEditor } from '../../../contracts/ui/PaymentEditor';
+import { isRepayment } from '../../../contracts/settlement';
+import { receiptEditable } from '../../../contracts/repayment';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CATEGORIES, PAYMENTS } from '../lib/constants';
 import { SUPPORTED_CURRENCIES } from '../lib/currency';
@@ -8,27 +17,49 @@ import { ReceiptPhotoModal } from './ReceiptPhotoModal';
 const newId = () => `manual_${Date.now()}_${Math.random().toString(16).slice(2)}`;
 const MAX_RECEIPT_AMOUNT = 1_000_000_000;
 
-function validAmount(value: unknown): number | null {
-  const amount = Number(value);
+function validAmount(value: string): number | null {
+  const raw = value.trim();
+  // Accept complete decimal amounts and conventional thousands grouping, never a numeric prefix.
+  if (!/^(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d*)?|\.\d+)$/.test(raw)) return null;
+  const amount = Number(raw.replace(/,/g, ''));
   if (!Number.isFinite(amount) || amount < 0 || amount > MAX_RECEIPT_AMOUNT) return null;
   return amount;
 }
 
-export function ReceiptEditor({
-  state,
-  receipt,
-  onCancel,
-  onSave,
-  onDelete,
-  onAddToItinerary,
-}: {
+type EditorProps = {
   state: AppState;
   receipt?: Receipt | null;
   onCancel: () => void;
+  currentUserId?: string;
   onSave: (receipt: Receipt) => void;
   onDelete?: (receipt: Receipt) => void;
   onAddToItinerary?: (receipt: Receipt) => void;
-}) {
+};
+
+export function ReceiptEditor(props: EditorProps) {
+  const { state, receipt, currentUserId, onCancel, onSave, onDelete } = props;
+  const trip = activeTrip(state);
+  const current = receipt && state.receipts.find(r => r.id === receipt.id);
+  const readOnly = !receiptEditable(receipt, trip, currentUserId) || !receiptEditable(current, trip, currentUserId);
+  if (receipt && isRepayment(receipt)) {
+    const currency = receipt.currency || receipt.originalCurrency || state.tripCurrency;
+    const rate = receipt.exchangeRate && receipt.exchangeRate > 0 ? receipt.exchangeRate : perHkdForCurrency(state, currency);
+    return <PaymentEditor receipt={receipt} people={getPersons(state)} currency={currency} rate={rate}
+      readOnly={readOnly || !current} onCancel={onCancel} onSave={patch => onSave({ ...receipt, ...patch })}
+      onDelete={onDelete && current ? () => onDelete(receipt) : undefined} />;
+  }
+  return <ExpenseEditor key={receipt?.id ?? 'new'} {...props} readOnly={readOnly} />;
+}
+
+function ExpenseEditor({
+  state,
+  receipt,
+  onCancel,
+  readOnly,
+  onSave,
+  onDelete,
+  onAddToItinerary,
+}: EditorProps & { readOnly: boolean }) {
   const persons = useMemo(() => getPersons(state), [state]);
   const first = persons[0] || { id: '', name: '' };
   const photoRef = useRef<HTMLInputElement | null>(null);
@@ -37,6 +68,8 @@ export function ReceiptEditor({
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [draft, setDraft] = useState<Receipt>(() => receipt || {
     id: newId(),
+    tripId: activeTrip(state).id,
+    tripLinkSource: 'explicit',
     store: '',
     total: 0,
     date: todayForReceipts(state),
@@ -54,27 +87,29 @@ export function ReceiptEditor({
     };
   }, []);
 
-  useEffect(() => {
-    setShowDeleteConfirm(false);
-    setDraft(receipt || {
-      id: newId(),
-      store: '',
-      total: 0,
-      date: todayForReceipts(state),
-      category: 'food',
-      payment: 'cash',
-      personId: first?.id || '',
-      splitMode: 'shared',
-      createdAt: Date.now(),
-    });
-    // Only reset when the receipt being edited changes, not on every AppState update
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [receipt]);
+  const [totalInput, setTotalInput] = useState(() => receipt?.total == null ? '' : String(receipt.total));
+  const [originalInput, setOriginalInput] = useState<string | null>(null);
+  const editorRef = useModalAccessibility(!viewPhoto && !showDeleteConfirm, onCancel);
+  const deleteRef = useModalAccessibility(showDeleteConfirm, () => setShowDeleteConfirm(false));
+  useModalOpenClass(true);
+  const parsedTotal = validAmount(totalInput);
+  const editCurrencyCode = draft.currency || draft.originalCurrency || state.tripCurrency;
+  const currencyChanged = editCurrencyCode !== (receipt?.currency || receipt?.originalCurrency || state.tripCurrency);
+  const originalDiffers = !!receipt && (receipt.originalCurrency !== receipt.currency
+    || (receipt.originalAmount != null && receipt.originalAmount !== receipt.total));
+  const originalText = originalInput ?? (originalDiffers && !currencyChanged && receipt?.originalAmount != null
+    ? String(receipt.originalAmount) : totalInput);
+  const effectivePayerId = draft.personId || first?.id || '';
+  const allocation = useAllocation({
+    initial: receipt, people: persons, ratios: state.shareRatios, total: parsedTotal, currency: editCurrencyCode,
+    payer: effectivePayerId, beneficiaryId: draft.beneficiaryId, mode: draft.splitMode || 'shared', readOnly,
+  });
+  const privacyEligible = !allocation.draft.multiple && canBePrivateReceipt({ splitMode: draft.splitMode || 'shared', beneficiaryId: draft.beneficiaryId, personId: effectivePayerId });
 
   const set = <K extends keyof Receipt>(key: K, value: Receipt[K]) => setDraft((d) => ({ ...d, [key]: value }));
 
   async function attachPhoto(file?: File) {
-    if (!file) return;
+    if (!file || readOnly) return;
     const dataUrl = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result || ''));
@@ -94,36 +129,54 @@ export function ReceiptEditor({
 
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="receipt-editor-title">
+    <div ref={editorRef} className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="receipt-editor-title">
       <form
-        className="modal sheet"
+        className="modal sheet sticky-ledger-sheet"
         onSubmit={(event) => {
           event.preventDefault();
-          const total = validAmount(draft.total);
-          const originalAmount = validAmount(draft.originalAmount ?? draft.total);
+          const total = parsedTotal;
+          if (readOnly) return;
+          const originalAmount = validAmount(originalText);
           if (total == null || originalAmount == null) {
             alert(`金額必須係 0 至 ${MAX_RECEIPT_AMOUNT.toLocaleString()} 之間嘅有效數字`);
             return;
           }
+          if (!draft.date) { alert('請提供日期。'); return; }
+          const rate = !currencyChanged && draft.exchangeRate && draft.exchangeRate > 0
+            ? draft.exchangeRate : perHkdForCurrency(state, editCurrencyCode);
+          if (allocation.showProblem()) return;
+          if (receipt?.visibility === 'private' && (!privacyEligible || draft.visibility !== 'private')
+            && !window.confirm('這筆原本只有你看得到。儲存後會改為全團可見，確定繼續？')) return;
           onSave({
             ...draft,
+            ...allocation.result.fields,
+            tripId: draft.tripId || activeTrip(state).id,
+            tripLinkSource: draft.tripLinkSource || 'explicit',
+            exchangeRate: rate,
+            exchangeRatePinned: currencyChanged ? undefined : draft.exchangeRatePinned,
+            hkdAmount: !currencyChanged && total === receipt?.total ? receipt?.hkdAmount
+              : editCurrencyCode === 'HKD' ? total : receiptHkd(total, rate),
+            visibility: privacyEligible && draft.visibility === 'private' ? 'private' : undefined,
             store: draft.store.trim() || '未命名',
             total,
             originalAmount,
             originalCurrency: draft.originalCurrency || draft.currency || state.tripCurrency,
             currency: draft.currency || draft.originalCurrency || state.tripCurrency,
-            personId: draft.personId || first?.id || '',
+            beneficiaryId: draft.splitMode === 'private' ? allocation.result.fields.beneficiaryId || draft.beneficiaryId : undefined,
             splitMode: draft.splitMode || 'shared',
           });
         }}
       >
         <div className="modal-head">
           <h2 id="receipt-editor-title">{receipt ? '編輯紀錄' : '手動記一筆'}</h2>
-          <button type="button" className="icon-btn" onClick={onCancel}>×</button>
+          <button type="button" className="icon-btn" aria-label="關閉記帳視窗" onClick={onCancel}>×</button>
         </div>
 
+        {readOnly && <p className="muted" role="status">只可檢視：僅建立者可編輯或刪除此紀錄。</p>}
+        <div className="expense-editor-scroll">
+        <fieldset disabled={readOnly} className="expense-editor-fields">
         <label>店名 / 項目
-          <input value={draft.store} onChange={(e) => set('store', e.target.value)} autoFocus />
+          <input value={draft.store} onChange={(e) => set('store', e.target.value)} data-modal-initial-focus />
         </label>
         <div className="form-grid">
           <label>日期
@@ -134,14 +187,11 @@ export function ReceiptEditor({
           </label>
         </div>
         <div className="form-grid">
-          <label>金額（legacy total）
-            <input type="text" inputMode="decimal" value={draft.total || ''} onChange={(e) => {
-              const parsed = parseFloat(e.target.value);
-              set('total', !isNaN(parsed) && parsed >= 0 ? Math.min(parsed, MAX_RECEIPT_AMOUNT) : 0);
-            }} />
+          <label>金額
+            <input aria-label="金額" type="text" inputMode="decimal" value={totalInput} onChange={e => setTotalInput(e.target.value)} />
           </label>
           <label>原貨幣
-            <select value={draft.originalCurrency || draft.currency || state.tripCurrency} onChange={(e) => {
+            <select value={editCurrencyCode} onChange={(e) => {
               set('originalCurrency', e.target.value);
               set('currency', e.target.value);
             }}>
@@ -151,10 +201,7 @@ export function ReceiptEditor({
         </div>
         <div className="form-grid">
           <label>原金額
-            <input type="text" inputMode="decimal" value={draft.originalAmount ?? draft.total ?? ''} onChange={(e) => {
-              const parsed = parseFloat(e.target.value);
-              set('originalAmount', !isNaN(parsed) && parsed >= 0 ? Math.min(parsed, MAX_RECEIPT_AMOUNT) : 0);
-            }} />
+            <input type="text" inputMode="decimal" value={originalText} onChange={e => setOriginalInput(e.target.value)} />
           </label>
           <label>Booking Ref
             <input value={draft.bookingRef || ''} onChange={(e) => set('bookingRef', e.target.value)} placeholder="KNR358047 / booking id" />
@@ -175,24 +222,43 @@ export function ReceiptEditor({
         </div>
         <div className="form-grid">
           <label>付款人
-            <select value={draft.personId || first?.id || ''} onChange={(e) => set('personId', e.target.value)}>
+            <select aria-label="付款人" value={draft.personId || first?.id || ''} disabled={readOnly || allocation.draft.multiple}
+              onChange={e => set('personId', e.target.value)}>
+              {effectivePayerId && !persons.some(p => p.id === effectivePayerId) && <option value={effectivePayerId}>請重新選擇</option>}
               {persons.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           </label>
           <label>分帳
-            <select value={draft.splitMode || 'shared'} onChange={(e) => set('splitMode', e.target.value as SplitMode)}>
-              <option value="shared">Shared</option>
+            <select aria-label="分帳" disabled={readOnly} value={draft.splitMode || 'shared'} onChange={(e) => set('splitMode', e.target.value as SplitMode)}>
+              <option value="shared">共同分帳</option>
               <option value="private">私人 / 代付</option>
             </select>
           </label>
         </div>
+        {allocation.draft.multiple && <small className="muted field-hint">以「多人付款」明細為準。</small>}
         {draft.splitMode === 'private' && (
           <label>受惠人
-            <select value={draft.beneficiaryId || draft.personId || first?.id || ''} onChange={(e) => set('beneficiaryId', e.target.value)}>
+            <select aria-label="受惠人" value={draft.beneficiaryId || draft.personId || first?.id || ''} onChange={(e) => set('beneficiaryId', e.target.value)}>
               {persons.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           </label>
         )}
+        <AllocationFields allocation={allocation} />
+        <label>可見度
+          {/* Locked to 全團可見 unless the record is personal (私人 split, no cross 代付) —
+              a hidden record must never change another member's balance. */}
+          <select
+            aria-label="可見度"
+            value={privacyEligible ? (draft.visibility || 'trip') : 'trip'}
+            disabled={!privacyEligible || readOnly}
+            onChange={(e) => set('visibility', e.target.value === 'private' ? 'private' : undefined)}
+          >
+            <option value="trip">全團可見</option>
+            <option value="private">🔒 只有自己</option>
+          </select>
+          {!privacyEligible && <small className="muted field-hint">揀「私人」並取消代付，先可以隱藏呢筆</small>}
+          {privacyEligible && draft.visibility === 'private' && <small className="muted field-hint">只同步至你嘅帳戶，旅伴同 Notion 都睇唔到。</small>}
+        </label>
         <label>地址 / 地圖搜尋
           <input value={draft.address || ''} onChange={(e) => set('address', e.target.value)} placeholder="例：名古屋市中村区名駅4-6-25" />
         </label>
@@ -224,7 +290,7 @@ export function ReceiptEditor({
             <div className="photo-secondary-actions">
               {(draft.photoThumb || draft.photoUrl) && <button type="button" className="danger" onClick={() => setDraft((d) => ({ ...d, photoThumb: '', photoUrl: '' }))}>刪除相片</button>}
               {onAddToItinerary && <button type="button" className="secondary" onClick={() => {
-                const total = validAmount(draft.total);
+                const total = parsedTotal;
                 if (total == null) {
                   alert(`金額必須係 0 至 ${MAX_RECEIPT_AMOUNT.toLocaleString()} 之間嘅有效數字`);
                   return;
@@ -235,12 +301,14 @@ export function ReceiptEditor({
           )}
         </div>
 
+        </fieldset>
+        </div>
         <div className="modal-actions receipt-editor-actions">
           <div className="receipt-delete-slot">
-            {receipt && onDelete ? <button type="button" className="danger" onClick={() => setShowDeleteConfirm(true)}>刪除</button> : null}
+            {receipt && onDelete && !readOnly ? <button type="button" className="danger" onClick={() => setShowDeleteConfirm(true)}>刪除</button> : null}
           </div>
           <div className="receipt-final-actions">
-            <button type="submit" className="primary">儲存</button>
+            {!readOnly && <button type="submit" className="primary">儲存</button>}
             <button type="button" className="secondary" onClick={onCancel}>取消</button>
           </div>
         </div>
@@ -248,7 +316,7 @@ export function ReceiptEditor({
       {showDeleteConfirm && receipt && onDelete && (
         <div
           className="modal-backdrop receipt-delete-confirm-backdrop"
-          role="alertdialog"
+          ref={deleteRef} role="alertdialog"
           aria-modal="true"
           aria-labelledby="receipt-delete-confirm-title"
           aria-describedby="receipt-delete-confirm-description"

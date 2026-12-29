@@ -35,7 +35,8 @@ export type LedgerSettlement<P extends Person> = {
 // purchase or break a structured split. Old rows implicitly belong to person 1.
 export function refersToPerson(row: SettlementLine, id: string, firstId?: string): boolean {
   return !row.deletedAt && ((row.personId || firstId) === id || row.beneficiaryId === id
-    || !!row.payers?.some(p => p.personId === id) || !!row.splits?.some(p => p.personId === id));
+    || (Array.isArray(row.payers) && row.payers.some(p => p?.personId === id))
+    || (Array.isArray(row.splits) && row.splits.some(p => p?.personId === id)));
 }
 
 function check(ok: unknown, message: string): asserts ok {

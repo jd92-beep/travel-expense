@@ -84,6 +84,30 @@ try {
         await assert.rejects(() => upsertSupabaseReceipt(session, state, { ...receipt, total: -1 }), /負數退款/);
         assert.equal(requests.filter(r => r.resource === 'upsert_shared_trip_receipt').length, 3,
           'A refund cannot be sent to an RPC that silently clamps it to zero');
+        if (size > 1) {
+          const expense: Receipt = { ...receipt, total: 10.01, currency: 'USD', personId: 'p0', splitMode: 'shared',
+            splitType: 'percent', splits: [{ personId: 'p0', pct: 70 }, { personId: 'p1', pct: 30 }],
+            payers: [{ personId: 'p0', amount: 6.01 }, { personId: 'p1', amount: 4 }] };
+          const repayment: Receipt = { ...receipt, total: 1.19, currency: 'USD', splitMode: 'private',
+            recordKind: 'settlement', isSettlement: true, personId: 'p1', beneficiaryId: 'p0' };
+          const before = requests.length;
+          for (const entry of [expense, repayment]) {
+            await assert.rejects(() => upsertSupabaseReceipt(session, state, { ...entry, visibility: 'private' }), /23514/);
+          }
+          assert.equal(requests.length, before);
+          for (const entry of [expense, repayment]) {
+            const result = await upsertSupabaseReceipt(session, state, entry);
+            assert.equal(result.recordKind, entry.recordKind || 'expense');
+            assert.equal(result.personId, entry.personId);
+            assert.equal(result.beneficiaryId, entry.beneficiaryId);
+            assert.equal(result.splitMode, entry.splitMode);
+            assert.equal(result.splitType, entry.splitType);
+            assert.deepEqual(result.splits, entry.splits);
+            assert.deepEqual(result.payers, entry.payers);
+            assert.equal(result.total, entry.total);
+            cases++;
+          }
+        }
         cases++;
       }
       if (role === 'owner') {

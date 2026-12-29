@@ -159,6 +159,9 @@
   inset: -6px calc(-1 * var(--journey-dock-inset)) calc(-1 * var(--journey-dock-bottom));
   background: linear-gradient(transparent, color-mix(in srgb, var(--journey-ground) 72%, transparent) 44px);
 }
+/* History's stacking context can otherwise draw the dock over the final
+   actions in an open sheet, even with pointer events disabled. */
+:root[data-app-theme].modal-open .journey-shell .journey-dock,
 :root[data-app-theme] .journey-shell .journey-dock.is-keyboard-open { display: none !important; }
 :root[data-app-theme] .journey-mobile-nav {
   --journey-dock-columns: 7;
