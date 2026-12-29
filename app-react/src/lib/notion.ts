@@ -1,3 +1,4 @@
+import { readRateSettings } from '../../../contracts/rate-settings';
 import { ALLOCATION_COLUMN, mirrorAllocationProperties, mirrorMember, readMirrorAllocation } from '../../../contracts/ledger-allocation-wire';
 import { isSignedStorageUrl } from '../../../contracts/ledger-snapshot';
 import { mirrorPages, personalMirrorTrip } from '../../../contracts/ledger-mirror';
@@ -1352,7 +1353,7 @@ export async function pushSettingsMeta(state: AppState): Promise<void> {
   const schema = await ensureWritableSchema(state);
   const payload = {
     budget: state.budget,
-    rate: state.rate,
+    ...readRateSettings(state),
     tripCurrency: state.tripCurrency,
     autoSync: state.autoSync,
     activeTripId: state.activeTripId,
@@ -1412,7 +1413,7 @@ export async function pullSettingsMeta(state: AppState): Promise<Partial<AppStat
       const payload = JSON.parse(rawNote);
       return normalizeAiModelSettings({
         budget: payload.budget,
-        rate: payload.rate,
+        ...readRateSettings(payload),
         tripCurrency: payload.tripCurrency,
         autoSync: payload.autoSync,
         activeTripId: payload.activeTripId,

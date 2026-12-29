@@ -1,3 +1,4 @@
+import { readRateSettings } from '../../../contracts/rate-settings';
 import { ALLOCATION_COLUMN, mirrorAllocationProperties, mirrorMember, readMirrorAllocation } from '../../../contracts/ledger-allocation-wire';
 import { mirrorPages, personalMirrorTrip } from '../../../contracts/ledger-mirror';
 import { CATEGORIES, DEFAULT_NOTION_DB, PAYMENTS, normalizeAiModelSettings, parseThemePreference, isBoss } from './constants';
@@ -1347,12 +1348,7 @@ export async function pushSettingsMeta(state: AppState): Promise<void> {
   const schema = await ensureWritableSchema(state);
   const payload = {
     budget: state.budget,
-    rate: state.rate,
-    rateMode: state.rateMode,
-    // rateTable is what perHkdForCurrency actually reads first (before falling back to `rate`) --
-    // without syncing it too, a device that pulls a synced `rate`/`rateMode:'fixed'` keeps using its
-    // own stale rateTable entry, silently showing a different converted amount than the Settings screen.
-    rateTable: state.rateTable,
+    ...readRateSettings(state),
     tripCurrency: state.tripCurrency,
     autoSync: state.autoSync,
     activeTripId: state.activeTripId,
@@ -1544,9 +1540,7 @@ export async function pullSettingsMeta(state: AppState): Promise<Partial<AppStat
       const payload = JSON.parse(rawNote);
       return normalizeAiModelSettings({
         budget: payload.budget,
-        rate: payload.rate,
-        rateMode: payload.rateMode,
-        rateTable: (payload.rateTable && typeof payload.rateTable === 'object') ? payload.rateTable : undefined,
+        ...readRateSettings(payload),
         tripCurrency: payload.tripCurrency,
         autoSync: payload.autoSync,
         activeTripId: payload.activeTripId,

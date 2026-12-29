@@ -7,8 +7,9 @@ import { calculatorResult, evaluateExpression, pressCalculatorKey } from '../lib
 import { ExchangeLots, exchangeRateText } from './ExchangeLots';
 import { rememberedRate, rememberRatePatch } from '../lib/exchangeLots';
 import { RateReference } from './RateReference';
-import { currencyPrefix, receiptForeign, receiptHkd, fetchLiveCurrencySnapshot, loadCurrencySnapshot, perHkdForCurrency, usableSnapshot, type CurrencySnapshot } from '../lib/currency';
-import { confirmLiveRate, fixedRatePatch, formatRate, isValidFixedRate, knownLiveRate, rateCurrency, settingsFixedRate } from '../lib/rateMode';
+import { currencyPrefix, receiptForeign, receiptHkd, fetchLiveCurrencySnapshot, loadCurrencySnapshot, usableSnapshot, type CurrencySnapshot } from '../lib/currency';
+import type { SettingsUpdate } from '../lib/useAppState';
+import { accountingRate, parseFixedRate as parseRateInput, rateChoiceKey, rateText as rateInputValue, confirmLiveRate, fixedRatePatch, formatRate, isValidFixedRate, knownLiveRate, rateCurrency, settingsFixedRate } from '../lib/rateMode';
 import { redactedError } from '../lib/credentialBroker';
 import type { AppState, ExchangeLot } from '../lib/types';
 import { useModalOpenClass } from '../lib/useModalOpenClass';
@@ -19,7 +20,7 @@ type RateBasis = 'live' | 'fixed';
  * Live / fixed switch for the Scan rate sheet. Choosing 即時 confirms a fresh market rate at
  * once; 固定 asks for the rate first, so a half-typed value never becomes the trip rate.
  */
-export function RateModeSwitch({ state, updateState }: { state: AppState; updateState: (patch: Partial<AppState>) => void }) {
+export function RateModeSwitch({ state, updateState }: { state: AppState; updateState: (change: SettingsUpdate) => void }) {
   const code = rateCurrency(state);
   const confirmedMode: RateBasis = state.rateMode === 'fixed' ? 'fixed' : 'live';
   const [draftMode, setDraftMode] = useState<RateBasis>(confirmedMode);
@@ -43,6 +44,7 @@ export function RateModeSwitch({ state, updateState }: { state: AppState; update
   async function chooseLive() {
     const request = ++requestRef.current;
     const tripId = state.activeTripId;
+    const key = rateChoiceKey(state);
     const isCurrent = () => mountedRef.current && request === requestRef.current
       && stateRef.current.activeTripId === tripId && rateCurrency(stateRef.current) === code;
     setDraftMode('live');
@@ -52,7 +54,12 @@ export function RateModeSwitch({ state, updateState }: { state: AppState; update
     try {
       const live = await confirmLiveRate(code);
       if (!isCurrent()) return;
-      updateState({ ...live.patch, ...rememberRatePatch(stateRef.current, code) });
+      if (key !== rateChoiceKey(stateRef.current)) {
+        setDraftMode(stateRef.current.rateMode === 'fixed' ? 'fixed' : 'live');
+        setMessage({ tone: 'error', text: '記帳匯率已變更，請重新確認。' });
+        return;
+      }
+      updateState(current => key === rateChoiceKey(current) ? { ...live.patch, ...rememberRatePatch(current, code) } : null);
       setMessage({ tone: 'ok', text: `已轉用即時匯率：1 HKD = ${formatRate(live.rate)} ${code}` });
     } catch (error) {
       if (!isCurrent()) return;
@@ -70,7 +77,9 @@ export function RateModeSwitch({ state, updateState }: { state: AppState; update
     }
     requestRef.current += 1;
     setBusy(false);
-    updateState({ ...fixedRatePatch(stateRef.current, code, rate), ...rememberRatePatch(stateRef.current, code, rate, lots) });
+    const key = rateChoiceKey(state);
+    updateState(current => key === rateChoiceKey(current)
+      ? { ...fixedRatePatch(current, code, rate), ...rememberRatePatch(current, code, rate, lots) } : null);
     if (lots) setDraftRate(exchangeRateText(rate));
     setMessage({ tone: 'ok', text: `已採用固定匯率：1 HKD = ${lots ? exchangeRateText(rate) : formatRate(rate)} ${code}` });
   }
@@ -93,19 +102,12 @@ export function RateModeSwitch({ state, updateState }: { state: AppState; update
           </div>
         </ExchangeLots>
       ) : (
-        <p className="rate-mode-live" role={busy ? 'status' : undefined}>{busy ? <><LoaderCircle size={14} className="spin" aria-hidden="true" /> 取得即時匯率…</> : <>1 HKD = <b>{formatRate(perHkdForCurrency(state, code))}</b> {code} · 已確認記帳匯率</>}</p>
+        <p className="rate-mode-live" role={busy ? 'status' : undefined}>{busy ? <><LoaderCircle size={14} className="spin" aria-hidden="true" /> 取得即時匯率…</> : <>1 HKD = <b>{formatRate(accountingRate(state, code))}</b> {code} · 已確認記帳匯率</>}</p>
       )}
       {message && <p className={`rate-mode-message is-${message.tone}`} role={message.tone === 'error' ? 'alert' : 'status'}>{message.text}</p>}
     </div>
   );
 }
-
-function parseRateInput(value: string): number {
-  const raw = value.trim();
-  return /^(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d*)?|\.\d+)$/.test(raw) ? Number(raw.replace(/,/g, '')) : Number.NaN;
-}
-
-const rateInputValue = (rate: number | undefined) => (rate && Number.isFinite(rate) ? String(rate) : '');
 
 export { evaluateExpression };
 

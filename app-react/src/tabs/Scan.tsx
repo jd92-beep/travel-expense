@@ -3,10 +3,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, ty
 import { ActionRippleButton, GlassCard, Reveal, StatefulActionButton, StatusPill, Toast } from '../components/ui';
 import { ShimmerButton } from '../components/ui/shimmer-button';
 import { isQuotaOrRateLimitError, parseTextWithAi, scanReceiptImage } from '../lib/ai';
-import { convertAmount, fetchLiveCurrencySnapshot, loadCurrencySnapshot, SUPPORTED_CURRENCIES, type CurrencySnapshot } from '../lib/currency';
+import { SUPPORTED_CURRENCIES } from '../lib/currency';
+import { RateConverter } from '../components/Rates';
 import { CATEGORIES } from '../lib/constants';
 import { opaqueId } from '../../../contracts/trip-draft';
-import { perHkdForCurrency } from '../../../contracts/ledger-currency';
 import { ReviewBatch, QuickLines } from '../../../contracts/ui/ReviewBatch';
 import { useReceiptCapture } from '../../../contracts/ui/useReceiptCapture';
 import type { ReviewRow } from '../../../contracts/receipt-batch';
@@ -80,11 +80,6 @@ export function Scan({
   const [isListening, setIsListening] = useState(false);
   const occupied = !writable || processing || !!busy || batch.length > 0;
   const [lastDraft, setLastDraft] = useState<Receipt | null>(null);
-  const [from, setFrom] = useState('JPY');
-  const [to, setTo] = useState('HKD');
-  const [amount, setAmount] = useState('1000');
-  const [fx, setFx] = useState<CurrencySnapshot | null>(() => loadCurrencySnapshot());
-  const rate = perHkdForCurrency(state, 'JPY');
 
   useEffect(() => {
     mountedRef.current = true;
@@ -98,11 +93,6 @@ export function Scan({
       speechRef.current = null;
     };
   }, []);
-
-  const converted = useMemo(() => {
-    const n = Number(amount) || 0;
-    return convertAmount(n, from, to, state, fx);
-  }, [amount, from, to, state, fx]);
 
   const openDraft = useCallback((receipt: Receipt) => {
     if (mountedRef.current) setLastDraft(receipt);
@@ -220,21 +210,6 @@ export function Scan({
     } catch (error) {
       if (!mountedRef.current) return;
       setStatus(`雲端同步失敗：${redactedError(error)}`);
-    } finally {
-      if (mountedRef.current) setBusy('');
-    }
-  }
-
-  async function handleFxRefresh() {
-    setBusy('fx');
-    try {
-      const snapshot = await fetchLiveCurrencySnapshot();
-      if (!mountedRef.current) return;
-      setFx(snapshot);
-      setStatus(`已更新匯率：1 HKD = ${snapshot.rates.JPY.toFixed(2)} JPY（${snapshot.source}）`);
-    } catch (error) {
-      if (!mountedRef.current) return;
-      setStatus(`匯率更新失敗：${redactedError(error)}`);
     } finally {
       if (mountedRef.current) setBusy('');
     }
@@ -416,27 +391,7 @@ export function Scan({
           )}
 
           {mode === 'currency' && (
-            <div className="p-4 bg-white/50 rounded-2xl border border-white/70 shadow-sm flex flex-col gap-4">
-              <div className="flex items-center gap-2">
-                <select className="bg-white rounded-lg p-2 font-bold text-black border border-white/60" value={from} onChange={(e) => setFrom(e.target.value)}>
-                  {SUPPORTED_CURRENCIES.map((code) => <option key={code} value={code}>{code}</option>)}
-                </select>
-                <input className="flex-1 bg-white rounded-lg p-2 font-bold text-black border border-white/60 text-right" type="text" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
-                <button className="icon-btn bg-white hover:bg-slate-100 p-2 rounded-lg" type="button" onClick={() => { setFrom(to); setTo(from); }}><Repeat2 size={18} /></button>
-                <select className="bg-white rounded-lg p-2 font-bold text-black border border-white/60" value={to} onChange={(e) => setTo(e.target.value)}>
-                  {SUPPORTED_CURRENCIES.map((code) => <option key={code} value={code}>{code}</option>)}
-                </select>
-              </div>
-              <div className="text-center font-black text-2xl text-slate-900 bg-white/40 p-3 rounded-xl border border-white/50">
-                {Number(amount) || 0} {from} = <span className="text-blue-600">{converted == null ? '需要更新匯率' : converted.toLocaleString(undefined, { maximumFractionDigits: 2 })} {to}</span>
-              </div>
-              <div className="flex justify-between items-center gap-2">
-                <span className="text-xs font-bold text-slate-600 bg-white/60 px-3 py-1.5 rounded-full">1 HKD = {rate.toFixed(2)} JPY</span>
-                <button className="secondary bg-white text-black font-bold px-4 py-1.5 rounded-full" type="button" disabled={busy === 'fx'} onClick={handleFxRefresh}>
-                  <RefreshCw size={14} className={busy === 'fx' ? 'spin' : ''} /> 更新
-                </button>
-              </div>
-            </div>
+            <RateConverter state={state} key={`${state.activeTripId}:${state.tripCurrency}:${state.rateMode}`} />
           )}
         </div>
       </GlassCard>

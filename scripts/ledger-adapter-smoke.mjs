@@ -83,7 +83,7 @@ for (const client of clients) {
     const load = name => server.ssrLoadModule('/src/' + name + '.ts');
     const { DEFAULT_STATE } = await load('lib/constants');
     const { createTripProfile } = await load('domain/trip/normalize');
-    const { upsertSupabaseReceipt } = await load('lib/supabase');
+    const { buildAppSettings, rowToSettings, upsertSupabaseReceipt } = await load('lib/supabase');
     const { pushReceipt, pullAll } = await load('lib/notion');
     const { brokerUrl } = await load('lib/credentialBroker');
     const trip = { ...createTripProfile({ name: 'Fixture', now: 1 }), supabaseId: uuid(2) };
@@ -93,6 +93,23 @@ for (const client of clients) {
       persons: [{ id: 'a', name: 'Ada', emoji: 'A' }, { id: 'b', name: 'Bai', emoji: 'B' }],
       credentialSession: 'local-fixture', credentialSessionExpiresAt: Date.now() + 300_000,
     };
+    // No unrelated settings save may silently drop the selected quote or
+    // send device-only cash-lot history to the account profile.
+    const rateTable = { USD: { currency: 'USD', perHkd: 0.123456789, source: 'manual', fetchedAt: 42 } };
+    const profile = buildAppSettings({ ...state, rate: 19, rateMode: 'fixed', rateTable, tripCurrency: 'USD',
+      exchangeLotsByTripId: { [tripId]: { USD: { rate: 0.1 } } },
+    });
+    assert.equal(profile.exchangeLotsByTripId, undefined);
+    const restored = rowToSettings({ app_settings: JSON.parse(JSON.stringify(profile)) });
+    assert.equal(restored.rate, 19);
+    assert.equal(restored.rateMode, 'fixed');
+    assert.deepEqual(restored.rateTable, rateTable);
+    for (const malformed of [[], { USD: { perHkd: '12' } }, { USD: rateTable.USD, HKD: { perHkd: 2 } }]) {
+      const invalid = rowToSettings({ app_settings: { ...profile, rateTable: malformed } });
+      assert.equal(invalid.rateMode, undefined);
+      assert.equal(invalid.rateTable, undefined);
+      assert.equal(invalid.rate, undefined);
+    }
     broker = brokerUrl(state);
     for (const input of lines) {
       const row = { ...input, tripId };

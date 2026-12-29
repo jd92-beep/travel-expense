@@ -124,8 +124,9 @@ test('Scan tab manual, voice, email, currency, and cleanup flows', async ({ page
   await expect(page.getByText('已儲存 1 筆 email 待確認紀錄。')).toBeVisible();
 
   await page.getByRole('button', { name: '匯率' }).click();
-  await page.getByRole('textbox').first().fill('2000');
-  await expect(page.getByText(/2000 JPY =/)).toBeVisible();
+  await page.getByLabel('換算金額').fill('2000');
+  await expect(page.locator('.rate-card output')).toContainText('2,000 JPY =');
+  await expect(page.locator('.rate-card output strong')).toHaveText(/^[0-9.,]+ HKD$/);
 
   await nav.getByRole('button', { name: '紀錄', exact: true }).click();
   await page.getByPlaceholder('搜尋店名 / 備註 / 地區').fill('M5 Email');

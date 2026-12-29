@@ -9,15 +9,16 @@ import { CalculatorButton } from '../components/AmountCalculator';
 import { CurrencyCalculator, RateModeSwitch } from '../components/CurrencyTools';
 import { automaticNotice } from '../lib/modelPolicy';
 import { isQuotaOrRateLimitError, parseTextWithAi, scanReceiptImage } from '../lib/ai';
-import { convertAmount, currencyPrefix, fetchLiveCurrencySnapshot, formatReceiptAmount, loadCurrencySnapshot, perHkdForCurrency, usableSnapshot, SUPPORTED_CURRENCIES, type CurrencySnapshot } from '../lib/currency';
+import { convertAmount, convertReference, pairSnapshot, parseReferenceAmount, currencyPrefix, fetchLiveCurrencySnapshot, formatReceiptAmount, loadCurrencySnapshot, usableSnapshot, SUPPORTED_CURRENCIES, type CurrencySnapshot } from '../lib/currency';
 import { categoryById, displayStore, getItinerary, getPersons, receiptCurrencyForDate, getReceiptTripAmount, getResolvedTripCurrency, isPendingReceipt, todayForReceipts } from '../lib/domain';
 import { isExpenseReceipt, isRepayment } from '../../../contracts/settlement';
-import { formatRate } from '../lib/rateMode';
+import { accountingRate, formatRate, pairLabel, settingsFixedRate } from '../lib/rateMode';
 import { redactedError } from '../lib/credentialBroker';
 import type { AppState, Receipt } from '../lib/types';
 import { useModalOpenClass } from '../lib/useModalOpenClass';
 import { activeTrip, scopedReceiptsForTrip } from '../domain/trip/normalize';
-import { resolveTripContext } from '../domain/trip/context';
+import type { SettingsUpdate } from '../lib/useAppState';
+import { currencyDigits } from '../../../contracts/ledger-money';
 import { CATEGORIES } from '../lib/constants';
 import { opaqueId } from '../../../contracts/trip-draft';
 import { ReviewBatch, QuickLines } from '../../../contracts/ui/ReviewBatch';
@@ -33,13 +34,6 @@ const EMAIL_IMAGE_INPUT_ID = 'scan-email-image-input';
 const DAY_MS = 86_400_000;
 const STAMP_LIMIT = 9;
 const VOICE_EXAMPLES = ['Lawson 買三文治 420 yen', '名古屋城門票 1000 yen', '鰻魚飯三吃 4800 yen', '地鐵 Suica 增值 2000 yen'];
-
-function tripCurrencyFor(state: AppState): string {
-  const trip = activeTrip(state);
-  const resolved = String(getResolvedTripCurrency(state, trip) || state.tripCurrency || 'JPY').toUpperCase();
-  const context = resolveTripContext(trip.destinationSummary || trip.name || '', resolved, trip.intelligence?.countryCode || '');
-  return String(context.primaryCurrency || resolved).toUpperCase();
-}
 
 function ymdMs(ymd: string | undefined): number {
   return ymd && /^\d{4}-\d{2}-\d{2}$/.test(ymd) ? Date.parse(`${ymd}T00:00:00Z`) : Number.NaN;
@@ -92,7 +86,7 @@ export function Scan({
   batch,
   setBatch,
 }: {
-  updateState: (patch: Partial<AppState>) => void;
+  updateState: (change: SettingsUpdate) => void;
   onManual: (calculate?: boolean) => void;
   onDraft: (receipt: Receipt) => void;
   onImport: (receipts: Receipt[]) => boolean;
@@ -141,7 +135,9 @@ export function Scan({
   const occupied = !writable || processing || !!busy || batch.length > 0;
   const [lastDraft, setLastDraft] = useState<Receipt | null>(null);
   const trip = activeTrip(state);
-  const tripCurrency = useMemo(() => tripCurrencyFor(state), [state]);
+  // A chosen accounting currency outranks a guess based on place names.
+  const tripCurrency = getResolvedTripCurrency(state, trip);
+  const referenceCodes = [...new Set([tripCurrency, ...SUPPORTED_CURRENCIES])];
   const [from, setFrom] = useState(tripCurrency);
   const [to, setTo] = useState('HKD');
   const [amount, setAmount] = useState('1000');
@@ -172,10 +168,10 @@ export function Scan({
   useModalOpenClass(fxOpen);
 
   const rawFxAmount = amount.trim();
-  const fxAmount = /^[+-]?(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d*)?|\.\d+)$/.test(rawFxAmount)
-    ? Number(rawFxAmount.replace(/,/g, '')) : Number.NaN;
+  const fxAmount = parseReferenceAmount(rawFxAmount);
   const fxAmountInvalid = rawFxAmount !== '' && !Number.isFinite(fxAmount);
-  const converted = useMemo(() => convertAmount(fxAmount, from, to, state, fx), [fxAmount, from, to, state, fx]);
+  const pair = pairSnapshot(state, fx, from, to);
+  const converted = convertReference(fxAmount, from, to, state, pair);
   const fxFixed = state.rateMode === 'fixed';
   // A live confirmation writes a new snapshot; do not keep converting with the sheet's older cache.
   useEffect(() => {
@@ -188,7 +184,7 @@ export function Scan({
     setFxError('');
     if (!fxOpen || stateRef.current.rateMode === 'fixed') return;
     const cached = usableSnapshot(loadCurrencySnapshot());
-    if (cached) { setFx(cached); return; }
+    if (cached && cached.rates[tripCurrency]) { setFx(cached); return; }
     void handleFxRefresh();
   }, [fxOpen, state.activeTripId, tripCurrency, state.rateMode]);
 
@@ -199,7 +195,7 @@ export function Scan({
   const itinerary = useMemo(() => getItinerary(state), [state]);
   const today = todayForReceipts(state, itinerary);
   const entryCurrency = receiptCurrencyForDate(state, today, itinerary);
-  const ledgerCurrency = getResolvedTripCurrency(state, trip);
+  const ledgerCurrency = tripCurrency;
   const ledgerPrefix = currencyPrefix(ledgerCurrency);
   const todayStamps = useMemo(() => scopedReceiptsForTrip(state, trip)
     .filter((receipt) => receipt.date === today)
@@ -210,7 +206,8 @@ export function Scan({
     [todayStamps, state, ledgerCurrency],
   );
   const dayLabel = tripDayLabel(today, trip.startDate, trip.endDate);
-  const rate = perHkdForCurrency(state, tripCurrency);
+  const rate = accountingRate(state, tripCurrency);
+  const locked = settingsFixedRate(state, tripCurrency) != null;
   const toggleMode = (next: ScanMode) => setMode((current) => (current === next ? 'scan' : next));
 
   const people = useMemo(() => getPersons(state), [state]);
@@ -345,6 +342,10 @@ export function Scan({
       const snapshot = await fetchLiveCurrencySnapshot();
       if (!isCurrent()) return;
       setFx(snapshot);
+      if (!pairSnapshot(stateRef.current, snapshot, from, to)) {
+        setFxError('暫未有完整貨幣報價，保留原有記帳設定。');
+        return;
+      }
       setStatus('已更新參考匯率，記帳匯率不變。');
     } catch (error) {
       if (isCurrent()) setFxError(`未能更新參考匯率：${redactedError(error)} 保留原有記帳設定。`);
@@ -466,7 +467,7 @@ export function Scan({
             )}
             <button type="button" className="scan-calc-launch" aria-haspopup="dialog" onClick={() => setCalcOpen(true)}>
               <strong><Repeat2 size={19} aria-hidden="true" />貨幣計數機</strong>
-              <small>{tripCurrency === 'HKD' ? '港幣計算' : `${tripCurrency} · ${fxFixed ? '固定' : '參考'} ${formatRate(rate)}`}</small>
+              <small>{tripCurrency === 'HKD' ? '港幣計算' : `${tripCurrency} · ${locked ? '固定' : '參考'} ${formatRate(rate)}`}</small>
             </button>
             {writable && (
               <button type="button" className="scan-amount-launch" aria-label="金額計數機" aria-haspopup="dialog" onClick={() => onManual(true)}>
@@ -577,14 +578,15 @@ export function Scan({
             <div className="modal-head">
               <div>
                 <h2>{fxFixed ? '固定匯率' : '即時匯率'}</h2>
-                <p className="muted">{fxFixed ? '匯率已鎖定。' : '匯率只供參考，以帳單為準。'}</p>
+                <p className="muted">{fxFixed ? (locked ? '匯率已鎖定。' : '未有此幣種的手動匯率。') : '匯率只供參考，以帳單為準。'}</p>
               </div>
               <button className="icon-btn" type="button" aria-label="關閉" onClick={() => setFxOpen(false)}><X size={18} /></button>
             </div>
-            <RateModeSwitch state={state} updateState={updateState} />
+            <RateModeSwitch key={`${state.activeTripId}:${tripCurrency}`} state={state} updateState={updateState} />
             <div className="scan-fx-result" aria-live="polite">
-              <span>{Number.isFinite(fxAmount) ? fxAmount.toLocaleString('en-US') : '—'} {from}</span>
-              <strong>{!rawFxAmount ? '輸入金額以計算' : fxAmountInvalid ? '請修正金額' : `${converted.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${to}`}</strong>
+              <span>{Number.isFinite(fxAmount) ? fxAmount.toLocaleString('en-US', { maximumFractionDigits: 10 }) : '—'} {from}</span>
+              <strong>{!rawFxAmount ? '輸入金額以計算' : fxAmountInvalid ? '請修正金額' : !Number.isFinite(converted) ? '未能換算' : `${converted.toLocaleString('en-US', { maximumFractionDigits: currencyDigits(to) })} ${to}`}</strong>
+              {from !== to && pair && <small>參考 · {pairLabel(pair, from, to)}</small>}
             </div>
             <div className="scan-fx-panel">
               <div className="calc-field-row">
@@ -593,12 +595,12 @@ export function Scan({
                   <input type="text" inputMode="decimal" value={amount} aria-invalid={fxAmountInvalid || undefined} aria-describedby={fxAmountInvalid ? fxAmountErrorId : undefined} onChange={(e) => setAmount(e.target.value)} />
                 </label>
                 <CalculatorButton label="換算金額" currency={from} initial={amount} kind="conversion"
-                  exchange={{ state, otherCurrency: to, perHkd: convertAmount(1, 'HKD', from === 'HKD' ? to : from, state, fx) }} onApply={setAmount} />
+                  exchange={{ state, otherCurrency: to, perHkd: convertAmount(1, 'HKD', from === 'HKD' ? to : from, state, pair) }} onApply={setAmount} />
               </div>
               <label>
                 <span>由</span>
                 <select value={from} onChange={(e) => setFrom(e.target.value)}>
-                  {SUPPORTED_CURRENCIES.map((code) => <option key={code} value={code}>{code}</option>)}
+                  {referenceCodes.map((code) => <option key={code} value={code}>{code}</option>)}
                 </select>
               </label>
               <button className="scan-fx-swap" type="button" aria-label="調轉貨幣" onClick={() => { setFrom(to); setTo(from); }}>
@@ -607,7 +609,7 @@ export function Scan({
               <label>
                 <span>兌換為</span>
                 <select value={to} onChange={(e) => setTo(e.target.value)}>
-                  {SUPPORTED_CURRENCIES.map((code) => <option key={code} value={code}>{code}</option>)}
+                  {referenceCodes.map((code) => <option key={code} value={code}>{code}</option>)}
                 </select>
               </label>
             </div>
@@ -621,7 +623,7 @@ export function Scan({
                 </button>
               )}
             </div>
-            <RateReference state={state} currency={from} snapshot={fx} />
+            <RateReference state={state} currency={from} other={to} snapshot={fx} />
           </div>
         </div>,
         document.body,

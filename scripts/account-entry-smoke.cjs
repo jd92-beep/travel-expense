@@ -106,6 +106,7 @@ exports.accountEntry = function accountEntry(test, expect, base) {
 
   test.describe('Supabase account entry', () => {
     test.skip(process.env.VITE_SUPABASE_URL !== origin, 'Synthetic Supabase fixture only.');
+    require('./rates-smoke.cjs').rateSync(test, expect, { harness, origin, state, base });
     require('./history-review-smoke.cjs').reviewConflicts(test, expect, { harness, uid, first, origin, state, base });
     test('keyboard, password visibility and sign-in errors never disclose provider diagnostics', async ({ page }, info) => {
       const log = await harness(page, { outcome: 'invalid' });

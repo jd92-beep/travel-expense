@@ -1,0 +1,47 @@
+.rate-card {
+  --rate-line: color-mix(in srgb, var(--navy) 20%, transparent);
+  display: grid;
+  min-width: 0;
+  gap: 14px;
+  margin-block: 16px;
+  padding: clamp(12px, 4vw, 24px);
+  border-radius: 18px;
+  border: 1px solid var(--rate-line);
+  background: var(--card);
+  color: var(--ink);
+  text-align: start;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.rate-card :is(h3, p, fieldset) { margin: 0; min-width: 0; }
+.rate-card fieldset { display: grid; gap: 12px; padding: 0; border: 0; }
+.rate-card label { display: grid; min-width: 0; gap: 5px; color: var(--ink); font-size: 14px; font-weight: 650; }
+.rate-card :is(input:not([type="radio"]), select) {
+  display: block; min-width: 0; width: 100%; min-height: 46px; padding: 8px 10px;
+  color: var(--ink); background: var(--surface); border: 1px solid var(--rate-line); border-radius: 10px; font: inherit; font-size: 16px;
+}
+.rate-card button { min-height: 44px; min-width: 44px; line-height: 1.35; padding: 10px 12px; white-space: normal; }
+.rate-card :is(input, select, button):focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+.rate-card .rate-head, .rate-card .rate-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: space-between; }
+.rate-head h3 { font-size: 17px; color: var(--ink); }
+.rate-head span { display: flex; align-items: center; gap: 5px; font-size: 13px; color: var(--navy); }
+.rate-card .rate-actions button { flex: 1 1 auto; }
+.rate-card .rate-actions .primary, .rate-card .rate-modes label:has(input:checked) { color: #fff; background: #1e4d6b; }
+.rate-card .rate-hero {
+  display: flex; flex-wrap: wrap; gap: 2px 7px; align-items: baseline; padding: 13px 0;
+  color: var(--navy); border-block: 1px solid var(--rate-line); font-size: 16px; line-height: 1.25;
+}
+.rate-card .rate-hero strong { min-width: 0; font-size: clamp(22px, 6vw, 32px); letter-spacing: -.02em; }
+.rate-card .rate-copy, .rate-card .rate-reference { color: var(--ink); font-size: 13px; line-height: 1.55; }
+.rate-card .rate-reference p + p { margin-top: 5px; }
+.rate-card .rate-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+.rate-card .rate-modes label {
+  display: flex; min-height: 46px; align-items: center; justify-content: center; padding: 5px 2px;
+  border: 1px solid var(--rate-line); border-radius: 12px; cursor: pointer;
+}
+.rate-card .rate-modes input { margin: 0; width: 16px; height: 16px; min-height: 0; flex-shrink: 0; accent-color: var(--navy); }
+.rate-card .rate-modes label:focus-within { outline: 3px solid var(--navy); outline-offset: 2px; }
+.rate-card .rate-pair { grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1fr); align-items: end; gap: 6px; }
+.rate-card .rate-pair button { padding-inline: 0; width: 44px; height: 46px; }
+.rate-card [role="alert"] { color: #9e2032; }
+.rate-card p[role="status"] { color: var(--green); }

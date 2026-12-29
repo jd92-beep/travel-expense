@@ -1,3 +1,4 @@
+import { mergeRateSettings } from '../../../contracts/rate-settings';
 import { legacyTripDelete } from '../../../contracts/trip-lifecycle';
 import { deliverGuide, guideFailure, mergePushedTrip } from '../../../contracts/guide-delivery';
 import { useGuideDispatch } from '../../../contracts/ui/useGuideDispatch';
@@ -428,13 +429,17 @@ export function useSyncEngine(
               finalState = {
                 ...finalState,
                 budget: validScope ? settings.budget ?? finalState.budget : finalState.budget,
-                rate: validScope ? settings.rate ?? finalState.rate : finalState.rate,
+                ...(validScope && mergeRateSettings(finalState, settings)),
                 tripCurrency: validScope ? settings.tripCurrency ?? finalState.tripCurrency : finalState.tripCurrency,
                 notionDb: settings.notionDb ?? finalState.notionDb,
                 personalNotionConnected: settings.personalNotionConnected ?? finalState.personalNotionConnected,
                 autoSync: settings.autoSync ?? finalState.autoSync,
                 activeTripId,
-                trips: mergedTrips.map((trip) => ({ ...trip, active: trip.id === activeTripId && !trip.archived })),
+                trips: mergedTrips.map((trip) => ({
+                  ...trip,
+                  active: trip.id === activeTripId && !trip.archived,
+                  budget: validScope && trip.id === activeTripId && !trip.archived && settings.budget !== undefined ? settings.budget : trip.budget,
+                })),
                 persons: validScope ? settings.persons ?? finalState.persons : finalState.persons,
                 shareRatios: validScope ? settings.shareRatios ?? finalState.shareRatios : finalState.shareRatios,
                 itineraryOverrides: {

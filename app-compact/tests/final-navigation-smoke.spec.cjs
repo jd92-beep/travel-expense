@@ -440,6 +440,10 @@ test('Compact PWA readiness strip surfaces queue, install, update, cache, and mo
 test('Boot currency and sync effects run once without noisy mobile 403s', async ({ page }) => {
   const consoleEvents = [];
   const notionPaths = [];
+  const quotes = [];
+  page.on('request', req => {
+    if (new URL(req.url()).hostname === 'open.er-api.com') quotes.push(req.url());
+  });
   page.on('console', (msg) => consoleEvents.push(`${msg.type()}:${msg.text()}`));
   page.on('response', (response) => {
     if (response.status() >= 400) consoleEvents.push(`response:${response.status()}:${response.url()}`);
@@ -516,6 +520,12 @@ test('Boot currency and sync effects run once without noisy mobile 403s', async 
   await expect.poll(() => notionPaths.filter((path) => path.includes('/query')).length).toBeGreaterThanOrEqual(2);
   await page.waitForTimeout(1200);
   expect(notionPaths.filter((path) => path.includes('/query')).length).toBeGreaterThanOrEqual(2);
-  expect(consoleEvents.filter((event) => event.includes('Auto-updated live exchange rate'))).toHaveLength(1);
+  // Check the request and the saved accounting table, not a debug message.
+  expect(quotes).toEqual(['https://open.er-api.com/v6/latest/HKD']);
+  await expect.poll(() => page.evaluate(() => {
+    const key = 'boss-japan-tracker:state:supabase:11111111-1111-4111-8111-111111111111';
+    const ledger = JSON.parse(localStorage.getItem(key) || '{}');
+    return [ledger.rate, ledger.rateTable?.JPY?.perHkd, ledger.rateTable?.USD?.perHkd];
+  })).toEqual([20.5, 20.5, 0.13]);
   expect(consoleEvents.filter((event) => event.includes('corsproxy.io') || event.includes('403'))).toHaveLength(0);
 });

@@ -24,7 +24,7 @@ import type { AppState, Receipt, TabId } from './lib/types';
 import { TAB_MANIFEST, tabDirection } from './lib/tabs';
 import { DEFAULT_STATE, isBoss } from './lib/constants';
 import { AuthGate } from './security/AuthGate';
-import { appRatePatchFromSnapshot, fetchLiveCurrencySnapshot, loadCurrencySnapshot, usableSnapshot, type CurrencySnapshot } from './lib/currency';
+import { useRateBootstrap } from '../../contracts/ui/useRateBootstrap';
 import { acceptSupabaseTripInvite, compareSupabaseReceipt, hasSupabaseSession, useSupabaseAuth } from './lib/supabase';
 import { SupabaseGate } from './security/SupabaseGate';
 import { clearIndexedState } from './storage/indexedDb';
@@ -47,19 +47,9 @@ const Settings = lazy(() => import('./tabs/Settings').then((module) => ({ defaul
 
 const VALID_TABS = new Set<TabId>(TAB_MANIFEST.map((item) => item.id));
 const DEFAULT_LAUNCH_TAB: TabId = 'scan';
-let bootCurrencyPromise: Promise<CurrencySnapshot> | null = null;
 
 function safeTabId(value: unknown): TabId {
   return typeof value === 'string' && VALID_TABS.has(value as TabId) ? value as TabId : DEFAULT_LAUNCH_TAB;
-}
-
-function fetchBootCurrencySnapshot(): Promise<CurrencySnapshot> {
-  const cached = usableSnapshot(loadCurrencySnapshot());
-  if (cached) return Promise.resolve(cached);
-  bootCurrencyPromise ||= fetchLiveCurrencySnapshot().finally(() => {
-    bootCurrencyPromise = null;
-  });
-  return bootCurrencyPromise;
 }
 
 // Local-only builds can view an existing scoped cache. Do not evict expired
@@ -244,33 +234,7 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
     }
   }, [state.lastTab, updateState]);
 
-  useEffect(() => {
-    // Fixed mode: the user pre-exchanged currency before the trip and locked in that rate — skip the
-    // background live-rate fetch entirely (not just discard its result), so fixed mode also means no
-    // wasted network call on every boot.
-    // Wait for storage hydration: rateMode is restored from localStorage/IndexedDB asynchronously,
-    // and applying a live rate before that would overwrite a fixed pre-trip rate.
-    if (!isStorageReady) return undefined;
-    if (state.rateMode === 'fixed') return undefined;
-    let alive = true;
-    fetchBootCurrencySnapshot().then(snapshot => {
-      if (!alive) return;
-      if (snapshot.rates.JPY) {
-        setState((current) => {
-          // Re-check: the user could have switched to fixed mode while this fetch was in flight.
-          if (current.rateMode === 'fixed') return current;
-          return { ...current, ...appRatePatchFromSnapshot(snapshot) };
-        });
-        console.log('[App] Auto-updated live exchange rate:', snapshot.rates.JPY, 'from', snapshot.source);
-      }
-    }).catch(() => {
-      // Background rate refresh is best-effort; Settings/Scan expose explicit
-      // refresh errors when the user asks for a live rate.
-    });
-    return () => {
-      alive = false;
-    };
-  }, [isStorageReady, state.rateMode, setState]);
+  useRateBootstrap(isStorageReady, state, setState);
 
   useEffect(() => {
     bootSyncInitiated.current = false;

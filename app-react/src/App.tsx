@@ -26,7 +26,7 @@ import { TAB_MANIFEST } from './lib/tabs';
 import { isBoss } from './lib/constants';
 import { AuthGate } from './security/AuthGate';
 import { HyperframeBackground } from './components/HyperframeBackground';
-import { fetchLiveCurrencySnapshot, loadCurrencySnapshot, usableSnapshot, type CurrencySnapshot } from './lib/currency';
+import { useRateBootstrap } from '../../contracts/ui/useRateBootstrap';
 import { acceptSupabaseTripInvite, compareSupabaseReceipt, hasSupabaseSession, useSupabaseAuth } from './lib/supabase';
 import { SupabaseGate } from './security/SupabaseGate';
 import { WelcomeGuidePopup, type WelcomeGuideResult } from './components/WelcomeGuidePopup';
@@ -45,19 +45,9 @@ const Settings = lazy(() => import('./tabs/Settings').then((module) => ({ defaul
 const VALID_TABS = new Set<TabId>(TAB_MANIFEST.map((item) => item.id));
 const DEFAULT_LAUNCH_TAB: TabId = 'scan';
 const bootSyncKeys = new Set<string>();
-let bootCurrencyPromise: Promise<CurrencySnapshot> | null = null;
 
 function safeTabId(value: unknown): TabId {
   return typeof value === 'string' && VALID_TABS.has(value as TabId) ? value as TabId : DEFAULT_LAUNCH_TAB;
-}
-
-function fetchBootCurrencySnapshot(): Promise<CurrencySnapshot> {
-  const cached = usableSnapshot(loadCurrencySnapshot());
-  if (cached) return Promise.resolve(cached);
-  bootCurrencyPromise ||= fetchLiveCurrencySnapshot().finally(() => {
-    bootCurrencyPromise = null;
-  });
-  return bootCurrencyPromise;
 }
 
 export function App() {
@@ -179,22 +169,7 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
     }
   }, [isHydratingScope, state.lastTab, updateState]);
 
-  useEffect(() => {
-    let alive = true;
-    fetchBootCurrencySnapshot().then(snapshot => {
-      if (!alive) return;
-      if (snapshot.rates.JPY) {
-        setState((current) => ({ ...current, rate: Number(snapshot.rates.JPY.toFixed(4)) }));
-        console.log('[App] Auto-updated live exchange rate:', snapshot.rates.JPY, 'from', snapshot.source);
-      }
-    }).catch(() => {
-      // Background rate refresh is best-effort; Settings/Scan expose explicit
-      // refresh errors when the user asks for a live rate.
-    });
-    return () => {
-      alive = false;
-    };
-  }, [setState]);
+  useRateBootstrap(!isHydratingScope, state, setState);
 
   useEffect(() => {
     bootSyncInitiated.current = false;

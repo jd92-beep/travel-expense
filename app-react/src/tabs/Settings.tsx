@@ -23,7 +23,7 @@ import { resolvedWeights } from '../../../contracts/ledger-people';
 import { BackupError, clampFinite } from '../../../contracts/portable-data';
 import { applyBackup, readBackupFile, stillTargets, type BackupImportPreview } from '../../../contracts/portable-ledger';
 import { AiSettings } from '../components/AiSettings';
-import { AlertTriangle, CheckCircle2, Cloud, Copy, Download, KeyRound, LogOut, Plane, Plus, RotateCcw, Server, ShieldCheck, Sparkles, Trash2, Upload, UserMinus, Users } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Cloud, Copy, Download, KeyRound, LogOut, Plane, Plus, RefreshCw, RotateCcw, Server, ShieldCheck, Sparkles, Trash2, Upload, UserMinus, Users } from 'lucide-react';
 import type { Dispatch, SetStateAction } from 'react';
 import { useEffect, useLayoutEffect, useRef, useState, version as reactVersion } from 'react';
 import { AccordionCard } from '../components/AccordionCard';
@@ -47,7 +47,9 @@ import {
   type PersonalNotionStatus,
   type ProviderStatus,
 } from '../lib/credentialBroker';
-import { fetchLiveCurrencySnapshot, SUPPORTED_CURRENCIES } from '../lib/currency';
+import { AccountingRate } from '../components/Rates';
+import type { SettingsUpdate } from '../lib/useAppState';
+import { SUPPORTED_CURRENCIES } from '../lib/currency';
 import { bakeItineraryOverrides, computeSettlements, downloadJson, exportCsv, getItinerary, getPersons, isPendingReceipt, validateItinerary } from '../lib/domain';
 import {
   diagnoseNotionSchema,
@@ -108,7 +110,7 @@ export function Settings({
   supabaseAuth: Pick<ReturnType<typeof useSupabaseAuth>, 'session'>;
   state: AppState;
   setState: Dispatch<SetStateAction<AppState>>;
-  updateState: (patch: Partial<AppState>) => void;
+  updateState: (change: SettingsUpdate) => void;
   onReset: () => void;
   syncState?: SyncEngineState;
   onPull?: () => Promise<void>;
@@ -436,14 +438,6 @@ export function Settings({
     });
   }
 
-  async function refreshRate() {
-    await run('更新匯率', async () => {
-      const snapshot = await fetchLiveCurrencySnapshot();
-      updateState({ rate: Number(snapshot.rates.JPY.toFixed(4)) });
-      return `已更新：1 HKD = ${snapshot.rates.JPY.toFixed(2)} JPY（${snapshot.source}）`;
-    });
-  }
-
   function requireBroker(label: string, allowCloudSync = false) {
     if (brokerReady || (allowCloudSync && cloudSyncAvailable)) return true;
     setStatus(`${label} 已安全暫停：Credential Broker session 未連線；未送出任何 provider key/token。`);
@@ -718,23 +712,6 @@ export function Settings({
           guide={<button className="secondary" type="button" onClick={onReopenGuide}>重新開啟歡迎指南</button>}
         />
 
-        <div style={{ marginTop: '1.5rem', borderTop: '1px dashed rgba(255,255,255,0.1)', paddingTop: '1.5rem' }}>
-          <div className="form-grid">
-            <label>即時匯率（1 HKD = JPY）
-              <input type="number" min="0.01" step="0.01" value={state.rate} onChange={(e) => {
-                const val = parseFloat(e.target.value);
-                const safe = Number.isFinite(val) && val > 0 ? Math.min(1_000_000, val) : 20.36;
-                updateState({ rate: safe });
-              }} />
-            </label>
-            <label style={{ display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>
-              <button className="secondary" type="button" disabled={!!busy} onClick={refreshRate} style={{ width: '100%', height: '42px' }}>
-                {busy === '更新匯率' ? <RotateCcw size={18} className="spin" /> : <RotateCcw size={18} />} 更新匯率
-              </button>
-            </label>
-          </div>
-        </div>
-
         <div style={{ marginTop: '1rem' }}>
           <label className="check-row">
             <input type="checkbox" checked={state.statsIncludeTransportLodging} onChange={(e) => updateState({ statsIncludeTransportLodging: e.target.checked })} />
@@ -745,6 +722,11 @@ export function Settings({
             TOP 10 包括機票/住宿/大型交通
           </label>
         </div>
+      </AccordionCard>
+
+      <AccordionCard id="settings-exchange-rates" eyebrow="記帳" title="匯率設定" icon={<RefreshCw />}
+        meta={<span className="pill">{state.tripCurrency} · {state.rateMode === 'fixed' ? '固定' : '每日參考'}</span>}>
+        <AccountingRate key={`${state.activeTripId}:${state.tripCurrency}`} state={state} updateState={updateState} busy={!!busy} />
       </AccordionCard>
 
       <AccordionCard id="settings-trip-sharing" eyebrow="共享" title="旅程共享 👥" icon={<Users />}

@@ -3,7 +3,7 @@
 @@ -17,7 +17,7 @@
  import { DEFAULT_STATE, isBoss } from './lib/constants';
  import { AuthGate } from './security/AuthGate';
- import { appRatePatchFromSnapshot, fetchLiveCurrencySnapshot, loadCurrencySnapshot, usableSnapshot, type CurrencySnapshot } from './lib/currency';
+ import { useRateBootstrap } from '../../contracts/ui/useRateBootstrap';
 -import { acceptSupabaseTripInvite, compareSupabaseReceipt, hasSupabaseSession, useSupabaseAuth } from './lib/supabase';
 +import { acceptSupabaseTripInvite, compareSupabaseReceipt, hasSupabaseSession, isNativeAndroidShell, useSupabaseAuth } from './lib/supabase';
  import { SupabaseGate } from './security/SupabaseGate';

@@ -1,3 +1,4 @@
+import { readRateSettings } from '../../../contracts/rate-settings';
 import { archiveConflict, checkArchiveChange, tripWriteConditions } from '../../../contracts/trip-lifecycle';
 import { deleteConfirmedAccount, ExitIssue } from '../../../contracts/account-exit';
 import {
@@ -259,7 +260,7 @@ function optionalRecord(value: unknown): Record<string, unknown> | undefined {
 export function buildAppSettings(state: AppState) {
   return {
     budget: state.budget,
-    rate: state.rate,
+    ...readRateSettings(state),
     tripCurrency: state.tripCurrency,
     notionDb: profileNotionDatabaseId(state),
     autoSync: state.autoSync,
@@ -288,7 +289,7 @@ export function rowToSettings(row?: SupabaseProfileRow | null): Partial<AppState
   if (!Object.keys(payload).length) return undefined;
   return normalizeAiModelSettings({
     budget: typeof payload.budget === 'number' ? payload.budget : undefined,
-    rate: typeof payload.rate === 'number' ? payload.rate : undefined,
+    ...readRateSettings(payload),
     tripCurrency: typeof payload.tripCurrency === 'string' ? payload.tripCurrency : undefined,
     notionDb: typeof payload.notionDb === 'string' ? userScopedNotionDatabaseId(payload.notionDb) || undefined : undefined,
     autoSync: typeof payload.autoSync === 'boolean' ? payload.autoSync : undefined,

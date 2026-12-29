@@ -37,9 +37,13 @@ function enqueueSyncItem(queue: SyncQueueItem[] | undefined, item: SyncQueueItem
   ];
 }
 
+export type SettingsUpdate = Partial<AppState> | ((latest: AppState) => Partial<AppState> | null);
+
 const CLOUD_SETTINGS_KEYS = new Set<keyof AppState>([
   'budget',
   'rate',
+  'rateMode',
+  'rateTable',
   'tripCurrency',
   'notionDb',
   'personalNotionConnected',
@@ -175,8 +179,10 @@ export function useAppState(syncAvailable = false, storageScope = 'local', userE
     disabledPersistenceScopesRef.current.add(storageScope);
   }, [storageScope]);
 
-  const updateState = useCallback((patch: Partial<AppState>) => {
+  const updateState = useCallback((change: SettingsUpdate) => {
     setState((prev) => {
+      const patch = typeof change === 'function' ? change(prev) : change;
+      if (!patch) return prev;
       const now = Date.now();
       const settingsChanged = shouldQueueSettings(patch);
       const cloudReady = prev.autoSync && settingsChanged && (syncAvailable || hasCredentialBrokerSession(prev));

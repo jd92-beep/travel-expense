@@ -1,3 +1,4 @@
+import { mergeRateSettings } from '../../../contracts/rate-settings';
 import { legacyTripDelete } from '../../../contracts/trip-lifecycle';
 import { deliverGuide, guideFailure, mergePushedTrip } from '../../../contracts/guide-delivery';
 import { useGuideDispatch } from '../../../contracts/ui/useGuideDispatch';
@@ -725,12 +726,7 @@ export function useSyncEngine(
               finalState = {
                 ...finalState,
                 budget: validScope ? settings.budget ?? finalState.budget : finalState.budget,
-                rate: validScope ? settings.rate ?? finalState.rate : finalState.rate,
-                rateMode: validScope ? settings.rateMode ?? finalState.rateMode : finalState.rateMode,
-                // rateTable must travel with rate/rateMode: perHkdForCurrency checks rateTable[code]
-                // BEFORE falling back to `rate`, so pulling a newer rate/rateMode without also pulling
-                // rateTable would leave this device's stale local table entry silently winning.
-                rateTable: validScope ? settings.rateTable ?? finalState.rateTable : finalState.rateTable,
+                ...(validScope && mergeRateSettings(finalState, settings)),
                 tripCurrency: validScope ? settings.tripCurrency ?? finalState.tripCurrency : finalState.tripCurrency,
                 notionDb: settings.notionDb ?? finalState.notionDb,
                 personalNotionConnected: settings.personalNotionConnected ?? finalState.personalNotionConnected,

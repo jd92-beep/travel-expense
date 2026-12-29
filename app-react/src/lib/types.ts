@@ -321,6 +321,7 @@ export interface AppState {
   budget: number;
   rate: number;
   rateTable?: Record<string, ExchangeRateEntry>;
+  rateMode?: 'live' | 'fixed';
   tripCurrency: string;
   autoSync: boolean;
   proxy: string;
