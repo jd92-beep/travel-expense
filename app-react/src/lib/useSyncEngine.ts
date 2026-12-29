@@ -1,3 +1,4 @@
+import { mergeAccountingSnapshots } from '../../../contracts/ledger-people';
 import { mergeMirrorRows } from '../../../contracts/ledger-mirror';
 import { DEFAULT_STATE, MAX_SYNC_RETRY_ATTEMPTS } from './constants';
 import { isVersionConflictError, isTransientSyncErrorMessage } from '../../../contracts/ledger-recovery';
@@ -426,6 +427,7 @@ export function useSyncEngine(
                 settingsPulledAt: mergedAt,
               };
             }
+            finalState = mergeAccountingSnapshots(finalState, current, settings, !!pendingSettings, localTs > remoteTs);
           }
           // Use the queue at commit time, never a pre-request snapshot. Pending
           // receipt edits are already protected by mergeLedgerReceipts.

@@ -1,0 +1,99 @@
+/* Shared ledger presentation: never ellipsize either party, hide a cent
+   behind a fixed width, or let a large system font push amounts off-screen. */
+.stats-cockpit .settlement-card {
+  container-type: inline-size;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.stats-cockpit .settlement-card .stats-transfer,
+.stats-cockpit .settlement-card .settlement-action-card,
+.stats-cockpit .settlement-card .settlement-balance {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--theme-text, #252b36);
+  background: var(--theme-surface, rgba(255,255,255,.83));
+  border: 1px solid var(--theme-border, #dce1e6);
+  box-shadow: none;
+}
+.stats-cockpit .settlement-card .stats-transfer {
+  border-radius: 14px;
+  padding: 12px;
+  line-height: 1.45;
+}
+.stats-cockpit .settlement-card .stats-transfer-person,
+.stats-cockpit .settlement-card .stats-transfer-person span:last-child,
+.stats-cockpit .settlement-card .stats-transfer > div:last-child {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.stats-cockpit .settlement-card .stats-transfer strong,
+.stats-cockpit .settlement-card .settlement-action-card strong,
+.stats-cockpit .settlement-card .settlement-balance strong {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.32;
+  color: var(--theme-text, #142638);
+}
+.stats-cockpit .settlement-card .settlement-action-card :is(small,span) {
+  color: var(--theme-muted, #485463);
+}
+.settlement-details, .settlement-check {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.settlement-check {
+  padding: 14px;
+  color: var(--theme-text, #342613);
+  border-inline-start: 4px solid #be7b25;
+  border-radius: 8px;
+  background: #ce801014;
+}
+.settlement-check ul { padding-inline-start: 18px; list-style: disc; }
+.settlement-details > button.secondary, .settlement-details summary {
+  min-height: 44px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.settlement-details summary { padding-block: 10px; }
+.settlement-details [role=status]:empty { display: none; }
+.settlement-details textarea {
+  display: block;
+  min-height: 6em;
+  width: 100%;
+  padding: 10px;
+  background: var(--theme-surface, white);
+  color: inherit;
+  font-size: 16px;
+  user-select: text;
+}
+.stats-cockpit .settlement-card .settlement-balance {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(62%);
+  align-items: baseline;
+  gap: 4px 8px;
+  border-radius: 12px;
+  margin-bottom: 8px;
+  padding: 10px 12px;
+}
+.settlement-balance strong { text-align: end; }
+.settlement-balance small { grid-column: 1 / -1; }
+.settlement-details small, .settlement-check small { font-size: 13px; }
+@container (max-width: 410px) {
+  .stats-cockpit .settlement-card .stats-transfer {
+    display: grid;
+    grid-template-columns: minmax(0,1fr);
+    justify-items: center;
+    gap: 8px;
+  }
+  .stats-cockpit .settlement-card .stats-transfer > div:first-child {
+    width: 100%;
+    justify-content: center;
+  }
+  .stats-cockpit .settlement-card .stats-transfer > div:last-child { align-items: center; }
+}

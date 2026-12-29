@@ -1,6 +1,11 @@
 import { getReceiptHkdAmount, getReceiptTripAmount } from '../../../contracts/ledger-currency';
 export { getReceiptHkdAmount, getReceiptTripAmount } from '../../../contracts/ledger-currency';
 import { dayAxisMinute } from './plannerLayout';
+import { settleLedger, isRepayment } from '../../../contracts/settlement';
+import { csvCell } from '../../../contracts/ledger-csv';
+export { csvCell } from '../../../contracts/ledger-csv';
+export { sharePercents } from '../../../contracts/ledger-money';
+export { isExpenseReceipt, isRepayment } from '../../../contracts/settlement';
 import { itineraryMapQuery } from './journeyTools';
 import { packingSuggestions, dayQuestions } from './journeyActivities';
 import { CATEGORIES, ITINERARY, PAYMENTS } from './constants';
@@ -475,26 +480,6 @@ export function roundZeroSum(values: number[]): number[] {
   return floors;
 }
 
-// Normalize stored shareRatios (any scale — legacy weights of 1, or percentages) into integer
-// percentages for `personIds` that sum to exactly 100. Legacy {1,1} → [50,50]; all-unset → equal.
-// The Settings/Welcome ratio editors use this so the last person is always 100 − Σ(others).
-export function sharePercents(personIds: string[], shareRatios?: Record<string, number>): number[] {
-  const n = personIds.length;
-  if (n === 0) return [];
-  const raw = personIds.map((id) => {
-    const v = Number(shareRatios?.[id]);
-    return Number.isFinite(v) && v >= 0 ? v : null; // null = unset
-  });
-  // Unset persons default to the mean of the participating (positive) ratios — SAME rule as the
-  // settlement engine — so the displayed % always matches what each person is actually charged.
-  const positive = raw.filter((v): v is number => v !== null && v > 0);
-  const meanPositive = positive.length ? positive.reduce((a, b) => a + b, 0) / positive.length : 1;
-  const filled = raw.map((v) => (v === null ? meanPositive : v));
-  const sum = filled.reduce((a, b) => a + b, 0);
-  const base = sum > 0 ? filled.map((v) => (v / sum) * 100) : filled.map(() => 100 / n);
-  return roundZeroSum(base);
-}
-
 // A receipt may be owner-only ('private' visibility) ONLY when it cannot affect anyone else's
 // balance: personal split (payer bears 100%) without a cross-person beneficiary. This keeps every
 // pairwise debt computable identically by both parties from the records each of them can see.
@@ -503,104 +488,10 @@ export function canBePrivateReceipt(r: Pick<Receipt, 'splitMode' | 'beneficiaryI
 }
 
 export function computeSettlements(state: AppState): SettlementSnapshot {
-  const persons = getPersons(state);
-  const empty: SettlementSnapshot = { transfers: [], balances: [], sharedTotal: 0, sharedByPayer: [], privateByOwner: [], crossPrivate: [] };
-  // Always size payer arrays to persons.length so single-trip Stats bars never read undefined → NaN.
-  if (persons.length < 2) {
-    return {
-      ...empty,
-      sharedByPayer: persons.map(() => 0),
-      privateByOwner: persons.map(() => 0),
-    };
-  }
-
   const trip = activeTrip(state);
-  const resolvedTripCurrency = getResolvedTripCurrency(state, trip);
-  // Scope to the active trip so settlements never leak across trips. Idempotent
-  // when callers already pre-scope receipts (Settings/Stats do).
-  const tripReceipts = scopedReceiptsForTrip(state, trip);
-
-  // A person with NO shareRatios entry defaults to the mean of the participating (positive) ratios,
-  // NOT a hardcoded 1 — otherwise, once anyone uses percentage-scale weights (e.g. 50/50), a missing
-  // person would be charged 1/(101) instead of a fair share. An explicit 0 stays 0 (opted out).
-  const rawRatios = persons.map((p) => {
-    const v = Number(state.shareRatios?.[p.id]);
-    return Number.isFinite(v) && v >= 0 ? v : null;
-  });
-  const positiveRatios = rawRatios.filter((v): v is number => v !== null && v > 0);
-  const meanRatio = positiveRatios.length ? positiveRatios.reduce((a, b) => a + b, 0) / positiveRatios.length : 1;
-  const ratios = rawRatios.map((v) => (v === null ? meanRatio : v));
-  const sumRatio = ratios.reduce((a, b) => a + b, 0);
-  const firstId = persons[0].id;
-  const idxOf = (id?: string) => persons.findIndex((p) => p.id === id);
-  const sharedByPayer = persons.map(() => 0);
-  const privateByOwner = persons.map(() => 0);
-  const crossPrivate: SettlementSnapshot['crossPrivate'] = [];
-  let sharedTotal = 0;
-
-  for (const r of tripReceipts) {
-    const amount = getReceiptTripAmount(r, state, resolvedTripCurrency);
-    // Skip only true zero. Negative totals (refunds/adjustments) must net against the
-    // shared pot — dropping them made settlement over-collect versus Home/History totals.
-    if (!amount) continue;
-    const payerIdx = idxOf(r.personId || firstId);
-    if (payerIdx < 0) {
-      console.warn(`[settlement] receipt ${r.id} payer ${r.personId} not found — excluded from settlement`);
-      continue;
-    }
-    // 'private'-VISIBILITY receipts are always splitMode 'private' without a cross beneficiary
-    // (canBePrivateReceipt, enforced on save + normalize), so they only ever add to the owner's
-    // privateByOwner bucket and never produce transfers — members who can't see the record
-    // compute identical transfer amounts.
-    if (r.splitMode === 'private') {
-      if (r.beneficiaryId && idxOf(r.beneficiaryId) < 0) {
-        console.warn(`[settlement] private receipt ${r.id} beneficiary ${r.beneficiaryId} not found — attributing to payer`);
-      }
-      const benIdx = idxOf(r.beneficiaryId || r.personId || firstId);
-      if (benIdx < 0 || benIdx === payerIdx) privateByOwner[payerIdx] += amount;
-      else {
-        privateByOwner[benIdx] += amount;
-        crossPrivate.push({ payerIdx, benIdx, amount, payer: persons[payerIdx], beneficiary: persons[benIdx], store: r.store, date: r.date, id: r.id });
-      }
-    } else {
-      sharedByPayer[payerIdx] += amount;
-      sharedTotal += amount;
-    }
-  }
-
-  const balances = persons.map((p, i) => {
-    // If every ratio is 0 (misconfigured), fall back to an equal split so shared expenses
-    // still settle (payers get reimbursed) instead of silently producing zero transfers.
-    const shouldPayShared = sumRatio > 0
-      ? sharedTotal * (ratios[i] / sumRatio)
-      : sharedTotal / persons.length;
-    let balance = sharedByPayer[i] - shouldPayShared;
-    for (const cp of crossPrivate) {
-      if (cp.payerIdx === i) balance += cp.amount;
-      if (cp.benIdx === i) balance -= cp.amount;
-    }
-    return { ...p, balance, paidShared: sharedByPayer[i], shouldPayShared };
-  });
-
-  // Round each net balance to whole units while preserving the zero-sum invariant BEFORE
-  // settling debts, so transfers are exact instead of drifting up to ~2 units on the last person.
-  const roundedBalanceVals = roundZeroSum(balances.map((b) => b.balance));
-  const roundedBalances = balances.map((b, i) => ({ ...b, balance: roundedBalanceVals[i] }));
-
-  const work = roundedBalances.map((b) => ({ ...b }));
-  const transfers: SettlementSnapshot['transfers'] = [];
-  for (let safety = 0; safety < 100; safety++) {
-    work.sort((a, b) => a.balance - b.balance);
-    const debtor = work[0];
-    const creditor = work[work.length - 1];
-    if (!debtor || !creditor || debtor.balance >= -0.5 || creditor.balance <= 0.5) break;
-    const amount = Math.min(-debtor.balance, creditor.balance);
-    debtor.balance += amount;
-    creditor.balance -= amount;
-    transfers.push({ from: debtor, to: creditor, amount: Math.round(amount) });
-  }
-
-  return { transfers, balances: roundedBalances, sharedTotal, sharedByPayer, privateByOwner, crossPrivate };
+  const currency = getResolvedTripCurrency(state, trip);
+  return settleLedger(getPersons(state), scopedReceiptsForTrip(state, trip), state.shareRatios, currency,
+    row => getReceiptTripAmount(row, state, currency));
 }
 
 /** Spreadsheet-friendly, lossless multiline cells; amounts use the same resolver as the UI. */
@@ -635,14 +526,14 @@ export function receiptCsv(state: AppState, photos: Record<string, { file: strin
       r.note || '',
       r.itemsText || '',
       r.id,
-      r.recordKind === 'settlement' || r.isSettlement ? '還款' : '開支',
+      isPendingReceipt(r) ? '待辨識' : isRepayment(r) ? '還款' : '開支',
       r.total,
       r.currency || state.tripCurrency,
       r.exchangeRate ?? '',
       r.exchangeRatePinned ? '是' : '否',
       r.rateSource || '',
       r.splitMode || 'shared',
-      r.splitType || 'shares',
+      r.splitType || (r.splits?.length ? 'equal' : ''),
       persons.find((p) => p.id === r.beneficiaryId)?.name || r.beneficiaryId || '',
       r.visibility || 'trip',
       r.phase || '',
@@ -661,14 +552,6 @@ export function exportCsv(state: AppState): void {
     `${(currentTrip.name || 'travel-expense').replace(/[^\w\u4e00-\u9fff-]+/g, '-')}-receipts-${todayYmd()}.csv`,
     new Blob([receiptCsv(state)], { type: 'text/csv;charset=utf-8' }),
   );
-}
-
-export function csvCell(value: unknown): string {
-  const text = String(value ?? '');
-  // Quoting alone does not stop a spreadsheet from executing imported formulas.
-  // Preserve signed numeric amounts while escaping untrusted store/note text.
-  const formula = /^[\s\uFEFF]*[=+@-]/.test(text) && !/^-?\d+(?:\.\d+)?$/.test(text);
-  return `"${(formula || /^[\t\r\n]/.test(text) ? `'${text}` : text).replace(/"/g, '""')}"`;
 }
 
 export function openMapExternal(mapUrl: string | undefined, name: string, address?: string): void {

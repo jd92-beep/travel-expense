@@ -1065,3 +1065,20 @@
     justify-self: end;
   }
 }
+
+/* Intrinsic legend widths must not expand a whole phone's ledger. */
+.stats-tab.stats-cockpit > .stack {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+.stats-tab.stats-cockpit > .stack > * { min-width: 0; }
+@media (max-width: 370px) {
+  .stats-tab.stats-cockpit .stats-command { grid-template-columns: minmax(0,1fr); }
+  .stats-tab.stats-cockpit .stats-command-title-row { flex-wrap: wrap; }
+  .stats-tab.stats-cockpit .stats-command h2 { font-size: 20px; }
+  .stats-tab.stats-cockpit .spending-compass { grid-template-columns: minmax(0, 1fr); }
+  .stats-tab.stats-cockpit .spending-compass-ring { justify-self: center; grid-row: auto; }
+  .stats-tab.stats-cockpit .spending-compass-legend { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .stats-tab.stats-cockpit .bar-row div:first-child { grid-template-columns: minmax(0, 1fr); }
+  .stats-tab.stats-cockpit .bar-row b, .stats-tab.stats-cockpit .mini-list { overflow-wrap: anywhere; }
+}

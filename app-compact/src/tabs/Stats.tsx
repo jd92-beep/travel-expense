@@ -12,7 +12,10 @@ import { EmptyState, GlassCard, StatusPill, TickerMoney } from '../components/ui
 import { AvatarBadge } from '../components/AvatarBadge';
 import { VisualIcon } from '../components/VisualIcon';
 import { categoryIconId } from '../lib/iconManifest';
+import { isExpenseReceipt, settlementText } from '../../../contracts/settlement';
+import { moneyText } from '../../../contracts/ledger-money';
 import '../styles/stats.css';
+import '../../../contracts/settlement.css';
 
 type StatBucket = { id: string; name: string; color: string; total: number; icon?: string };
 
@@ -22,19 +25,33 @@ export function Stats({ state, setState, updateState, onTab, onReturnToItinerary
   onReturnToItinerary?: () => void;
 }) {
   const trip = activeTrip(state);
-  const scopedState = { ...state, receipts: scopedReceiptsForTrip(state, trip) };
-  const settlement = computeSettlements(scopedState);
+  const scopedState = { ...state, receipts: scopedReceiptsForTrip(state, trip).filter(isExpenseReceipt) };
+  const settlement = useMemo(() => computeSettlements(state), [state]);
+  const blocked = settlement.problems.length > 0;
+  const plan = settlementText(settlement);
+  const [copyResult, setCopyResult] = useState<{ text: string; copied: boolean }>();
+  async function copyPlan() {
+    if (!plan) return;
+    try {
+      await navigator.clipboard.writeText(plan);
+      setCopyResult({ text: plan, copied: true });
+    } catch {
+      setCopyResult({ text: plan, copied: false });
+    }
+  }
+  const exact = (n: number) => (settlement.currency === 'JPY' ? '¥' : settlement.currency + ' ') + moneyText(n, settlement.currency);
   const persons = getPersons(state);
   const itinerary = getItinerary(state);
   const resolvedTripCurrency = getResolvedTripCurrency(state, trip);
-  const toHkd = (amt: number) => Math.round(amountToHkd(amt, resolvedTripCurrency, state));
+  const toHkd = (amt: number) => amountToHkd(amt, resolvedTripCurrency, state);
   const analysisReceipts = scopedState.receipts.filter((r) => state.statsIncludeTransportLodging || !isBigTripItem(r));
   const catTotals = categoryTotals(analysisReceipts, state, resolvedTripCurrency);
   const payTotals = paymentTotals(analysisReceipts, state, resolvedTripCurrency);
   const analysisTotal = analysisReceipts.reduce((s, r) => s + getReceiptTripAmount(r, state, resolvedTripCurrency), 0);
   const trueTotal = scopedState.receipts.reduce((s, r) => s + getReceiptTripAmount(r, state, resolvedTripCurrency), 0);
-  const maxPersonTotal = Math.max(1, ...persons.map((_, i) => (settlement.sharedByPayer[i] || 0) + (settlement.privateByOwner[i] || 0)));
-  const settlementActionPlan = buildSettlementActionPlan(settlement, resolvedTripCurrency, toHkd);
+  const maxPersonTotal = Math.max(1, ...settlement.paidByPerson.map(Math.abs));
+  const transferTotal = settlement.transfers.reduce((sum, row) => sum + row.amount, 0);
+  const advanceTotal = settlement.crossPrivate.reduce((sum, row) => sum + row.amount, 0);
   // Shared-trip attribution: which app member recorded/paid how much. Keyed by ownerId so
   // 'You' vs each trip-mate is explicit; receipts without an owner (pre-sharing locals)
   // group under 本機紀錄 so the bar set still sums to the visible total.
@@ -188,101 +205,77 @@ export function Stats({ state, setState, updateState, onTab, onReturnToItinerary
         className="settlement-card"
         icon={<Users size={19} />}
         title="分帳結算"
-        status={<StatusPill tone={settlement.transfers.length ? 'warning' : 'ok'}>{settlement.transfers.length ? '需要結算' : '不用轉帳'}</StatusPill>}
+        status={<StatusPill tone={blocked || settlement.transfers.length ? 'warning' : 'ok'}>{blocked ? '待核對' : settlement.transfers.length ? '需要結算' : '不用轉帳'}</StatusPill>}
       >
-        {settlement.transfers.length ? (
-          <>
-            <section className="settlement-action-plan" aria-label="Settlement action plan">
-              {settlementActionPlan.map((item) => (
-                <motion.article
-                  className={`settlement-action-card ${item.tone}`}
-                  key={item.id}
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.24, ease: 'easeOut' }}
-                >
-                  <span>{item.label}</span>
-                  <strong>{item.value}</strong>
-                  <small>{item.detail}</small>
-                </motion.article>
-              ))}
-            </section>
-
-            <div className="settlement-visual-map py-4 px-3 bg-(--theme-surface) rounded-2xl border border-(--theme-border) flex flex-col items-center justify-center gap-3 mb-4">
-              <span className="text-[11px] font-bold text-(--theme-muted) tracking-widest">結算概覽連線圖</span>
-              <div className="flex items-center justify-center gap-8 w-full relative">
-                {/* Left group: Givers */}
-                <div className="flex flex-col gap-2 z-10">
-                  {Array.from(new Set(settlement.transfers.map(t => t.from.id))).map(fromId => {
-                    const person = persons.find(p => p.id === fromId) || settlement.transfers.find(t => t.from.id === fromId)?.from;
-                    if (!person) return null;
-                    return (
-                      <div key={fromId} className="flex items-center gap-1.5 bg-(--theme-card) border border-(--theme-border) rounded-xl px-2.5 py-1 shadow-sm">
-                        <AvatarBadge person={person} size="sm" />
-                        <span className="text-xs font-bold text-(--theme-text)">{person.name}</span>
-                        <small className="text-[11px] text-[#C23B5E] font-extrabold ml-1 leading-none">給出</small>
-                      </div>
-                    );
-                  })}
-                </div>
-                
-                {/* Central Arrow Flow */}
-                <div className="flex flex-col items-center justify-center pointer-events-none relative w-16 h-10">
-                  <svg className="w-full h-full text-amber-500" viewBox="0 0 60 20" fill="none" stroke="currentColor">
-                    <path d="M5,10 H55" strokeWidth="2" strokeDasharray="3,3" stroke="var(--compact-gold)" />
-                    <path d="M48,5 L55,10 L48,15" strokeWidth="2" stroke="var(--compact-gold)" fill="none" />
-                  </svg>
-                </div>
-
-                {/* Right group: Receivers */}
-                <div className="flex flex-col gap-2 z-10">
-                  {Array.from(new Set(settlement.transfers.map(t => t.to.id))).map(toId => {
-                    const person = persons.find(p => p.id === toId) || settlement.transfers.find(t => t.to.id === toId)?.to;
-                    if (!person) return null;
-                    return (
-                      <div key={toId} className="flex items-center gap-1.5 bg-(--theme-card) border border-(--theme-border) rounded-xl px-2.5 py-1 shadow-sm">
-                        <AvatarBadge person={person} size="sm" />
-                        <span className="text-xs font-bold text-(--theme-text)">{person.name}</span>
-                        <small className="text-[11px] text-[#2D6E48] font-extrabold ml-1 leading-none">收取</small>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-
-            {settlement.transfers.map((t) => (
-              <motion.div
-                className="transfer transfer-modern stats-transfer flex items-center justify-between gap-2 p-2 rounded-lg bg-(--theme-card) mb-2 border border-(--theme-border) shadow-sm overflow-hidden"
-                key={`${t.from.id}-${t.to.id}-${t.amount}`}
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.24, ease: 'easeOut' }}
-              >
-                <div className="flex items-center gap-1.5 min-w-0 flex-1">
+        {blocked ? (
+          <div role="status" className="settlement-check">
+            <strong>有 {settlement.problems.length} 項資料待核對，暫不建議轉帳。</strong>
+            <ul>{settlement.problems.slice(0, 6).map((issue, i) => (
+              <li key={issue.id || i}>{[issue.date, issue.store, issue.message].filter(Boolean).join(' · ')}</li>
+            ))}</ul>
+            <small>請到「紀錄」核對相關金額及付款人，或到「設定」檢查旅伴資料。</small>
+          </div>
+        ) : settlement.transfers.length ? (
+          <section className="settlement-action-plan" aria-label="Settlement action plan">
+            {settlement.transfers.map((t, i) => (
+              <article className="settlement-action-card transfer transfer-modern stats-transfer" key={t.from.id + ':' + t.to.id}>
+                <small>{i === 0 ? '下一步 · 待結算' : '第 ' + (i + 1) + ' 筆'}</small>
+                <div className="flex items-center justify-center gap-1.5 min-w-0">
                   <span className="stats-transfer-person"><AvatarBadge person={t.from} size="sm" /> <span>{t.from.name}</span></span>
-                  <b className="text-(--theme-muted) shrink-0">→</b>
+                  {' '}<b className="shrink-0">→</b>{' '}
                   <span className="stats-transfer-person"><AvatarBadge person={t.to} size="sm" /> <span>{t.to.name}</span></span>
                 </div>
-                <div className="flex flex-col items-end shrink-0 leading-none">
-                  <strong className="text-[15px] font-extrabold text-(--theme-accent)">HK$ {fmt(toHkd(t.amount))}</strong>
-                  <span className="text-[11px] text-(--theme-muted) font-bold mt-1">
-                    {resolvedTripCurrency === 'JPY' ? '¥' : resolvedTripCurrency + ' '}{fmt(t.amount)}
-                  </span>
+                <div className="settlement-amount">
+                  <strong>{exact(t.amount)}</strong>
+                  {resolvedTripCurrency !== 'HKD' && <small>≈ HK$ {moneyText(toHkd(t.amount), 'HKD')}</small>}
                 </div>
-              </motion.div>
+              </article>
             ))}
-          </>
+            {(settlement.transfers.length > 1 || settlement.crossPrivate.length > 0) && (
+              <div className="settlement-action-card settlement-subtotal">
+                <span>待結算 · {settlement.transfers.length} 筆</span><b>{exact(transferTotal)}</b>
+              </div>
+            )}
+            {settlement.crossPrivate.length > 0 && (
+              <div className="settlement-action-card settlement-subtotal">
+                <span>已計入私人代付 · {settlement.crossPrivate.length} 筆</span><b>{exact(advanceTotal)}</b>
+              </div>
+            )}
+          </section>
         ) : <EmptyState title="暫時唔需要互相轉帳" description="所有共同支出與代付已經平衡。" />}
+        {!blocked && (
+          <div className="settlement-details">
+            {settlement.paymentCount > 0 && <p>已扣除 {settlement.paymentCount} 筆還款，還款不計入開支。</p>}
+            {plan && <>
+              <button type="button" className="secondary" onClick={() => void copyPlan()}>複製分帳建議</button>
+              <div role="status">{copyResult?.text === plan && (copyResult.copied
+                ? '已複製旅伴名字及金額，未發送給任何人。'
+                : <label>請長按複製 <textarea readOnly value={plan} onFocus={e => e.currentTarget.select()} /></label>)}</div>
+            </>}
+            <details>
+              <summary>每人收支明細 · {settlement.currency}</summary>
+              {settlement.balances.map(b => (
+                <div className="settlement-balance" key={b.id}>
+                  <b>{b.name}</b>
+                  <strong>{!b.balance ? '已平衡' : (b.balance > 0 ? '應收 ' : '應付 ') + exact(Math.abs(b.balance))}</strong>
+                  <small>共同開支已付 {exact(b.paidShared)} · 應分攤 {exact(b.shouldPayShared)}
+                    {!!b.repaidNet && ' · ' + (b.repaidNet > 0 ? '已還 ' : '已收回 ') + exact(Math.abs(b.repaidNet))}
+                  </small>
+                </div>
+              ))}
+              <small>結餘包括代付及已記錄的還款。互相抵銷後的收款人未必是原付款人。只提供記帳建議，不會轉帳。</small>
+            </details>
+          </div>
+        )}
       </DataPanel>
 
       <DataPanel className="payer-panel" icon={<WalletCards size={19} />} title="付款人" status={<StatusPill tone="neutral">全部紀錄</StatusPill>}>
         {persons.map((p, i) => (
-          <Bar key={p.id} label={p.name} leading={<AvatarBadge person={p} size="sm" />} value={(settlement.sharedByPayer[i] || 0) + (settlement.privateByOwner[i] || 0)} max={maxPersonTotal} state={scopedState} color={p.color} />
+          <Bar key={p.id} label={p.name} leading={<AvatarBadge person={p} size="sm" />} value={settlement.paidByPerson[i]} max={maxPersonTotal} state={scopedState} color={p.color} />
         ))}
         {settlement.crossPrivate.length > 0 && (
           <div className="mini-list">
-            {settlement.crossPrivate.map((cp) => <span key={cp.id}>代付：{cp.payer.name} 代 {cp.beneficiary.name} 付 {resolvedTripCurrency === 'JPY' ? '¥' : resolvedTripCurrency + ' '}{fmt(cp.amount)} · {cp.store}</span>)}
+            {settlement.crossPrivate.map((cp) => <span key={cp.id + '-' + cp.payer.id}>代付：{cp.payer.name} 代 {cp.beneficiary.name} 付 {exact(cp.amount)} · {cp.store}</span>)}
           </div>
         )}
         {memberContributions.length > 0 && (
@@ -624,43 +617,6 @@ function buildBudgetStoryCards({
   ] as const;
 }
 
-function buildSettlementActionPlan(
-  settlement: ReturnType<typeof computeSettlements>,
-  resolvedTripCurrency: string,
-  toHkd: (amt: number) => number,
-) {
-  const transferTotal = settlement.transfers.reduce((sum, item) => sum + item.amount, 0);
-  const firstTransfer = settlement.transfers[0];
-  const receiverCount = new Set(settlement.transfers.map((item) => item.to.id)).size;
-  const crossPrivateTotal = settlement.crossPrivate.reduce((sum, item) => sum + item.amount, 0);
-  const formatTrip = (amt: number) => `${resolvedTripCurrency === 'JPY' ? '¥' : resolvedTripCurrency + ' '}${fmt(amt)}`;
-  const formatHkd = (amt: number) => `HK$ ${fmt(toHkd(amt))}`;
-
-  return [
-    {
-      id: 'next-transfer',
-      label: '下一步',
-      value: firstTransfer ? `${firstTransfer.from.name} → ${firstTransfer.to.name}` : '已平衡',
-      detail: firstTransfer ? `${formatTrip(firstTransfer.amount)} · ${formatHkd(firstTransfer.amount)}` : '暫時不用轉帳',
-      tone: firstTransfer ? 'danger' : 'ok',
-    },
-    {
-      id: 'transfer-total',
-      label: '待結算',
-      value: formatHkd(transferTotal),
-      detail: `${settlement.transfers.length} 筆轉帳 · ${receiverCount || 0} 位收款人`,
-      tone: transferTotal > 0 ? 'warning' : 'ok',
-    },
-    {
-      id: 'private-repay',
-      label: '私人代付',
-      value: formatTrip(crossPrivateTotal),
-      detail: settlement.crossPrivate.length ? `${settlement.crossPrivate.length} 筆私人代付已納入結算` : '未有私人代付',
-      tone: settlement.crossPrivate.length ? 'warning' : 'ok',
-    },
-  ] as const;
-}
-
 function remainingTripDays(tripDayCount: number, trend: Array<[string, number]>, itinerary: ReturnType<typeof getItinerary>, today = new Date().toISOString().slice(0, 10)) {
   const dates = (itinerary.length ? itinerary.map((day) => day.date) : trend.map(([date]) => date)).filter(Boolean).sort();
   if (!dates.length) return Math.max(1, tripDayCount);
@@ -696,7 +652,7 @@ function DataPanel({ icon, title, status, children, className = '' }: { icon: Re
 function BudgetPaceChart({ trend, dailyBudget, dailyAverage, state }: { trend: Array<[string, number]>; dailyBudget: number; dailyAverage: number; state: AppState }) {
   const trip = activeTrip(state);
   const resolvedTripCurrency = getResolvedTripCurrency(state, trip);
-  const toHkd = (amt: number) => Math.round(amountToHkd(amt, resolvedTripCurrency, state));
+  const toHkd = (amt: number) => amountToHkd(amt, resolvedTripCurrency, state);
   const currencySymbol = resolvedTripCurrency === 'JPY' ? '¥' : resolvedTripCurrency + ' ';
 
   const max = Math.max(1, dailyBudget, ...trend.map(([, total]) => total));
@@ -790,20 +746,20 @@ function Bar({ label, leading, value, state, color, max }: { label: string; lead
   const trip = activeTrip(state);
   const resolvedTripCurrency = getResolvedTripCurrency(state, trip);
 
-  const valueHkd = Math.round(amountToHkd(value, resolvedTripCurrency, state));
+  const valueHkd = amountToHkd(value, resolvedTripCurrency, state);
 
   const currencySymbol = resolvedTripCurrency === 'JPY' ? '¥' : resolvedTripCurrency + ' ';
-  const summary = `${label}: ${currencySymbol}${fmt(value)} / HK$ ${fmt(valueHkd)}`;
+  const summary = `${label}: ${currencySymbol}${moneyText(value, resolvedTripCurrency)} / ≈ HK$ ${moneyText(valueHkd, 'HKD')}`;
   const total = max || Math.max(1, state.receipts.reduce((s, r) => s + getReceiptTripAmount(r, state, resolvedTripCurrency), 0));
 
   return (
     <div className="bar-row" title={summary} aria-label={summary}>
-      <div><span>{leading}{label}</span><b>{currencySymbol}{fmt(value)} · HK$ {fmt(valueHkd)}</b></div>
+      <div><span>{leading}{label}</span><b>{currencySymbol}{moneyText(value, resolvedTripCurrency)} · ≈ HK$ {moneyText(valueHkd, 'HKD')}</b></div>
       <div className="bar-track">
         <motion.i
-          style={{ width: `${Math.min(100, value / total * 100)}%`, background: color }}
+          style={{ width: `${Math.min(100, Math.abs(value) / total * 100)}%`, background: color }}
           initial={{ width: 0 }}
-          animate={{ width: `${Math.min(100, value / total * 100)}%` }}
+          animate={{ width: `${Math.min(100, Math.abs(value) / total * 100)}%` }}
           transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
         />
       </div>

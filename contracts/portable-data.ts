@@ -199,7 +199,7 @@ function receiptData(value: unknown, tripId: string, fallbackDate: string) {
   const rate = r.exchangeRate == null ? undefined : amount(r.exchangeRate);
   required(!r.exchangeRatePinned || (rate !== undefined && rate > 0), '鎖定匯率無效');
   required(!rate || (rate > 0 && Math.abs(total / rate) <= Number.MAX_SAFE_INTEGER / 100), '收據匯率超出範圍');
-  const settlement = r.recordKind === 'settlement' || r.isSettlement === true;
+  const settlement = r.recordKind === 'settlement' || r.isSettlement === true || r.category === 'settlement';
   const hidden = r.visibility === 'private';
   required(r.visibility == null || hidden || r.visibility === 'trip', '收據私隱設定無效');
   required(!hidden || (!settlement && (!r.beneficiaryId || r.personId === r.beneficiaryId)), '私人收據不可包含跨人還款');

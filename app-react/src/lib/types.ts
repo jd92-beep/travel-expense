@@ -358,26 +358,5 @@ export interface AppState {
 
 export type TabId = 'dashboard' | 'scan' | 'timeline' | 'history' | 'weather' | 'stats' | 'settings';
 
-export interface SettlementTransfer {
-  from: Person;
-  to: Person;
-  amount: number;
-}
-
-export interface SettlementSnapshot {
-  transfers: SettlementTransfer[];
-  balances: Array<Person & { balance: number; paidShared: number; shouldPayShared: number }>;
-  sharedTotal: number;
-  sharedByPayer: number[];
-  privateByOwner: number[];
-  crossPrivate: Array<{
-    payerIdx: number;
-    benIdx: number;
-    amount: number;
-    payer: Person;
-    beneficiary: Person;
-    store: string;
-    date: string;
-    id: string;
-  }>;
-}
+export type SettlementSnapshot = import('../../../contracts/settlement').LedgerSettlement<Person>;
+export type SettlementTransfer = SettlementSnapshot['transfers'][number];

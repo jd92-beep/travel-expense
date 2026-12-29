@@ -109,8 +109,8 @@
   border-radius: 8px; min-height: 44px; font: 16px/1.45 var(--journey-font); max-width: 100%;
 }
 :root[data-app-theme] input:is([type='checkbox'],[type='radio']) { accent-color: var(--journey-accent); }
-:root[data-app-theme] .journey-skip-link { position: fixed; top: -100px; left: 20px; z-index: 100000; padding: 12px; background: var(--journey-accent); color: var(--journey-on-accent); }
-:root[data-app-theme] .journey-skip-link:focus { top: 8px; }
+:root[data-app-theme] .journey-skip-link { position: fixed; clip-path: inset(100%); top: -100px; left: 20px; z-index: 100000; padding: 12px; background: var(--journey-accent); color: var(--journey-on-accent); }
+:root[data-app-theme] .journey-skip-link:focus { clip-path: none; top: 8px; }
 /* A single top bar, with the active trip always within reach. */
 .journey-topbar { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 76px; max-width: 1180px; margin: 0 auto; padding: 16px 20px; border-bottom: 1px solid var(--journey-rule); z-index: 40; }
 .journey-topbar-brand { display: flex; align-items: center; gap: 9px; color: var(--journey-accent); font-size: 15px; font-weight: 700; white-space: nowrap; }
@@ -697,8 +697,8 @@ html:root[data-app-theme] .journey-shell :is(.preview-budget-total,.preview-budg
 html:root[data-app-theme] .journey-shell :is(.preview-budget-total,.preview-budget-row) strong * { font-size: inherit !important; }
 html:root[data-app-theme] .journey-shell .preview-budget-total button { min-height: 44px; padding: 8px 12px; font-size: 13px; color: var(--journey-accent); }
 html:root[data-app-theme] .journey-shell .preview-budget-reminder { margin: 24px 0 0 !important; padding: 16px 0 0 !important; border-top: 1px solid var(--journey-rule) !important; background: transparent !important; font-size: 13px !important; font-weight: 400 !important; color: var(--journey-muted) !important; }
-html:root[data-app-theme] .journey-shell :is(.stats-story-card,.settlement-action-card) { padding: 16px !important; border: 0 !important; border-top: 1px solid var(--journey-rule) !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; }
-html:root[data-app-theme] .journey-shell :is(.stats-story-card,.settlement-action-card) strong { font-size: 24px !important; }
+html:root[data-app-theme] .journey-shell .stats-story-card { padding: 16px !important; border: 0 !important; border-top: 1px solid var(--journey-rule) !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; }
+html:root[data-app-theme] .journey-shell .stats-story-card strong { font-size: 24px !important; }
 html:root[data-app-theme] .journey-shell .budget-pace-summary { display: flex; flex-wrap: wrap; }
 html:root[data-app-theme] .journey-shell .budget-pace-summary > * { min-width: 0; flex: 1 1 120px; }
 html:root[data-app-theme][data-color-scheme] .journey-shell .wx-station { background: transparent !important; border: 0 !important; border-radius: 0 !important; padding: 16px 0 0; --wx-ink: var(--journey-ink); --wx-muted: var(--journey-muted); }
@@ -722,7 +722,6 @@ html:root[data-app-theme] .journey-shell .scan-route { font-weight: 500 !importa
   .journey-itinerary-heading p { font-size: 12px; }
   html:root[data-app-theme] .journey-shell .journey-itinerary-heading .secondary { padding-inline: 10px; font-size: 13px !important; }
   html:root[data-app-theme] .journey-shell .stats-story-grid { grid-template-columns: minmax(0,1fr) !important; }
-  html:root[data-app-theme] .journey-shell .settlement-action-plan { grid-template-columns: minmax(0,1fr); }
 }
 @media (min-width:900px) {
   html:root[data-app-theme] .journey-shell .preview-budget-overview { grid-template-columns: 240px minmax(0,1fr) !important; }

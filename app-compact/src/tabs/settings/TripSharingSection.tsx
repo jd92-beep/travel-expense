@@ -1,3 +1,4 @@
+import { newMemberWeight } from '../../../../contracts/ledger-money';
 import { Copy, LogOut, Mail, RotateCcw, Trash2, UserMinus, Users } from 'lucide-react';
 import { useState } from 'react';
 import { AccordionCard } from '../../components/AccordionCard';
@@ -69,9 +70,9 @@ export function TripSharingSection({ ctx, sharingSession }: { ctx: SettingsConte
       if (existingPersons.some((person) => person.id === id)) return prev;
       const ratios = prev.shareRatios || {};
       const existing = existingPersons.map((person) => Number(ratios[person.id]) || 0);
-      const avg = existing.length ? existing.reduce((acc, value) => acc + value, 0) / existing.length : 1;
+      const avg = newMemberWeight(existing);
       const nextPersons = [...existingPersons, { id, name, emoji: '👤', color: COLORS[existingPersons.length % COLORS.length] }];
-      const nextRatios = { ...ratios, [id]: Math.max(1, Math.round(avg)) };
+      const nextRatios = { ...ratios, [id]: avg };
       const tripId = prev.activeTripId || currentTrip.id;
       return {
         ...prev,

@@ -1,5 +1,6 @@
 import { resolveTripIdentities } from '../../../contracts/trip-identity';
 import { selectAllPaged, selectScopedPages } from '../../../contracts/ledger-pages';
+import { accountingSnapshots, resolvedWeights } from '../../../contracts/ledger-people';
 import { cloudDataOrigin } from '../../../contracts/cloud-data-origin';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createClient, type Session, type SupabaseClient, type User } from '@supabase/supabase-js';
@@ -923,13 +924,14 @@ async function upsertSupabaseAccountingPeople(
   const persons = (state.persons || []).filter((person) => person.id);
   if (!persons.length) return;
   const nowIso = new Date().toISOString();
+  const weights = resolvedWeights(persons, state.shareRatios);
   const rows = persons.map((person) => ({
     trip_id: tripUuid,
     person_id: person.id,
     name: person.name || person.id,
     emoji: person.emoji || null,
     color: person.color || null,
-    share_ratio: Number(state.shareRatios?.[person.id] ?? 1),
+    share_ratio: weights[person.id],
     archived: false,
     updated_at: nowIso,
   }));
@@ -1668,34 +1670,8 @@ export async function pullSupabaseData(session: Session, state: AppState): Promi
     return trip ? [rowToReceiptTombstone(row, trip)] : [];
   });
   let settings = rowToSettings(profileResult.data as SupabaseProfileRow | null);
-  if (peopleRows.length) {
-    const peopleByTripId: Record<string, Person[]> = {};
-    const shareRatiosByTripId: Record<string, Record<string, number>> = {};
-    for (const trip of trips) {
-      if (!trip.supabaseId) continue;
-      const tripPeople = peopleRows.filter((row) => row.trip_id === trip.supabaseId && !row.archived);
-      if (tripPeople.length) {
-        peopleByTripId[trip.id] = tripPeople.map((person) => ({
-          id: person.person_id,
-          name: person.name,
-          emoji: person.emoji || '👤',
-          color: person.color || '#1E4D6B',
-        }));
-        shareRatiosByTripId[trip.id] = Object.fromEntries(tripPeople.map((person) => [person.person_id, Number(person.share_ratio ?? 1)]));
-      }
-    }
-    if (Object.keys(peopleByTripId).length) {
-      settings ||= {};
-      settings.peopleByTripId = peopleByTripId;
-      settings.shareRatiosByTripId = shareRatiosByTripId;
-      // Also project active trip into compatibility fields.
-      const activeTripId = settings?.activeTripId || state.activeTripId;
-      if (activeTripId && peopleByTripId[activeTripId]) {
-        settings.persons = peopleByTripId[activeTripId];
-        settings.shareRatios = shareRatiosByTripId[activeTripId];
-      }
-    }
-  }
+  const party = accountingSnapshots(trips, peopleRows, settings?.activeTripId || state.activeTripId);
+  if (party.peopleByTripId) settings = { ...settings, ...party };
   if (!photoMetadataAvailable) return { trips, receipts, tombstones, settings, photoMetadataAvailable: false };
   return { trips, receipts, tombstones, settings };
 }

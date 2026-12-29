@@ -105,7 +105,7 @@ test('Stats settlement, filters, top expenses, and trend are usable', async ({ p
   await expect(page.locator('.transfer-modern')).toContainText('Xinxin Wong');
   const transferTextOverflow = await page.locator('.stats-transfer-person span:last-child').evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node).textOverflow));
   expect(transferTextOverflow).not.toContain('ellipsis');
-  await expect(page.getByText(/代付：User 1 Cheung 代 Xinxin Wong 付 HK\$ 15.*¥300.*M9 Gift/)).toBeVisible();
+  await expect(page.getByText(/代付：User 1 Cheung 代 Xinxin Wong 付 ¥300.*HK\$ 14\.73.*M9 Gift/)).toBeVisible();
   const metricMetrics = await page.locator('.stats-metric').evaluateAll((nodes) => nodes.map((node) => {
     const rect = node.getBoundingClientRect();
     return { top: Math.round(rect.top), left: Math.round(rect.left), width: Math.round(rect.width) };
@@ -124,7 +124,7 @@ test('Stats settlement, filters, top expenses, and trend are usable', async ({ p
   await expect(page.locator('.bar-row').filter({ hasText: '住宿' })).toHaveCount(0);
   await page.getByLabel('包括交通/住宿於統計圖表').check();
   await expect(page.locator('.bar-row').filter({ hasText: '住宿' })).toBeVisible();
-  await expect(page.locator('.bar-row').filter({ hasText: '住宿' })).toHaveAttribute('title', /住宿: HK\$ \d+ \/ ¥5,000/);
+  await expect(page.locator('.bar-row').filter({ hasText: '住宿' })).toHaveAttribute('title', '住宿: HK$ 245.58 / ¥5,000');
   await expect(page.getByText('Suica')).toBeVisible();
 
 
@@ -145,3 +145,5 @@ test('Stats settlement, filters, top expenses, and trend are usable', async ({ p
   });
   expect(controlsPosition.controlsTop).toBeGreaterThan(controlsPosition.trendBottom);
 });
+
+require('../../scripts/settlement-smoke.cjs').verifySettlement(test, expect, APP_ORIGIN + '/travel-expense/react/#stats');

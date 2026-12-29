@@ -166,7 +166,7 @@ test('Stats settlement, filters, top expenses, and trend are usable', async ({ p
   await expect(actionPlan).toContainText('Xinxin Wong → User 1 Cheung');
   await expect(actionPlan).toContainText('¥2,850');
   await expect(actionPlan).toContainText('待結算');
-  await expect(actionPlan).toContainText('HK$ 140'); // deterministic once the live-rate fetch is blocked above
+  await expect(actionPlan).toContainText('≈ HK$ 139.98'); // deterministic once the live-rate fetch is blocked above
   await expect(actionPlan).toContainText('私人代付');
   await expect(actionPlan).toContainText('¥300');
   const actionMetrics = await actionPlan.evaluate((node) => {
@@ -223,3 +223,5 @@ test('Stats settlement, filters, top expenses, and trend are usable', async ({ p
   });
   expect(controlsPosition.controlsTop).toBeGreaterThan(controlsPosition.trendBottom);
 });
+
+require('../../scripts/settlement-smoke.cjs').verifySettlement(test, expect, APP_ORIGIN + '/travel-expense/compact/#stats');

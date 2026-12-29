@@ -10,6 +10,7 @@ import { CurrencyCalculator, RateModeSwitch } from '../components/CurrencyTools'
 import { heuristicReceiptFromText, isQuotaOrRateLimitError, parseTextWithAi, scanReceiptImage } from '../lib/ai';
 import { convertAmount, currencyPrefix, fetchLiveCurrencySnapshot, formatReceiptAmount, loadCurrencySnapshot, perHkdForCurrency, usableSnapshot, SUPPORTED_CURRENCIES, type CurrencySnapshot } from '../lib/currency';
 import { categoryById, displayStore, getReceiptTripAmount, getResolvedTripCurrency, isPendingReceipt, todayForReceipts } from '../lib/domain';
+import { isExpenseReceipt, isRepayment } from '../../../contracts/settlement';
 import { formatRate } from '../lib/rateMode';
 import { redactedError } from '../lib/credentialBroker';
 import type { AppState, Receipt } from '../lib/types';
@@ -222,7 +223,7 @@ export function Scan({
     .sort((a, b) => String(b.time || '').localeCompare(String(a.time || '')) || (b.createdAt || 0) - (a.createdAt || 0)),
   [state, trip, today]);
   const todayTotal = useMemo(
-    () => todayStamps.reduce((sum, receipt) => sum + getReceiptTripAmount(receipt, state, ledgerCurrency), 0),
+    () => todayStamps.filter(isExpenseReceipt).reduce((sum, receipt) => sum + getReceiptTripAmount(receipt, state, ledgerCurrency), 0),
     [todayStamps, state, ledgerCurrency],
   );
   const dayLabel = tripDayLabel(today, trip.startDate, trip.endDate);
@@ -728,7 +729,7 @@ export function Scan({
                       style={{ '--stamp-tilt': `${stampTilt(receipt.id)}deg` } as CSSProperties}
                       onClick={() => onDraft(receipt)}
                     >
-                      <small>{categoryById(receipt.category).name}{receipt.time ? ` · ${receipt.time}` : ''}</small>
+                      <small>{isRepayment(receipt) ? '還款' : categoryById(receipt.category).name}{receipt.time ? ` · ${receipt.time}` : ''}</small>
                       <strong>{ledgerPrefix}{formatReceiptAmount(getReceiptTripAmount(receipt, state, ledgerCurrency))}</strong>
                       <span>{displayStore(receipt) || '未命名'}</span>
                       {pending && <em>待確認</em>}

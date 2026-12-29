@@ -24,7 +24,7 @@ for (const [size, includeLarge] of [[4, true], [9, false], [17, true]]) {
     await page.addInitScript(seed => {
       localStorage.setItem('travel-expense-react:device-trust:v1', JSON.stringify({ ok: true, exp: Date.now() + 86400000 }));
       localStorage.setItem('boss-japan-tracker', JSON.stringify(seed));
-    }, { schemaVersion: 4, trips, activeTripId: 'current', tripCurrency: 'JPY', autoSync: false, rateMode: 'fixed',
+    }, { schemaVersion: 4, trips, activeTripId: 'current', tripCurrency: 'JPY', autoSync: false, rateMode: 'fixed', rate: 20.36, rateTable: { JPY: { perHkd: 20.36 } },
       statsIncludeTransportLodging: includeLarge, receipts: [...receipts, { ...receipts[0], id: 'foreign', tripId: 'other', total: 9999 }] });
     await page.goto(origin + '/travel-expense/compact/#history');
     const undated = page.locator('.history-expandable-group').filter({ has: page.getByRole('heading', { name: '未設定日期' }) });
@@ -37,9 +37,10 @@ for (const [size, includeLarge] of [[4, true], [9, false], [17, true]]) {
     await expect(bars).toHaveCount(owners.length);
     const expected = owners.map((owner, i) => {
       const rows = receipts.filter(row => row.ownerId === owner);
-      return `${['本機紀錄','你','Alex','Alex'][i]} · ${rows.length} 筆: ¥${rows.reduce((sum, row) => sum + row.total, 0)}`;
+      const sum = rows.reduce((acc, row) => acc + row.total, 0);
+      return `${['本機紀錄','你','Alex','Alex'][i]} · ${rows.length} 筆: ¥${sum} / ≈ HK$ ${(sum / 20.36).toFixed(2)}`;
     });
-    expect((await bars.evaluateAll(nodes => nodes.map(n => n.getAttribute('aria-label').split(' / HK$')[0]))).sort()).toEqual(expected.sort());
+    expect((await bars.evaluateAll(nodes => nodes.map(n => n.getAttribute('aria-label')))).sort()).toEqual(expected.sort());
     expect(errors).toEqual([]);
   });
 }

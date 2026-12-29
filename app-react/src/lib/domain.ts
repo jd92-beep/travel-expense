@@ -1,6 +1,11 @@
 import { getReceiptHkdAmount, getReceiptTripAmount } from '../../../contracts/ledger-currency';
 export { getReceiptHkdAmount, getReceiptTripAmount } from '../../../contracts/ledger-currency';
 import { CATEGORIES, ITINERARY, PAYMENTS } from './constants';
+import { settleLedger, isRepayment } from '../../../contracts/settlement';
+import { csvCell } from '../../../contracts/ledger-csv';
+export { csvCell } from '../../../contracts/ledger-csv';
+export { sharePercents } from '../../../contracts/ledger-money';
+export { isExpenseReceipt, isRepayment } from '../../../contracts/settlement';
 import { activeTrip, normalizeItinerary, normalizeZone, scopedReceiptsForTrip } from '../domain/trip/normalize';
 import { canonicalizeItineraryRange, isNagoyaCanonicalRange } from '../domain/trip/itineraryContract';
 import type { AppState, CategoryId, ItineraryDay, ItinerarySpot, PaymentId, Person, Receipt, SettlementSnapshot, SyncQueueItem, TripPhase, TripProfile } from './types';
@@ -370,74 +375,14 @@ export function safePhotoUrl(value: unknown, fallback = ''): string {
 }
 
 export function computeSettlements(state: AppState): SettlementSnapshot {
-  const persons = getPersons(state);
-  const empty: SettlementSnapshot = { transfers: [], balances: [], sharedTotal: 0, sharedByPayer: [], privateByOwner: [], crossPrivate: [] };
-  if (persons.length < 2) return empty;
-
   const trip = activeTrip(state);
-  const resolvedTripCurrency = getResolvedTripCurrency(state, trip);
-  // Scope to the active trip so settlements never leak across trips. Idempotent
-  // when callers already pre-scope receipts (Settings/Stats do).
-  const tripReceipts = scopedReceiptsForTrip(state, trip);
-
-  const ratios = persons.map((p) => {
-    const v = Number(state.shareRatios?.[p.id]);
-    return Number.isFinite(v) && v >= 0 ? v : 1;
-  });
-  const sumRatio = ratios.reduce((a, b) => a + b, 0);
-  const firstId = persons[0].id;
-  const idxOf = (id?: string) => persons.findIndex((p) => p.id === id);
-  const sharedByPayer = persons.map(() => 0);
-  const privateByOwner = persons.map(() => 0);
-  const crossPrivate: SettlementSnapshot['crossPrivate'] = [];
-  let sharedTotal = 0;
-
-  for (const r of tripReceipts) {
-    const amount = getReceiptTripAmount(r, state, resolvedTripCurrency);
-    if (amount <= 0) continue;
-    const payerIdx = idxOf(r.personId || firstId);
-    if (payerIdx < 0) continue;
-    if (r.splitMode === 'private') {
-      const benIdx = idxOf(r.beneficiaryId || r.personId || firstId);
-      if (benIdx < 0 || benIdx === payerIdx) privateByOwner[payerIdx] += amount;
-      else {
-        privateByOwner[benIdx] += amount;
-        crossPrivate.push({ payerIdx, benIdx, amount, payer: persons[payerIdx], beneficiary: persons[benIdx], store: r.store, date: r.date, id: r.id });
-      }
-    } else {
-      sharedByPayer[payerIdx] += amount;
-      sharedTotal += amount;
-    }
-  }
-
-  const balances = persons.map((p, i) => {
-    const shouldPayShared = sumRatio > 0 ? sharedTotal * (ratios[i] / sumRatio) : 0;
-    let balance = sharedByPayer[i] - shouldPayShared;
-    for (const cp of crossPrivate) {
-      if (cp.payerIdx === i) balance += cp.amount;
-      if (cp.benIdx === i) balance -= cp.amount;
-    }
-    return { ...p, balance, paidShared: sharedByPayer[i], shouldPayShared };
-  });
-
-  const work = balances.map((b) => ({ ...b }));
-  const transfers: SettlementSnapshot['transfers'] = [];
-  for (let safety = 0; safety < 100; safety++) {
-    work.sort((a, b) => a.balance - b.balance);
-    const debtor = work[0];
-    const creditor = work[work.length - 1];
-    if (!debtor || !creditor || debtor.balance >= -0.5 || creditor.balance <= 0.5) break;
-    const amount = Math.min(-debtor.balance, creditor.balance);
-    debtor.balance += amount;
-    creditor.balance -= amount;
-    transfers.push({ from: debtor, to: creditor, amount: Math.round(amount) });
-  }
-
-  return { transfers, balances, sharedTotal, sharedByPayer, privateByOwner, crossPrivate };
+  const currency = getResolvedTripCurrency(state, trip);
+  return settleLedger(getPersons(state), scopedReceiptsForTrip(state, trip), state.shareRatios, currency,
+    row => getReceiptTripAmount(row, state, currency));
 }
 
-export function exportCsv(state: AppState): void {
-  const rows = [['日期', '時間', '旅程', '店名', '類別', '支付', '原金額', '貨幣', '金額(legacy)', 'HKD', '付款人', '地區', '地址', 'Booking Ref', '備註', '品項']];
+export function receiptCsv(state: AppState): string {
+  const rows = [['日期', '時間', '旅程', '店名', '類別', '支付', '原金額', '貨幣', '金額(legacy)', 'HKD', '付款人', '地區', '地址', 'Booking Ref', '備註', '品項', '紀錄種類', '受益人', '分帳模式', '分帳方法']];
   const persons = getPersons(state);
   const firstId = persons[0].id;
   const trips = state.trips || [];
@@ -448,23 +393,32 @@ export function exportCsv(state: AppState): void {
     rows.push([
       r.date,
       r.time || '',
-      trip?.name || r.tripId || '',
+      trip?.name || currentTrip.name || r.tripId || '',
       displayStore(r),
       categoryById(r.category).name,
       paymentById(r.payment).name,
       String(r.originalAmount ?? r.total ?? 0),
       r.originalCurrency || r.currency || state.tripCurrency,
       String(r.total || 0),
-      String(r.hkdAmount ?? hkd(r.total, state)),
-      person ? `${person.emoji} ${person.name}` : '',
+      String(getReceiptHkdAmount(r, state)),
+      r.payers?.length ? r.payers.map((payer) => `${persons.find((p) => p.id === payer.personId)?.name || payer.personId} (${payer.amount} ${r.currency || state.tripCurrency})`).join('; ') : person ? `${person.emoji} ${person.name}` : r.personId || '',
       receiptRegion(state, r),
       r.address || '',
       r.bookingRef || '',
       r.note || '',
-      (r.itemsText || '').replace(/\n/g, '; '),
+      r.itemsText || '',
+      isPendingReceipt(r) ? '待辨識' : isRepayment(r) ? '還款' : '開支',
+      persons.find(p => p.id === r.beneficiaryId)?.name || r.beneficiaryId || '',
+      r.splitMode || 'shared',
+      r.splitType || (r.splits?.length ? 'equal' : ''),
     ]);
   }
-  const csv = '\uFEFF' + rows.map((row) => row.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
+  return '\uFEFF' + rows.map(row => row.map(csvCell).join(',')).join('\r\n') + '\r\n';
+}
+
+export function exportCsv(state: AppState): void {
+  const currentTrip = activeTrip(state);
+  const csv = receiptCsv(state);
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);

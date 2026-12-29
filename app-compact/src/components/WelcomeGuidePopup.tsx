@@ -1,3 +1,4 @@
+import { newMemberWeight } from '../../../contracts/ledger-money';
 import { itineraryQuestions, tripPacking } from '../lib/journeyActivities';
 import { aiChecklistItems } from '../lib/journeyTools';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
@@ -147,7 +148,7 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
     if (existing.length) {
       return existing.slice(0, 8).map((person) => ({
         name: person.name,
-        ratio: String(Number(state.shareRatios?.[person.id]) || 1),
+        ratio: String(state.shareRatios?.[person.id] ?? newMemberWeight(state.persons.map(p => Number(state.shareRatios?.[p.id])))),
       }));
     }
     return makeGuidePersons(1);
@@ -211,10 +212,7 @@ export function WelcomeGuidePopup({ state, onSave, onDismiss }: WelcomeGuidePopu
     setGuidePersons((current) => {
       // New persons inherit the average of the current ratios, so existing percentages keep
       // their relative proportions instead of shifting against a fresh '1'.
-      const avg = current.length
-        ? current.reduce((sum, person) => sum + (Number(person.ratio) || 0), 0) / current.length
-        : 1;
-      const newRatio = String(Math.max(0, Math.round(avg)));
+      const newRatio = String(newMemberWeight(current.map(p => Number(p.ratio))));
       return Array.from({ length: count }, (_, idx) => ({
         name: current[idx]?.name || `User ${idx + 1}`,
         ratio: idx < current.length ? current[idx].ratio : newRatio,

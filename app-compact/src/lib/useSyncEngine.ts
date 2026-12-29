@@ -1,3 +1,4 @@
+import { mergeAccountingSnapshots } from '../../../contracts/ledger-people';
 import { mergeMirrorRows } from '../../../contracts/ledger-mirror';
 import { pruneRevokedTrips } from '../../../contracts/ledger-access';
 import { useCallback, useEffect, useMemo, useRef, type Dispatch, type SetStateAction } from 'react';
@@ -750,24 +751,7 @@ export function useSyncEngine(
                 settingsPulledAt: mergedAt,
               };
             }
-            // Trip-scoped participants are shared independently of each user's
-            // private profile timestamp. Keep non-active trips ready for a switch.
-            if (settings.peopleByTripId) {
-              const peopleByTripId = { ...finalState.peopleByTripId };
-              const shareRatiosByTripId = { ...finalState.shareRatiosByTripId };
-              for (const trip of finalState.trips || []) {
-                const people = settings.peopleByTripId[trip.id];
-                if (!people?.length || (pendingSettings && trip.id === current.activeTripId)) continue;
-                const canEdit = trip.sharing?.role !== 'viewer' && trip.sharing?.role !== 'editor';
-                if (canEdit && !current.autoSync && localTs > remoteTs && peopleByTripId[trip.id]?.length) continue;
-                peopleByTripId[trip.id] = people;
-                shareRatiosByTripId[trip.id] = settings.shareRatiosByTripId?.[trip.id] || {};
-                if (trip.id === finalState.activeTripId) {
-                  finalState = { ...finalState, persons: people, shareRatios: shareRatiosByTripId[trip.id] };
-                }
-              }
-              finalState = { ...finalState, peopleByTripId, shareRatiosByTripId };
-            }
+            finalState = mergeAccountingSnapshots(finalState, current, settings, !!pendingSettings, localTs > remoteTs);
           }
           if (cloudPullAuthoritative) {
             const result = pruneRevokedTrips(finalState, current, requested, authorizedSupabaseIds, DEFAULT_STATE.persons);

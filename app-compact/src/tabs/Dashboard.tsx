@@ -43,6 +43,7 @@ import {
   getReceiptTripAmount,
   getResolvedTripCurrency
 } from '../lib/domain';
+import { isExpenseReceipt, isRepayment } from '../../../contracts/settlement';
 import { activeTrip, createTripProfile, normalizeItinerary, scopedReceiptsForTrip } from '../domain/trip/normalize';
 import type { AppState, ItineraryDay, ItinerarySpot, Receipt, SyncQueueItem, TabId, TripProfile } from '../lib/types';
 import { parseTripParagraph } from '../lib/ai';
@@ -821,19 +822,19 @@ export function Dashboard({
   const isBigTripItem = (r: Receipt) =>
     r.category === 'flight' || r.category === 'lodging' || r.category === 'transport';
 
-  const todayReceipts = tripReceipts.filter((r) => r.date === today);
+  const todayReceipts = tripReceipts.filter((r) => r.date === today && isExpenseReceipt(r));
 
   // 今日花費與總花費收據過濾
   const dailyReceipts = todayReceipts.filter((r) => dailyIncludeFL || !isBigTripItem(r));
-  const totalReceipts = tripReceipts.filter((r) => totalIncludeFL || !isBigTripItem(r));
+  const totalReceipts = tripReceipts.filter((r) => isExpenseReceipt(r) && (totalIncludeFL || !isBigTripItem(r)));
 
   // 基於港幣做精準累加（今日口徑 = 全部今日收據，配合每日預算環）
   const spentHkd = totalReceipts.reduce((s, r) => s + getReceiptHkdAmount(r, state), 0);
-  const todaySpentHkd = todayReceipts.reduce((s, r) => s + getReceiptHkdAmount(r, state), 0);
+  const todaySpentHkd = dailyReceipts.reduce((s, r) => s + getReceiptHkdAmount(r, state), 0);
 
   // 目的貨幣等值花費 (用於輔助顯示)
   const totalForBudget = totalReceipts.reduce((s, r) => s + getReceiptTripAmount(r, state, resolvedTripCurrency), 0);
-  const todayTotal = todayReceipts.reduce((s, r) => s + getReceiptTripAmount(r, state, resolvedTripCurrency), 0);
+  const todayTotal = dailyReceipts.reduce((s, r) => s + getReceiptTripAmount(r, state, resolvedTripCurrency), 0);
 
   const budgetHkd = Math.round(amountToHkd(Number(state.budget) || 0, resolvedTripCurrency, state));
   const currentBudget = showTripCurrency ? (Number(state.budget) || 0) : budgetHkd;
@@ -1236,7 +1237,7 @@ export function Dashboard({
                   }}
                   aria-label={`查看 ${displayStore(r)} 收據`}
                 >
-                  <strong>{displayStore(r)}</strong>
+                  <strong>{isRepayment(r) ? "還款 · " : isPendingReceipt(r) ? "待確認 · " : ""}{displayStore(r)}</strong>
                   <span>{categoryById(r.category).name} · {(r.date || '').split('-').slice(1).join('/')}</span>
                 </button>
                 {photoSrc && (
@@ -1666,6 +1667,7 @@ export function ReceiptRow({
         <span className="receipt-main min-w-0 flex-1 flex flex-col justify-center gap-0.5">
           <strong className="flex items-center gap-1.5 min-w-0 text-slate-800 font-bold text-[14px] leading-snug">
             <span className="flex items-center gap-1 min-w-0 flex-1 flex-wrap">
+              {isRepayment(receipt) && <span className="pill">還款 · 不計開支</span>}
               {isPendingReceipt(receipt) && <span className="text-[11px] bg-amber-100 text-amber-800 font-bold px-1.5 py-0.5 rounded-md shrink-0">⏳ 待確認</span>}
               {beneficiary && <span className="text-[11px] bg-pink-100 text-pink-800 font-bold px-1.5 py-0.5 rounded-md shrink-0">代付</span>}
               <button type="button" className="line-clamp-2 break-all whitespace-normal text-left bg-transparent border-none p-0" aria-label={`開啟紀錄：${displayStore(receipt)}`}>{displayStore(receipt)}</button>

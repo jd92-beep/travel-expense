@@ -1,3 +1,5 @@
+import { isExpenseReceipt, isRepayment } from '../../../contracts/settlement';
+import { moneySum, moneyText } from '../../../contracts/ledger-money';
 import { strToU8, zipSync, type Zippable } from 'fflate';
 import { activeTrip, scopedReceiptsForTrip } from '../domain/trip/normalize';
 import { APP_VERSION } from './constants';
@@ -41,8 +43,8 @@ function html(value: unknown): string {
 }
 
 function report(state: AppState, trip: TripProfile, receipts: Receipt[], photos: PhotoEntry[], generatedAt: string): string {
-  const expenses = receipts.filter((r) => r.recordKind !== 'settlement' && !r.isSettlement && !isPendingReceipt(r));
-  const expenseHkd = expenses.reduce((sum, receipt) => sum + getReceiptHkdAmount(receipt, state), 0);
+  const expenses = receipts.filter(isExpenseReceipt);
+  const expenseHkd = moneySum(expenses.map(receipt => getReceiptHkdAmount(receipt, state)), 'HKD');
   const categories = new Map<string, number>();
   for (const receipt of expenses) {
     const name = categoryById(receipt.category).name;
@@ -53,13 +55,13 @@ function report(state: AppState, trip: TripProfile, receipts: Receipt[], photos:
   const photoById = new Map(photos.map((photo) => [photo.receiptId, photo]));
   const rows = receipts.map((r) => {
     const photo = photoById.get(r.id);
-    const label = isPendingReceipt(r) ? '待辨識' : r.recordKind === 'settlement' || r.isSettlement ? '還款' : '開支';
+    const label = isPendingReceipt(r) ? '待辨識' : isRepayment(r) ? '還款' : '開支';
     const payer = persons.find((p) => p.id === (r.personId || persons[0]?.id));
     const payerLabel = r.payers?.length ? r.payers.map((p) => `${persons.find((person) => person.id === p.personId)?.name || p.personId} (${p.amount} ${r.currency || state.tripCurrency})`).join('、') : payer?.name || r.personId || '未指定';
-    return `<tr><td>${html(r.date)}<br>${html(r.time)}</td><td>${html(displayStore(r))}<small>${html(label)} · ${html(categoryById(r.category).name)}</small></td><td>${html(r.originalAmount ?? r.total)} ${html(r.originalCurrency || r.currency || state.tripCurrency)}</td><td>${html(getReceiptHkdAmount(r, state))}</td><td>${html(payerLabel)}</td><td>${html(r.note)}<small>${html(r.itemsText)}</small></td><td>${photo?.file ? `<a href="${html(photo.file.split('/').map(encodeURIComponent).join('/'))}">${html(PHOTO_STATUS[photo.status])}</a>` : html(PHOTO_STATUS[photo?.status || 'omitted'])}</td></tr>`;
+    return `<tr><td>${html(r.date)}<br>${html(r.time)}</td><td>${html(displayStore(r))}<small>${html(label)} · ${html(categoryById(r.category).name)}</small></td><td>${html(r.originalAmount ?? r.total)} ${html(r.originalCurrency || r.currency || state.tripCurrency)}</td><td>${html(moneyText(getReceiptHkdAmount(r, state), 'HKD'))}</td><td>${html(payerLabel)}</td><td>${html(r.note)}<small>${html(r.itemsText)}</small></td><td>${photo?.file ? `<a href="${html(photo.file.split('/').map(encodeURIComponent).join('/'))}">${html(PHOTO_STATUS[photo.status])}</a>` : html(PHOTO_STATUS[photo?.status || 'omitted'])}</td></tr>`;
   }).join('');
   const days = itinerary.map((day) => `<section><h3>${html(day.date)} · ${html(day.region)}</h3><p>${html(day.highlight)} ${html(day.note)}</p>${day.lodging ? `<p>住宿：${html(day.lodging.name)} · ${html(day.lodging.address)} · ${html(day.lodging.bookingRef)}</p>` : ''}<ul>${(day.spots || []).map((spot) => `<li>${html(spot.time)} ${html(spot.name)}<small>${html(spot.address)} ${html(spot.note)} ${html(spot.bookingRef)}</small></li>`).join('')}</ul></section>`).join('');
-  return `<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${html(trip.name)} · 旅程報告</title><style>body{font:16px/1.6 system-ui,sans-serif;color:#182b34;max-width:1100px;margin:auto;padding:24px}h1,h2,h3{line-height:1.3}small{display:block;color:#54646b;white-space:pre-wrap}table{border-collapse:collapse;width:100%;font-size:14px}td,th{border:1px solid #cad3d6;padding:10px;text-align:left;vertical-align:top;white-space:pre-wrap;overflow-wrap:anywhere}a{color:#135975}.scroll{overflow:auto}section{break-inside:avoid}@media print{body{padding:0}.scroll{overflow:visible}table{font-size:10px}a{color:inherit}}</style><h1>${html(trip.name)}</h1><p>${html(trip.destinationSummary)} · ${html(trip.startDate)} 至 ${html(trip.endDate)}</p><small>匯出時間：${html(generatedAt)} · Travel Expense ${APP_VERSION}</small><h2>開支摘要</h2><p>已記錄開支：HKD ${html(expenseHkd)} · ${expenses.length} 筆（包含退款；還款及待辨識紀錄不計入開支總額）。全部紀錄：${receipts.length} 筆。</p><ul>${[...categories].map(([category, amount]) => `<li>${html(category)}：HKD ${html(amount)}</li>`).join('')}</ul><p>圖片：${photos.filter((p) => !!p.file).length} 張；只有縮圖 ${photos.filter((p) => p.status === 'thumbnail').length} 張；未能下載 ${photos.filter((p) => p.status === 'missing').length} 張。</p><h2>收據紀錄</h2><div class="scroll"><table><thead><tr><th>日期</th><th>店名／種類</th><th>原金額</th><th>HKD</th><th>付款人</th><th>備註／品項</th><th>圖片</th></tr></thead><tbody>${rows}</tbody></table></div><h2>行程</h2>${days}<p>完整欄位見 data/ 內 CSV；匯入 App 請用 backup.json。解壓整個資料包後，圖片連結先可開啟。</p></html>`;
+  return `<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${html(trip.name)} · 旅程報告</title><style>body{font:16px/1.6 system-ui,sans-serif;color:#182b34;max-width:1100px;margin:auto;padding:24px}h1,h2,h3{line-height:1.3}small{display:block;color:#54646b;white-space:pre-wrap}table{border-collapse:collapse;width:100%;font-size:14px}td,th{border:1px solid #cad3d6;padding:10px;text-align:left;vertical-align:top;white-space:pre-wrap;overflow-wrap:anywhere}a{color:#135975}.scroll{overflow:auto}section{break-inside:avoid}@media print{body{padding:0}.scroll{overflow:visible}table{font-size:10px}a{color:inherit}}</style><h1>${html(trip.name)}</h1><p>${html(trip.destinationSummary)} · ${html(trip.startDate)} 至 ${html(trip.endDate)}</p><small>匯出時間：${html(generatedAt)} · Travel Expense ${APP_VERSION}</small><h2>開支摘要</h2><p>已記錄開支：HKD ${html(moneyText(expenseHkd, 'HKD'))} · ${expenses.length} 筆（包含退款；還款及待辨識紀錄不計入開支總額）。全部紀錄：${receipts.length} 筆。</p><ul>${[...categories].map(([category, amount]) => `<li>${html(category)}：HKD ${html(moneyText(amount, 'HKD'))}</li>`).join('')}</ul><p>圖片：${photos.filter((p) => !!p.file).length} 張；只有縮圖 ${photos.filter((p) => p.status === 'thumbnail').length} 張；未能下載 ${photos.filter((p) => p.status === 'missing').length} 張。</p><h2>收據紀錄</h2><div class="scroll"><table><thead><tr><th>日期</th><th>店名／種類</th><th>原金額</th><th>HKD</th><th>付款人</th><th>備註／品項</th><th>圖片</th></tr></thead><tbody>${rows}</tbody></table></div><h2>行程</h2>${days}<p>完整欄位見 data/ 內 CSV；匯入 App 請用 backup.json。解壓整個資料包後，圖片連結先可開啟。</p></html>`;
 }
 
 export async function buildTripArchive(

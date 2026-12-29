@@ -1,4 +1,6 @@
-import { peopleForSwitch } from '../../../contracts/ledger-people';
+import { moneyText, newMemberWeight } from '../../../contracts/ledger-money';
+import { refersToPerson } from '../../../contracts/settlement';
+import { peopleForSwitch, resolvedWeights } from '../../../contracts/ledger-people';
 import { BackupError, clampFinite } from '../../../contracts/portable-data';
 import { applyBackup, readBackupFile, stillTargets, type BackupImportPreview } from '../../../contracts/portable-ledger';
 import { currentAiSession, savePersonalKey, type AiProvider } from '../lib/credentialBroker';
@@ -105,13 +107,11 @@ export function Settings({
   const persons = getPersons(state);
   const currentTrip = activeTrip(state);
   const trips = state.trips?.length ? state.trips : [currentTrip];
-  const activeTripSettlementState = {
-    ...state,
-    persons,
-    receipts: scopedReceiptsForTrip(state, currentTrip),
-  };
-  const settlement = computeSettlements(activeTripSettlementState);
-  const ratioTotal = persons.reduce((sum, person) => sum + Math.max(0, Number(state.shareRatios[person.id]) || 0), 0);
+  const readOnlyParty = currentTrip.sharing?.role === 'viewer' || currentTrip.sharing?.role === 'editor';
+  const settlement = computeSettlements(state);
+  const tripPrefix = settlement.currency === 'JPY' ? '¥' : settlement.currency + ' ';
+  const weights = resolvedWeights(persons, state.shareRatios);
+  const ratioTotal = Object.values(weights).reduce((sum, n) => sum + n, 0);
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState('');
   const [newPersonName, setNewPersonName] = useState('');
@@ -599,7 +599,7 @@ export function Settings({
       emoji: '旅',
       color: COLORS[persons.length % COLORS.length],
     };
-    updateState({ persons: [...persons, next], shareRatios: { ...state.shareRatios, [next.id]: 1 } });
+    updateState({ persons: [...persons, next], shareRatios: { ...state.shareRatios, [next.id]: newMemberWeight(Object.values(weights)) } });
     setNewPersonName('');
     setStatus(`已新增旅伴：${next.name}`);
   }
@@ -609,20 +609,21 @@ export function Settings({
       setStatus('最少要保留一位旅伴');
       return;
     }
-    const fallback = persons.find((p) => p.id !== id) || persons[0];
+    const used = scopedReceiptsForTrip(state, currentTrip).some(r => refersToPerson(r, id, persons[0]?.id));
+    if (used) {
+      setStatus('這位旅伴仍有付款、分攤或代付紀錄。請先更改相關紀錄，避免轉錯帳。');
+      return;
+    }
+    if (!window.confirm('移除旅伴「' + persons.find(p => p.id === id)?.name + '」？未指定分攤的共同開支會按新比例重算。')) return;
     const shareRatios = { ...state.shareRatios };
     delete shareRatios[id];
-    setState((prev) => ({
-      ...prev,
-      persons: persons.filter((p) => p.id !== id),
-      shareRatios,
-      receipts: prev.receipts.map((r) => ({
-        ...r,
-        personId: r.personId === id ? fallback.id : r.personId,
-        beneficiaryId: r.beneficiaryId === id ? undefined : r.beneficiaryId,
-      })),
-    }));
-    setStatus('已移除旅伴，相關 receipt 已轉到第一位旅伴');
+    const nextPersons = persons.filter(p => p.id !== id);
+    updateState({
+      persons: nextPersons, shareRatios,
+      peopleByTripId: { ...state.peopleByTripId, [currentTrip.id]: nextPersons },
+      shareRatiosByTripId: { ...state.shareRatiosByTripId, [currentTrip.id]: shareRatios },
+    });
+    setStatus('已移除旅伴。');
   }
 
   function resetShareRatios() {
@@ -1663,12 +1664,14 @@ export function Settings({
       </AccordionCard>
 
       <AccordionCard id="settings-people" title="旅伴 / 分帳比例" meta={<span className="pill">{persons.length} 人</span>}>
+      {readOnlyParty && <p className="muted">只有旅程擁有人及管理員可以編輯旅伴和分帳比例。</p>}
+      <fieldset disabled={readOnlyParty} style={{ minWidth: 0, border: 0, padding: 0, margin: 0 }}>
         {persons.map((p) => (
           <div className="person-edit" key={p.id}>
             <AvatarBadge person={p} />
             <input value={p.name} onChange={(e) => updatePerson(p.id, { name: e.target.value })} aria-label={`${p.name} name`} />
             <input type="color" value={p.color} onChange={(e) => updatePerson(p.id, { color: e.target.value })} aria-label={`${p.name} color`} />
-            <input type="number" min={0} value={state.shareRatios[p.id] ?? 1} onChange={(e) => updateState({ shareRatios: { ...state.shareRatios, [p.id]: clampFinite(e.target.value, 1, 0, 1000) } })} aria-label={`${p.name} ratio`} />
+            <input type="number" min={0} value={weights[p.id]} onChange={(e) => updateState({ shareRatios: { ...state.shareRatios, [p.id]: clampFinite(e.target.value, 1, 0, 1000) } })} aria-label={`${p.name} ratio`} />
             <button className="icon-btn" type="button" onClick={() => removePerson(p.id)} aria-label={`remove ${p.name}`}><Trash2 size={16} /></button>
           </div>
         ))}
@@ -1676,16 +1679,18 @@ export function Settings({
           <input value={newPersonName} onChange={(e) => setNewPersonName(e.target.value)} placeholder="旅伴名字" />
           <button className="primary" type="button" onClick={addPerson}><Plus size={18} /> 新增</button>
         </div>
-        <div className="mini-list">
-          <span>比例總和：{ratioTotal || 0} · Shared ¥{Math.round(settlement.sharedTotal).toLocaleString()}</span>
-          {settlement.transfers.map((t) => <span key={`${t.from.id}-${t.to.id}`}>{t.from.name} → {t.to.name} ¥{Math.round(t.amount).toLocaleString()}</span>)}
-          {!settlement.transfers.length && <span>暫時唔需要互相轉帳</span>}
-          {settlement.balances.map((b) => <span key={b.id}>{b.name}: 已付 shared ¥{Math.round(b.paidShared).toLocaleString()} · 應付 ¥{Math.round(b.shouldPayShared).toLocaleString()}</span>)}
-          {settlement.crossPrivate.map((item) => <span key={item.id}>私人代付：{item.payer.name} 幫 {item.beneficiary.name} 付 ¥{Math.round(item.amount).toLocaleString()} · {item.store}</span>)}
-        </div>
-        <div className="action-row wrap">
-          <button className="secondary" type="button" onClick={resetShareRatios}>重設為均分</button>
-        </div>
+      </fieldset>
+      <div className="mini-list">
+        <span>比例總和：{ratioTotal} · Shared {tripPrefix}{moneyText(settlement.sharedTotal, settlement.currency)}</span>
+        {settlement.transfers.map((t) => <span key={`${t.from.id}-${t.to.id}`}>{t.from.name} → {t.to.name} {tripPrefix}{moneyText(t.amount, settlement.currency)}</span>)}
+        {settlement.problems.length > 0 && <span role="status">有 {settlement.problems.length} 項資料待核對，請到統計查看。暫不建議轉帳。</span>}
+        {!settlement.problems.length && !settlement.transfers.length && <span>暫時唔需要互相轉帳</span>}
+        {!settlement.problems.length && settlement.balances.map((b) => <span key={b.id}>{b.name}: 已付 shared {tripPrefix}{moneyText(b.paidShared, settlement.currency)} · 應付 {tripPrefix}{moneyText(b.shouldPayShared, settlement.currency)}</span>)}
+        {settlement.crossPrivate.map((item) => <span key={item.id + '-' + item.payer.id}>私人代付：{item.payer.name} 幫 {item.beneficiary.name} 付 {tripPrefix}{moneyText(item.amount, settlement.currency)} · {item.store}</span>)}
+      </div>
+      <div className="action-row wrap">
+        <button className="secondary" type="button" disabled={readOnlyParty} onClick={resetShareRatios}>重設為均分</button>
+      </div>
       </AccordionCard>
 
       <AccordionCard id="settings-credentials" eyebrow="Server-side vault" title="Credentials & Connection" icon={<KeyRound />}>

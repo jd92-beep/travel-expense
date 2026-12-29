@@ -9,6 +9,7 @@ import type { AppState, CategoryId, Receipt, SyncQueueItem } from '../lib/types'
 import { ReceiptPhotoModal } from '../components/ReceiptPhotoModal';
 import { VisualIcon } from '../components/VisualIcon';
 import { categoryById, displayStore, getPersons, isPendingReceipt, safePhotoUrl, getReceiptHkdAmount, getReceiptTripAmount, getResolvedTripCurrency } from '../lib/domain';
+import { isExpenseReceipt, isRepayment } from '../../../contracts/settlement';
 import { currencyPrefix, formatReceiptAmount } from '../lib/currency';
 import { isReceiptPhotoExpected, receiptHasLargePhoto, receiptPhotoNeedsSync } from '../lib/receiptHealth';
 
@@ -397,8 +398,9 @@ export function History({
         </div>
       )}
       {Object.entries(groups).sort((a, b) => b[0].localeCompare(a[0])).map(([date, items], groupIdx) => {
-        const tripTotal = items.reduce((sum, item) => sum + getReceiptTripAmount(item, state, resolvedTripCurrency), 0);
-        const hkdTotal = items.reduce((sum, item) => sum + getReceiptHkdAmount(item, state), 0);
+        const expenses = items.filter(isExpenseReceipt);
+        const tripTotal = expenses.reduce((sum, item) => sum + getReceiptTripAmount(item, state, resolvedTripCurrency), 0);
+        const hkdTotal = expenses.reduce((sum, item) => sum + getReceiptHkdAmount(item, state), 0);
         const prefix = resolvedTripCurrency === 'JPY' ? '¥' : resolvedTripCurrency + ' ';
         const subtotal = `${prefix}${formatReceiptAmount(tripTotal)} · HKD $${formatReceiptAmount(hkdTotal)}`;
         return (
@@ -427,6 +429,7 @@ export function History({
                   <VisualIcon id={r.category as CategoryId} size="md" className="history-ledger-icon washi-nippon-stamp" />
                   <span className="receipt-main history-ledger-main">
                     <strong>
+                      {isRepayment(r) && <span className="history-pending-mini">還款 · 不計開支</span>}
                       {isPendingReceipt(r) && <span className="history-pending-mini">待確認</span>}
                       {r.visibility === 'private' && <span className="history-private-mini" title="只有自己見到" aria-label="私人紀錄，只有自己見到">🔒</span>}
                       {r.createdByLabel && r.createdByLabel !== 'You' && (

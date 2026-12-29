@@ -1,3 +1,5 @@
+import { isExpenseReceipt, isRepayment } from '../../../../contracts/settlement';
+import { moneySum, moneyText } from '../../../../contracts/ledger-money';
 import { version as reactVersion } from 'react';
 import { scopedReceiptsForTrip } from '../../domain/trip/normalize';
 import { perHkdForCurrency } from '../../lib/currency';
@@ -136,6 +138,7 @@ export type TripSharePreview = {
       amount: number;
       currency: string;
       payer: string;
+      kind: 'expense' | 'settlement' | 'pending';
     }>;
   };
 };
@@ -190,7 +193,7 @@ export type DiagnosticsPreview = {
 };
 
 export function formatMoney(value: number): string {
-  return `HK$ ${Math.round(value).toLocaleString('en-US')}`;
+  return `HK$ ${moneyText(value, 'HKD')}`;
 }
 
 export function safeShareFilename(name: string): string {
@@ -211,9 +214,9 @@ export function buildTripSharePreview(state: AppState, trip: TripProfile, person
   });
   const personNameById = new Map(persons.map((person) => [person.id, person.name]));
   const shareTripCurrency = getResolvedTripCurrency(state, trip);
-  const spentHkd = tripReceipts.reduce((sum, receipt) => sum + (getReceiptHkdAmount(receipt, state) || 0), 0);
-  const budgetHkd = Number(trip.budget || state.budget || 0) / Math.max(0.1, perHkdForCurrency(state, shareTripCurrency));
-  const remainingHkd = Math.max(0, budgetHkd - spentHkd);
+  const spentHkd = moneySum(tripReceipts.filter(isExpenseReceipt).map(receipt => getReceiptHkdAmount(receipt, state)), 'HKD');
+  const budgetHkd = Number(trip.budget ?? state.budget ?? 0) / perHkdForCurrency(state, shareTripCurrency);
+  const remainingHkd = moneySum([budgetHkd, -spentHkd], 'HKD');
   const payload: TripSharePreview['payload'] = {
     exportType: 'private-trip-share',
     generatedAt: new Date().toISOString(),
@@ -260,7 +263,10 @@ export function buildTripSharePreview(state: AppState, trip: TripProfile, person
       category: categoryById(receipt.category).name,
       amount: Number(receipt.originalAmount ?? receipt.total) || 0,
       currency: receipt.originalCurrency || receipt.currency || state.tripCurrency,
-      payer: personNameById.get(receipt.personId || '') || 'Unassigned',
+      kind: isPendingReceipt(receipt) ? 'pending' : isRepayment(receipt) ? 'settlement' : 'expense',
+      payer: receipt.payers?.length
+        ? receipt.payers.map(p => personNameById.get(p.personId) || 'Unassigned').join(', ')
+        : personNameById.get(receipt.personId || '') || 'Unassigned',
     })),
   };
   const spotEntries = payload.itinerary.flatMap((day) => day.spots.map((spot) => ({
