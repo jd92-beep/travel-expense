@@ -1,0 +1,50 @@
+.account-entry {
+  --theme-text: #143f50;
+  display: grid; justify-items: center; align-content: start;
+  min-height: 100vh; min-height: 100dvh; overflow-y: auto;
+  padding: max(16px, env(safe-area-inset-top), calc(50svh - 346px)) 14px max(24px, env(safe-area-inset-bottom));
+  color: var(--theme-text); color-scheme: light; background: #eef4f4;
+}
+.account-entry .account-card {
+  display: grid; align-content: start; gap: 16px;
+  width: min(420px, 100%); min-width: 0; padding: clamp(16px, 5vw, 30px);
+  background: #fffcf8; border: 1px solid #d6e3e7; border-radius: 24px;
+  box-shadow: 0 20px 60px -32px #1643565c;
+}
+.account-card header strong { display: flex; align-items: center; gap: 8px; color: #10606d; font-size: .875rem; }
+.account-card header h1 { margin: 18px 0 8px; font-size: 1.625rem; line-height: 1.25; color: #163846; }
+.account-card header p, .account-card .compact-login-privacy {
+  margin: 0; color: #425e6b; font-size: .875rem; line-height: 1.5;
+}
+.account-card header p { min-height: 3em; }
+.account-card button, .account-card input { font: inherit; color: var(--theme-text); }
+.account-card button {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  background: transparent; font-weight: 700; padding: 8px;
+  border-radius: 12px; border: 0; min-height: 46px; cursor: pointer; font-size: .9rem;
+}
+.account-card .compact-login-google { border: 1px solid #87a9b0; background: white; }
+.account-card .compact-login-divider, .account-card .compact-login-privacy {
+  display: flex; gap: 12px; align-items: center; font-size: .8rem;
+}
+.account-card .compact-login-divider::before, .account-card .compact-login-divider::after {
+  content: ""; flex: 1; border-top: 1px solid #c7d8dd;
+}
+.account-card .compact-login-tabs {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 4px; gap: 2px; border-radius: 14px; background: #e7f0f1;
+}
+.account-card .compact-login-tabs button { font-size: .85rem; padding: 0; }
+.account-card .compact-login-tabs .is-active { background: white; box-shadow: 0 2px 7px #16435621; color: #0a5565; }
+.account-card .compact-login-form { display: grid; gap: 16px; }
+.account-card label { display: grid; gap: 8px; font-size: .875rem; font-weight: 700; }
+.account-card input {
+  min-width: 0; width: 100%; min-height: 48px; padding: 10px 14px; border-radius: 12px;
+  border: 1px solid #87a9b0; background: white; font-size: 16px;
+}
+.account-card input::placeholder { color: #566d79; }
+.account-card .compact-login-primary { background: #0d6070; color: white; }
+.account-card .compact-login-primary:disabled { background: #d9e7ea; color: #405e68; }
+.account-card .compact-login-message { color: #195b46; }
+.account-card .lock-error { color: #a53122; }
+.account-card button:disabled { cursor: default; }
+.account-card :focus-visible { outline: 3px solid #115669; outline-offset: 2px; }

@@ -1,3 +1,4 @@
+import { switchTrip } from '../../../contracts/trip-selection';
 import { budgetSnapshot, hasLargeCost, summarizeExpenses } from '../../../contracts/ledger-budget';
 import { amountEntry } from '../../../contracts/repayment';
 import { moneyText } from '../../../contracts/ledger-money';
@@ -142,23 +143,8 @@ export function Dashboard({
   }, [newTripStartDate, newTripEndDate]);
 
   const handleSwitchTrip = (tripId: string) => {
-    const target = state.trips?.find((t) => t.id === tripId && !t.archived);
-    if (!target) return;
-
-    const trips = (state.trips || []).map((item) => ({
-      ...item,
-      active: item.id === tripId && !item.archived,
-    }));
-
-    updateState({
-      activeTripId: tripId,
-      trips,
-      tripName: target.name,
-      budget: target.budget ?? 0,
-      tripCurrency: currencyOfTrip(target, state.tripCurrency),
-      customItinerary: target.itinerary || [],
-      tripDateRange: { start: target.startDate, end: target.endDate },
-    });
+    const selection = switchTrip(state, tripId);
+    if (selection) updateState(selection);
   };
 
   const draftBudget = newTripBudget.trim() ? amountEntry(newTripBudget, newTripCurrency) : 0;

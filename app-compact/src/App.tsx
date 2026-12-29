@@ -1,3 +1,5 @@
+import { TripInvitation, useInviteInbox } from '../../contracts/ui/TripInvitation';
+import { switchTrip } from '../../contracts/trip-selection';
 import { currencyOfTrip } from '../../contracts/trip-currency';
 import { lazy, Suspense, useTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
@@ -16,7 +18,7 @@ import { useSyncEngine } from './lib/useSyncEngine';
 import { clearCredentialSession, clearStoredState } from './lib/storage';
 import type { AppState, Person, Receipt, SyncQueueItem, TabId, TripInviteSummary, TripProfile, TripSharingInviteDraft } from './lib/types';
 import { TAB_MANIFEST, tabDirection } from './lib/tabs';
-import { isBoss } from './lib/constants';
+import { DEFAULT_STATE, isBoss } from './lib/constants';
 import { AuthGate } from './security/AuthGate';
 import { appRatePatchFromSnapshot, fetchLiveCurrencySnapshot, loadCurrencySnapshot, usableSnapshot, type CurrencySnapshot } from './lib/currency';
 import { acceptSupabaseTripInvite, createSupabaseTripInvite, hasSupabaseSession, useSupabaseAuth } from './lib/supabase';
@@ -47,14 +49,6 @@ function safeTabId(value: unknown): TabId {
   return typeof value === 'string' && VALID_TABS.has(value as TabId) ? value as TabId : DEFAULT_LAUNCH_TAB;
 }
 
-function inviteTokenFromHash(): string {
-  if (typeof window === 'undefined') return '';
-  const rawHash = window.location.hash.slice(1);
-  if (!rawHash.startsWith('accept-invite')) return '';
-  const query = rawHash.includes('?') ? rawHash.slice(rawHash.indexOf('?') + 1) : '';
-  return new URLSearchParams(query).get('token')?.trim() || '';
-}
-
 function fetchBootCurrencySnapshot(): Promise<CurrencySnapshot> {
   const cached = usableSnapshot(loadCurrencySnapshot());
   if (cached) return Promise.resolve(cached);
@@ -64,13 +58,8 @@ function fetchBootCurrencySnapshot(): Promise<CurrencySnapshot> {
   return bootCurrencyPromise;
 }
 
-// Synchronous first-paint hint: "is this phone still logged in?" so a cold open keeps the
-// authenticated storage scope instead of flashing the login screen while supabase-js's async
-// getSession() runs. Deliberately does NOT reject on an expired access_token and NEVER deletes
-// storage — the access_token (JWT) expires ~hourly but the refresh_token is long-lived, and
-// supabase-js silently mints a fresh access_token from it. The old code deleted the whole blob
-// (refresh_token included) the moment the JWT expired, forcing a full re-login every ~1 hour.
-// supabase-js owns eviction: it clears this key itself only when the refresh_token is truly dead.
+// Local-only builds can view an existing scoped cache. Do not evict expired
+// credentials; the configured client owns refresh and eviction.
 function storedSupabaseSession(): Session | null {
   try {
     const raw = localStorage.getItem('travel-expense:supabase-auth:v1');
@@ -85,27 +74,31 @@ function storedSupabaseSession(): Session | null {
 
 export function App() {
   const supabaseAuth = useSupabaseAuth();
-  // Memoize the localStorage+JSON parse — it was previously recomputed on every render.
-  const localSupabaseSession = useMemo(
-    () => storedSupabaseSession(),
-    // Recompute only when supabase-js resolves/changes the session.
-    [supabaseAuth.session, supabaseAuth.loading],
-  );
-  // Trust the local hint only until supabase-js has resolved: once auth settles, a null session
-  // means the refresh_token is genuinely dead → drop the hint so the login screen shows instead
-  // of a broken "authenticated" state whose API calls all 401.
-  // When Supabase isn't configured at all (e.g. env vars missing in this environment),
-  // useSupabaseAuth's `loading` starts false and never flips true (there's no supabase client
-  // to resolve), so the `loading` gate above never opens and the local hint was always thrown
-  // away — silently downgrading a cloud-scoped session back to the local/default scope even
-  // though the storage blob is a real, unexpired session. Only the CONFIGURED case needs the
-  // loading gate (that's where a dead refresh_token must still show the login screen); when
-  // unconfigured there is no async resolution to wait for, so trust the local hint unconditionally.
-  const effectiveSupabaseSession = supabaseAuth.session
-    || (supabaseAuth.configured ? (supabaseAuth.loading ? localSupabaseSession : null) : localSupabaseSession);
+  const inbox = useInviteInbox(supabaseAuth.configured, supabaseAuth.session?.user?.id);
+  useEffect(() => {
+    if (supabaseAuth.configured && !supabaseAuth.loading && !supabaseAuth.session) clearCredentialSession();
+  }, [supabaseAuth.configured, supabaseAuth.loading, supabaseAuth.session]);
+  const cached = useMemo(() => supabaseAuth.configured ? null : storedSupabaseSession(), [supabaseAuth.configured]);
+  // Don't mount a ledger, sync engine, background services or editors behind
+  // the sign-in screen. Only an SDK-confirmed account owns a configured app.
+  if (supabaseAuth.configured && (supabaseAuth.loading || !hasSupabaseSession(supabaseAuth.session))) {
+    const gate = <SupabaseGate auth={supabaseAuth} invitation={inbox.notice}>{null}</SupabaseGate>;
+    return <TripThemeProvider state={DEFAULT_STATE} signedOut>{gate}</TripThemeProvider>;
+  }
+  const effectiveSupabaseSession = supabaseAuth.session || cached;
+  const storageScope = hasSupabaseSession(effectiveSupabaseSession) ? `supabase:${effectiveSupabaseSession.user.id}` : 'local';
+  return <AccountApp key={storageScope} storageScope={storageScope} supabaseAuth={supabaseAuth}
+    inbox={inbox} effectiveSupabaseSession={effectiveSupabaseSession} />;
+}
+
+function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSession }: {
+  storageScope: string;
+  supabaseAuth: ReturnType<typeof useSupabaseAuth>;
+  inbox: ReturnType<typeof useInviteInbox>;
+  effectiveSupabaseSession: Session | null;
+}) {
   const isCloudSyncActive = hasSupabaseSession(effectiveSupabaseSession);
   const userEmail = effectiveSupabaseSession?.user?.email || null;
-  const storageScope = hasSupabaseSession(effectiveSupabaseSession) ? `supabase:${effectiveSupabaseSession.user.id}` : 'local';
   const { state, setState, updateState, upsertReceipt, deleteReceipt, resetLocal, flushPersist, setClearingDevice, isStorageReady, readFailed, retryLoad, saveProblem, retrySave } = useAppState(isCloudSyncActive, storageScope, userEmail);
 
   useEffect(() => {
@@ -118,8 +111,6 @@ export function App() {
   const [guideLatched, setGuideLatched] = useState(false);
   const [guideClosed, setGuideClosed] = useState(false);
   const [isNewTripWizardOpen, setIsNewTripWizardOpen] = useState(false);
-  const [acceptedInviteToken, setAcceptedInviteToken] = useState('');
-  const inviteInFlight = useRef(new Set<string>());
   const bootSyncKeys = useRef(new Set<string>());
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -284,7 +275,7 @@ export function App() {
     hasSupabaseSession(effectiveSupabaseSession) &&
     !isBoss(userEmail) &&
     (state.trips || []).length === 0 &&
-    isStorageReady;
+    inbox.ready && !inbox.pending && isStorageReady;
 
   // Latch the guide open once shown: the boot pull landing trips underneath must not unmount the
   // popup mid-use and discard typed input. It closes only on save or explicit dismiss.
@@ -358,6 +349,7 @@ export function App() {
   const clearSupabaseDeviceData = async () => {
     setClearingDevice(true);
     try {
+      inbox.dismiss();
       if (effectiveSupabaseSession) clearAccountAiData(effectiveSupabaseSession);
       clearStoredState(storageScope);
       await clearIndexedState(storageScope);
@@ -379,80 +371,11 @@ export function App() {
     }
   };
 
-  const attemptInviteAccept = useCallback((rawToken: string) => {
-    const token = rawToken.trim();
-    if (!token || token === acceptedInviteToken || inviteInFlight.current.has(token)) return;
-    const clearHash = () => window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
-    if (!hasSupabaseSession(effectiveSupabaseSession)) {
-      // Logged out: stash the token so the login screen can mention it and the session-ready
-      // effect below picks it up after sign-in. Remove the hash so re-clicking the link re-fires.
-      try { localStorage.setItem('travel-expense:pending-invite-token', token); } catch { /* best effort */ }
-      clearHash();
-      return;
-    }
-    inviteInFlight.current.add(token);
-    acceptSupabaseTripInvite(effectiveSupabaseSession, token)
-      .then(async (accepted) => {
-        try { localStorage.removeItem('travel-expense:pending-invite-token'); } catch { /* best effort */ }
-        // Mark accepted only on success — a failed attempt must stay retryable.
-        setAcceptedInviteToken(token);
-        window.history.replaceState(null, '', '#settings');
-        requestedTab.current = 'settings';
-        setTab('settings');
-        // Activate the accepted trip before pull so first visit shows the right people/itinerary.
-        if (accepted?.tripId) {
-          updateState({ activeTripId: accepted.tripId });
-        }
-        await pull();
-      })
-      .catch((inviteError) => {
-        console.error('[TripInvite] accept failed:', inviteError);
-        const msg = inviteError instanceof Error ? inviteError.message : 'Trip invite accept failed';
-        // Only drop the stashed token on definitive failure (expired/invalid). A transient
-        // network/5xx error must keep it so the session-ready effect can retry after reload.
-        const definitive = /expired|invalid|not accepted|already|revoked/i.test(msg);
-        if (definitive) {
-          try { localStorage.removeItem('travel-expense:pending-invite-token'); } catch { /* best effort */ }
-        }
-        // Clear the stranded hash so re-clicking the invite link triggers a fresh attempt.
-        clearHash();
-        updateState({
-          syncError: /expired/i.test(msg)
-            ? '邀請已過期，請管理員重新邀請。'
-            : `加入旅程失敗：${msg}。可以再撳一次邀請連結重試。`,
-        });
-      })
-      .finally(() => {
-        inviteInFlight.current.delete(token);
-      });
-  }, [acceptedInviteToken, effectiveSupabaseSession, pull, updateState]);
-
-  // Mount: the app was opened via an #accept-invite?token=... link.
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const token = inviteTokenFromHash();
-    if (token) attemptInviteAccept(token);
-  }, [attemptInviteAccept]);
-
-  // Session ready: accept a pending invite stored while logged out.
-  useEffect(() => {
-    if (!hasSupabaseSession(effectiveSupabaseSession)) return;
-    let pendingToken = '';
-    try { pendingToken = (localStorage.getItem('travel-expense:pending-invite-token') || '').trim(); } catch { /* best effort */ }
-    if (pendingToken) attemptInviteAccept(pendingToken);
-  }, [effectiveSupabaseSession, attemptInviteAccept]);
-
   useEffect(() => {
     const onLocationChange = () => {
       returningToItinerary.current = false;
       const rawHash = window.location.hash.slice(1);
-      if (rawHash.startsWith('accept-invite')) {
-        // App already running: clicking an invite link only changes the hash — run the same
-        // accept flow here instead of ignoring it.
-        const token = inviteTokenFromHash();
-        if (token) attemptInviteAccept(token);
-        return;
-      }
+      if (rawHash.startsWith('accept-invite')) return;
       const next = safeTabId(rawHash);
       // Fix Bug 9.1: Correct url hash address bar if corrupt
       if (rawHash && rawHash !== next) {
@@ -466,7 +389,7 @@ export function App() {
       window.removeEventListener('popstate', onLocationChange);
       window.removeEventListener('hashchange', onLocationChange);
     };
-  }, [selectTab, attemptInviteAccept]);
+  }, [selectTab]);
 
   // Open the app on Scan unless the URL explicitly requests another tab.
   useEffect(() => {
@@ -631,6 +554,15 @@ export function App() {
     <main className="storage-recovery"><StorageNotice problem="unreadable" onRetry={retryLoad} /></main>
   ) : !isStorageReady ? <LoadingState label="載入本機帳本" /> : (
     <>
+      {inbox.pending && hasSupabaseSession(supabaseAuth.session) && (
+        <TripInvitation key={inbox.pending.key} inbox={inbox} email={userEmail || undefined} trips={state.trips}
+          editing={showGuide || editing !== undefined || batch.length > 0 || !!globalOcrBusy || isNewTripWizardOpen}
+          accept={token => acceptSupabaseTripInvite(supabaseAuth.session!, token)} pull={pull}
+          open={id => {
+            const patch = switchTrip(state, id);
+            if (patch) { updateState(patch); changeTab('dashboard'); }
+          }} />
+      )}
       {showGuide && (
         <Suspense fallback={null}>
           <WelcomeGuidePopup
@@ -694,7 +626,7 @@ export function App() {
               )}
               {safeTab === 'weather' && <Weather state={state} />}
               {safeTab === 'stats' && <Stats state={state} onRecord={upsertReceipt} setState={setState} updateState={updateState} onTab={changeTab} onReturnToItinerary={canReturnToItinerary ? returnToItinerary : undefined} />}
-              {safeTab === 'settings' && <Settings initialSection={settingsSection} onSectionOpened={() => setSettingsSection('')} state={state} setState={setState} updateState={updateState} onReset={resetLocal} syncState={syncEngine.engineState} onPull={syncEngine.pull} onPush={syncEngine.push} onRetryFailed={handleSyncRetry} cloudSyncAvailable={isCloudSyncActive} storageScope={storageScope} supabaseAccountId={effectiveSupabaseSession?.user?.id || ''} supabaseSessionExpiresAt={(effectiveSupabaseSession?.expires_at || 0) * 1000} changeTab={changeTab} updatePassword={supabaseAuth.updatePassword} userEmail={userEmail} onSignOut={signOut} onClearDeviceData={clearSupabaseDeviceData} onReopenGuide={handleReopenGuide} onOpenPlannerView={(view) => { setPlannerView(view); changeTab('timeline'); }} />}
+              {safeTab === 'settings' && <Settings supabaseAuth={supabaseAuth} initialSection={settingsSection} onSectionOpened={() => setSettingsSection('')} state={state} setState={setState} updateState={updateState} onReset={resetLocal} syncState={syncEngine.engineState} onPull={syncEngine.pull} onPush={syncEngine.push} onRetryFailed={handleSyncRetry} cloudSyncAvailable={isCloudSyncActive} storageScope={storageScope} supabaseAccountId={effectiveSupabaseSession?.user?.id || ''} supabaseSessionExpiresAt={(effectiveSupabaseSession?.expires_at || 0) * 1000} changeTab={changeTab} updatePassword={supabaseAuth.updatePassword} userEmail={userEmail} onSignOut={signOut} onClearDeviceData={clearSupabaseDeviceData} onReopenGuide={handleReopenGuide} onOpenPlannerView={(view) => { setPlannerView(view); changeTab('timeline'); }} />}
             </ErrorBoundary>
           </div>
         </Suspense>
@@ -761,7 +693,7 @@ export function App() {
     if (hasSupabaseSession(supabaseAuth.session) && !isStorageReady && !readFailed) {
       return <TripThemeProvider state={state} ready={isStorageReady}><LoadingState label="載入帳號資料" /></TripThemeProvider>;
     }
-    return <TripThemeProvider state={state} ready={isStorageReady} signedOut={!supabaseAuth.session}><SupabaseGate auth={supabaseAuth}>{appContent}</SupabaseGate></TripThemeProvider>;
+    return <TripThemeProvider state={state} ready={isStorageReady}>{appContent}</TripThemeProvider>;
   }
 
 

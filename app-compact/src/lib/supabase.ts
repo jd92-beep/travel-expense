@@ -1,3 +1,4 @@
+import { newPasswordHint, newPasswordRule, observeSession } from '../../../contracts/auth-session';
 import { currencyOfTrip } from '../../../contracts/trip-currency';
 import { resolveTripIdentities } from '../../../contracts/trip-identity';
 import { selectAllPaged, selectScopedPages } from '../../../contracts/ledger-pages';
@@ -679,53 +680,28 @@ export function useSupabaseAuth() {
       setLoading(false);
       return undefined;
     }
-    let alive = true;
-    // This deadline releases the reconnect screen when getSession() neither
-    // resolves nor rejects — but it must not clear the session. supabase-js
-    // serializes auth behind a cross-tab Web Lock, so getSession() blocks while
-    // another tab holds it, and opening the app in a second tab was enough to
-    // blow the deadline and sign the user out of a perfectly valid session.
-    // A slow resolve means "still checking", not "signed out": stop the
-    // spinner and let onAuthStateChange deliver INITIAL_SESSION once the lock
-    // clears. A genuinely unreachable Supabase still rejects into the catch
-    // below, which reports the real error and does clear the session.
-    const sessionCheckTimeout = window.setTimeout(() => {
-      if (!alive) return;
-      setError('Supabase session check is taking longer than expected — the network may be unavailable. Reload to retry.');
-      setLoading(false);
-    }, 5_000);
-    supabase.auth.getSession().then(({ data, error: sessionError }) => {
-      if (!alive) return;
-      window.clearTimeout(sessionCheckTimeout);
-      if (sessionError) setError(sessionError.message);
-      setSession(data.session || null);
-      setLoading(false);
-    }).catch((sessionError: unknown) => {
-      if (!alive) return;
-      window.clearTimeout(sessionCheckTimeout);
-      setError(sessionError instanceof Error ? sessionError.message : 'Supabase session check failed');
-      setSession(null);
-      setLoading(false);
-    });
-    const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      setSession(nextSession);
-      setLoading(false);
-      setError('');
-    });
-    return () => {
-      alive = false;
-      window.clearTimeout(sessionCheckTimeout);
-      data.subscription.unsubscribe();
-    };
+    return observeSession<Session>(
+      () => supabase.auth.getSession(),
+      (listener) => {
+        const { data } = supabase.auth.onAuthStateChange(listener);
+        return () => data.subscription.unsubscribe();
+      },
+      (current, problem) => {
+        setSession(current);
+        setError(problem);
+        setLoading(false);
+      },
+    );
   }, [supabase]);
 
-  const sendMagicLink = useCallback(async (email: string) => {
+  const clearAuthError = useCallback(() => setError(''), []);
+  const sendMagicLink = useCallback(async (email: string, shouldCreateUser = true) => {
     if (!supabase) throw new Error('Supabase is not configured');
     const cleaned = email.trim().toLowerCase();
     const { error: signInError } = await supabase.auth.signInWithOtp({
       email: cleaned,
       options: {
-        shouldCreateUser: true,
+        shouldCreateUser,
         emailRedirectTo: publicOrigin(),
       },
     });
@@ -770,7 +746,7 @@ export function useSupabaseAuth() {
 
   const updatePassword = useCallback(async (password: string) => {
     if (!supabase) throw new Error('Supabase is not configured');
-    if (password.length < 6) throw new Error('密碼長度最少需要 6 個字元');
+    if (!newPasswordRule.test(password)) throw new Error(newPasswordHint);
     const { error: updateError } = await supabase.auth.updateUser({
       password,
     });
@@ -779,7 +755,7 @@ export function useSupabaseAuth() {
 
   const signOut = useCallback(async () => {
     if (!supabase) return;
-    const { error: signOutError } = await supabase.auth.signOut();
+    const { error: signOutError } = await supabase.auth.signOut({ scope: 'local' });
     if (signOutError) throw signOutError;
   }, [supabase]);
 
@@ -809,6 +785,7 @@ export function useSupabaseAuth() {
     session,
     user: session?.user || null,
     error,
+    clearAuthError,
     sendMagicLink,
     signInWithPassword,
     signUpWithPassword,

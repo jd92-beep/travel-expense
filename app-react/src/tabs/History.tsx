@@ -1,4 +1,4 @@
-import { currencyOfTrip } from '../../../contracts/trip-currency';
+import { switchTrip } from '../../../contracts/trip-selection';
 import { useMemo, useState } from 'react';
 import { ChevronDown, RefreshCw, Search, X } from 'lucide-react';
 import { Reveal, Toast } from '../components/ui';
@@ -65,23 +65,8 @@ export function History({
   const pending = scopedReceiptsForTrip(state, trip).filter((r) => r.store?.startsWith('⏳ '));
   const handleSwitchTrip = (tripId: string) => {
     if (!updateState) return;
-    const target = state.trips?.find((t) => t.id === tripId && !t.archived);
-    if (!target) return;
-
-    const trips = (state.trips || []).map((item) => ({
-      ...item,
-      active: item.id === tripId && !item.archived,
-    }));
-
-    updateState({
-      activeTripId: tripId,
-      trips,
-      tripName: target.name,
-      budget: target.budget ?? state.budget,
-      tripCurrency: currencyOfTrip(target, state.tripCurrency),
-      customItinerary: target.itinerary || [],
-      tripDateRange: { start: target.startDate, end: target.endDate },
-    });
+    const selection = switchTrip(state, tripId);
+    if (selection) updateState(selection);
   };
 
   async function handlePull(mode: 'manual' | 'auto' = 'manual') {

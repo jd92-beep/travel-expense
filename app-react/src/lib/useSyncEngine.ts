@@ -1,3 +1,4 @@
+import { switchTrip } from '../../../contracts/trip-selection';
 import { mergeAccountingSnapshots } from '../../../contracts/ledger-people';
 import { mergeMirrorRows } from '../../../contracts/ledger-mirror';
 import { DEFAULT_STATE, MAX_SYNC_RETRY_ATTEMPTS } from './constants';
@@ -395,6 +396,10 @@ export function useSyncEngine(
                 ? settings.activeTripId
                 : undefined;
               const activeTripId = settingsActiveTripId ?? finalState.activeTripId;
+              if (settingsActiveTripId && settingsActiveTripId !== finalState.activeTripId) {
+                const selected = switchTrip({ ...finalState, trips: mergedTrips }, settingsActiveTripId);
+                if (selected) finalState = { ...finalState, ...selected };
+              }
               const validScope = !settings.activeTripId || !!settingsActiveTripId;
               finalState = {
                 ...finalState,
@@ -410,7 +415,7 @@ export function useSyncEngine(
                 shareRatios: validScope ? settings.shareRatios ?? finalState.shareRatios : finalState.shareRatios,
                 itineraryOverrides: {
                   ...(finalState.itineraryOverrides || {}),
-                  ...(settings.itineraryOverrides || {}),
+                  ...(validScope ? settings.itineraryOverrides : {}),
                 },
                 statsIncludeTransportLodging: settings.statsIncludeTransportLodging ?? finalState.statsIncludeTransportLodging,
                 top10IncludeBigItems: settings.top10IncludeBigItems ?? finalState.top10IncludeBigItems,

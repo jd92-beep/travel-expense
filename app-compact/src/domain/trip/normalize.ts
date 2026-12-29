@@ -1,5 +1,5 @@
 import { currencyOfTrip } from '../../../../contracts/trip-currency';
-import { peopleForSwitch } from '../../../../contracts/ledger-people';
+export { switchTrip } from '../../../../contracts/trip-selection';
 import { receiptSnapshot } from '../../../../contracts/ledger-currency';
 import { packingSuggestions, dayQuestions } from '../../lib/journeyActivities';
 import { APP_SCHEMA_VERSION, DEFAULT_STATE, ITINERARY, normalizeThemePreference } from '../../lib/constants';
@@ -270,22 +270,6 @@ export function activeTrip(state: AppState): TripProfile {
     // Last resort: prefer the active/selected trip even if archived, else first — never undefined.
     || trips.find((trip) => trip.id === state.activeTripId)
     || trips[0];
-}
-
-export function switchTrip(state: AppState, tripId: string): Partial<AppState> | null {
-  const target = state.trips?.find((t) => t.id === tripId && !t.archived);
-  if (!target) return null;
-  return {
-    activeTripId: tripId,
-    trips: (state.trips || []).map((item) => ({ ...item, active: item.id === tripId && !item.archived })),
-    tripName: target.name,
-    // 冇 budget 嘅旅程唔可以靜靜雞繼承上一個旅程嘅預算（Home 會顯示成總預算）。
-    budget: Number.isFinite(Number(target.budget)) ? Number(target.budget) : 0,
-    tripCurrency: currencyOfTrip(target, state.tripCurrency),
-    customItinerary: target.itinerary || [],
-    tripDateRange: { start: target.startDate, end: target.endDate },
-    ...peopleForSwitch(state, tripId),
-  };
 }
 
 export function scopedReceiptsForTrip(state: AppState, trip: TripProfile = activeTrip(state)): Receipt[] {

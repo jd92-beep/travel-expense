@@ -22,5 +22,7 @@ test('unreachable Supabase releases the reconnect screen after session refresh f
   // exit state within the original deadline, then verify the spinner is gone.
   await expect(page.getByLabel('Travel Expense Supabase login')).toBeVisible({ timeout: 10_000 });
   await expect(page.getByLabel('Supabase reconnect')).toBeHidden();
-  await expect(page.locator('.lock-error')).toContainText(/fetch|network/i);
+  await expect(page.locator('.lock-error')).toContainText(/網絡/);
 });
+
+require('../../scripts/account-entry-smoke.cjs').accountEntry(test, expect, 'http://localhost:8902/travel-expense/react/');

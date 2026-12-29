@@ -125,8 +125,8 @@ test('Supabase magic-link redirect uses a clean app root without route hash', as
   });
 
   await page.goto(`${APP_URL}#settings`);
-  await page.getByRole('button', { name: 'Email連結' }).click();
-  await expect(page.getByText('無密碼連結登入 ✉️')).toBeVisible();
+  await page.getByRole('button', { name: '電郵連結' }).click();
+  await expect(page.getByRole('heading', { name: '電郵連結登入' })).toBeVisible();
   await page.getByPlaceholder('you@example.com').fill('redirect-smoke@example.com');
   await page.getByRole('button', { name: /寄出登入連結/ }).click();
 
@@ -144,6 +144,7 @@ test('Supabase clear-device sign out removes scoped local snapshots', async ({ p
   const expiresAt = Math.floor(Date.now() / 1000) + 3600;
   const accessToken = `eyJhbGciOiJub25lIn0.${Buffer.from(JSON.stringify({ sub: userId, aud: 'authenticated', role: 'authenticated', exp: expiresAt })).toString('base64url')}.signature`;
   let signalLogoutStarted;
+  let logoutScope;
   const logoutStarted = new Promise((resolve) => {
     signalLogoutStarted = resolve;
   });
@@ -155,6 +156,7 @@ test('Supabase clear-device sign out removes scoped local snapshots', async ({ p
   await page.route('https://test-travel-expense.supabase.co/auth/v1/**', async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith('/logout')) {
+      logoutScope = url.searchParams.get('scope');
       signalLogoutStarted();
       await logoutMayFinish;
       await route.fulfill({ status: 204 });
@@ -220,6 +222,7 @@ test('Supabase clear-device sign out removes scoped local snapshots', async ({ p
   await expect(page.getByText(/雲端 Supabase \/ Notion 資料不會刪除/)).toBeVisible();
   const confirmClear = page.getByRole('button', { name: '確認清除並登出' }).click();
   await logoutStarted;
+  expect(logoutScope).toBe('local');
   await page.evaluate(() => {
     window.location.hash = '#history';
     window.dispatchEvent(new HashChangeEvent('hashchange'));
@@ -227,7 +230,7 @@ test('Supabase clear-device sign out removes scoped local snapshots', async ({ p
   await page.waitForFunction(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   releaseLogout();
   await confirmClear;
-  await expect(page.getByText('密碼登入 🔑')).toBeVisible();
+  await expect(page.getByRole('heading', { name: '旅程雲端登入' })).toBeVisible();
 
   const remaining = await page.evaluate(async ({ scopedStorageKey, scopedIndexedKey }) => {
     const localValue = localStorage.getItem(scopedStorageKey);

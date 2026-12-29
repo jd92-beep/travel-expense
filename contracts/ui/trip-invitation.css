@@ -1,0 +1,33 @@
+.invitation-note {
+  display: flex; gap: 12px; align-items: center; justify-content: space-between;
+  padding: 8px 12px; border-radius: 12px; font-size: .875rem; line-height: 1.5;
+  color: var(--theme-text, #183a47); background: var(--theme-surface, #edf4f4);
+  border: 1px solid var(--theme-border, #bbccce);
+}
+.invitation-note button {
+  flex-shrink: 0; min-height: 44px; padding: 0 4px;
+  color: inherit; background: none; border: 0; text-decoration: underline; text-underline-offset: .2em;
+}
+dialog.trip-invitation {
+  position: fixed; inset: 0; margin: auto; padding: 0; width: min(400px, calc(100% - 28px));
+  max-height: calc(100dvh - 52px); overflow-y: auto; overscroll-behavior: contain;
+  border: 1px solid var(--theme-border, #bbccce); border-radius: 22px;
+  color: var(--theme-text, #183a47); background: var(--theme-surface, #fffcf8);
+  box-shadow: 0 16px 70px #0d223455;
+}
+dialog.trip-invitation::backdrop { background: rgb(7 23 32 / .58); }
+.trip-invitation .invitation-body { display: grid; gap: 14px; padding: clamp(18px, 5vw, 26px); line-height: 1.5; }
+.trip-invitation h2, .trip-invitation p { color: inherit; margin: 0; overflow-wrap: anywhere; }
+.trip-invitation .invitation-brand { font-weight: 750; font-size: .875rem; }
+.trip-invitation h2 { font-size: 1.375rem; }
+.trip-invitation strong { display: block; margin-block: 8px; font-size: 1.0625rem; overflow-wrap: anywhere; }
+.trip-invitation .invitation-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.invitation-actions button {
+  min-height: 48px; min-width: 95px; flex: 1; cursor: pointer;
+  border-radius: 12px; border: 1px solid currentColor; background: none; padding: 10px;
+  color: inherit; font-size: .9375rem; font-weight: 700;
+}
+.invitation-actions .invite-action { background: #0a5664; border-color: #0a5664; color: white; }
+.invitation-actions button:focus-visible, .invitation-note button:focus-visible {
+  outline: 2px solid var(--theme-text, #183a47); outline-offset: 2px;
+}

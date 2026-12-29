@@ -1,3 +1,5 @@
+import { PasswordUpdate } from '../../../../contracts/ui/PasswordUpdate';
+import { Eye as ShowPassword, EyeOff as HidePassword } from 'lucide-react';
 import { AlertTriangle, KeyRound, LogOut, Trash2, UserMinus } from 'lucide-react';
 import { useState } from 'react';
 import { AccordionCard } from '../../components/AccordionCard';
@@ -13,26 +15,10 @@ import { type SettingsContext } from './shared';
 
 export function AccountSection({ ctx, updatePassword, onSignOut, onSignOutClick, onClearDeviceData, onReset, deleteUserAccount }: { ctx: SettingsContext; updatePassword?: (password: string) => Promise<void>; onSignOut?: () => Promise<void> | void; onSignOutClick: () => Promise<void>; onClearDeviceData?: () => Promise<void> | void; onReset: () => void; deleteUserAccount: () => Promise<void> }) {
   const { state, busy, setBusy, setStatus, cloudSyncAvailable, userEmail } = ctx;
-  const [newPasswordInput, setNewPasswordInput] = useState('');
   const [showClearDeviceConfirm, setShowClearDeviceConfirm] = useState(false);
   const [deleteConfirmEmailInput, setDeleteConfirmEmailInput] = useState('');
   const [showDeleteAccountConfirm, setShowDeleteAccountConfirm] = useState(false);
   const [deleteAccountError, setDeleteAccountError] = useState('');
-
-  const handleUpdatePassword = async () => {
-    if (!updatePassword || newPasswordInput.length < 6) return;
-    setBusy('設定密碼');
-    setStatus('');
-    try {
-      await updatePassword(newPasswordInput);
-      setStatus('已設定密碼，新裝置亦可使用。');
-      setNewPasswordInput('');
-    } catch (err) {
-      setStatus(`設定密碼失敗：${redactedError(err)}`);
-    } finally {
-      setBusy('');
-    }
-  };
 
   const handleClearDeviceAndSignOut = async () => {
     if (!onClearDeviceData || !onSignOut) return;
@@ -112,13 +98,14 @@ export function AccountSection({ ctx, updatePassword, onSignOut, onSignOutClick,
             <div className="settings-account-actions">
               {onSignOut && (
                 <button className="secondary" type="button" disabled={!!busy} onClick={() => {
-                  if (window.confirm('確定要登出帳號？')) void onSignOutClick();
+                  if (window.confirm('確定喺呢部裝置登出？其他裝置唔會受影響。')) void onSignOutClick();
                 }} aria-label="登出 Supabase">
                   <LogOut size={18} /> 登出
                 </button>
               )}
             </div>
           </GlassCard>
+          <PasswordUpdate update={updatePassword} busy={!!busy} setBusy={setBusy} icons={{ Eye: ShowPassword, EyeOff: HidePassword }} />
           <div style={{ marginTop: '0.75rem', paddingTop: '0.75rem', borderTop: '1px dashed rgba(0,0,0,.12)' }}>
             <p className="muted" style={{ margin: '0 0 0.4rem' }}>不可逆操作</p>
             <div className="settings-account-actions">
@@ -133,25 +120,6 @@ export function AccountSection({ ctx, updatePassword, onSignOut, onSignOutClick,
                 </button>
               )}
             </div>
-          </div>
-          <div className="settings-password-panel">
-            <label>
-              <span>新密碼</span>
-              <input
-                type="password"
-                value={newPasswordInput}
-                onChange={(e) => setNewPasswordInput(e.target.value)}
-                placeholder="最少 6 位"
-              />
-            </label>
-            <button
-              className="primary"
-              type="button"
-              disabled={!!busy || newPasswordInput.length < 6}
-              onClick={() => void handleUpdatePassword()}
-            >
-              儲存密碼
-            </button>
           </div>
         </div>
       </AccordionCard>

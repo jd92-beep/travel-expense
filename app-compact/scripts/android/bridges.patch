@@ -1,7 +1,7 @@
 --- a/src/App.tsx
 +++ b/src/App.tsx
 @@ -17,7 +17,7 @@
- import { isBoss } from './lib/constants';
+ import { DEFAULT_STATE, isBoss } from './lib/constants';
  import { AuthGate } from './security/AuthGate';
  import { appRatePatchFromSnapshot, fetchLiveCurrencySnapshot, loadCurrencySnapshot, usableSnapshot, type CurrencySnapshot } from './lib/currency';
 -import { acceptSupabaseTripInvite, createSupabaseTripInvite, hasSupabaseSession, useSupabaseAuth } from './lib/supabase';
@@ -9,7 +9,7 @@
  import { SupabaseGate } from './security/SupabaseGate';
  import { clearIndexedState } from './storage/indexedDb';
  import type { WelcomeGuideResult } from './components/WelcomeGuidePopup';
-@@ -608,6 +608,64 @@
+@@ -608,6 +608,66 @@
      if (next === 'timeline' && canReturnToItinerary) returnToItinerary();
      else changeTab(next);
    };
@@ -20,6 +20,8 @@
 +  const unsaved = useRef(false);
 +  unsaved.current = saveProblem === 'failed';
 +  nativeBack.current = () => {
++    const invitation = document.querySelector<HTMLDialogElement>('dialog.trip-invitation[open]');
++    if (invitation) { invitation.dispatchEvent(new Event('cancel', { cancelable: true })); return true; }
 +    const sheets = Array.from(document.querySelectorAll<HTMLElement>('.modal-backdrop, .planner-tools-backdrop'))
 +      .filter(node => node.getClientRects().length > 0);
 +    const top = sheets[sheets.length - 1];
@@ -155,7 +157,7 @@
      },
    });
 @@ -795,6 +845,42 @@
-     };
+     );
    }, [supabase]);
 
 +  useEffect(() => {
@@ -194,13 +196,13 @@
 +    };
 +  }, [supabase]);
 +
-   const sendMagicLink = useCallback(async (email: string) => {
+   const clearAuthError = useCallback(() => setError(''), []);
+   const sendMagicLink = useCallback(async (email: string, shouldCreateUser = true) => {
      if (!supabase) throw new Error('Supabase is not configured');
-     const cleaned = email.trim().toLowerCase();
 @@ -802,7 +888,7 @@
        email: cleaned,
        options: {
-         shouldCreateUser: true,
+         shouldCreateUser,
 -        emailRedirectTo: publicOrigin(),
 +        emailRedirectTo: authRedirectUrl(),
        },

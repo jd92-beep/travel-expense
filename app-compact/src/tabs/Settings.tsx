@@ -13,7 +13,7 @@ import { getPersons } from '../lib/domain';
 import { enqueueChange } from '../lib/changeJournal';
 import { canUseNotionMirror, notionMirrorGuardMessage } from '../lib/notionAccess';
 import type { AppState, SyncEngineState, TripDraft, TripProfile } from '../lib/types';
-import { useSupabaseAuth } from '../lib/supabase';
+import type { useSupabaseAuth } from '../lib/supabase';
 import { GlassCard, StatusPill, Toast } from '../components/ui';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../components/ui/tooltip';
 import { useModalOpenClass } from '../lib/useModalOpenClass';
@@ -39,6 +39,7 @@ import { DiagnosticsPanels } from './settings/DiagnosticsPanels';
 import { useStressTools } from './settings/useStressTools';
 
 export function Settings({
+  supabaseAuth,
   initialSection, onSectionOpened,
   state,
   setState,
@@ -60,6 +61,7 @@ export function Settings({
   onReopenGuide,
   onOpenPlannerView,
 }: {
+  supabaseAuth: Pick<ReturnType<typeof useSupabaseAuth>, 'session' | 'deleteUserAccount'>;
   state: AppState;
   setState: Dispatch<SetStateAction<AppState>>;
   updateState: (patch: Partial<AppState>) => void;
@@ -81,7 +83,6 @@ export function Settings({
   onReopenGuide?: () => void;
   onOpenPlannerView?: (view: PlannerView) => void;
 }) {
-  const supabaseAuth = useSupabaseAuth();
   // Memoized on the slices they actually read so the sections' doctor/audit/settlement memos
   // hold across unrelated re-renders (typing in a form no longer recomputes everything).
   const persons = useMemo(() => getPersons(state), [state.persons]);

@@ -1,3 +1,5 @@
+import { TripInvitation, useInviteInbox } from '../../contracts/ui/TripInvitation';
+import { switchTrip } from '../../contracts/trip-selection';
 import { currencyOfTrip } from '../../contracts/trip-currency';
 import { clearAccountAiData, prepareGoogleAiSession } from './lib/credentialBroker';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
@@ -27,7 +29,6 @@ import { acceptSupabaseTripInvite, createSupabaseTripInvite, hasSupabaseSession,
 import { SupabaseGate } from './security/SupabaseGate';
 import { WelcomeGuidePopup, type WelcomeGuideResult } from './components/WelcomeGuidePopup';
 import { upsertSupabaseTrip } from './lib/supabase';
-import { createTripProfile } from './domain/trip/normalize';
 import { clearDeviceTrust } from './security/deviceTrust';
 import { TripThemeProvider } from './theme/tripTheme';
 
@@ -57,32 +58,28 @@ function fetchBootCurrencySnapshot(): Promise<CurrencySnapshot> {
   return bootCurrencyPromise;
 }
 
-function storedSupabaseSession(): Session | null {
-  try {
-    const raw = localStorage.getItem('travel-expense:supabase-auth:v1');
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    return parsed?.user?.id && parsed?.access_token ? parsed as Session : null;
-  } catch {
-    return null;
-  }
-}
-
 export function App() {
   const supabaseAuth = useSupabaseAuth();
-  const localSupabaseSession = storedSupabaseSession();
-  // The stored session is only a first-paint hint while supabase-js resolves it.
-  // Once auth settles, a null session means its refresh token is no longer valid.
-  const effectiveSupabaseSession = supabaseAuth.session || (supabaseAuth.loading ? localSupabaseSession : null);
+  const inbox = useInviteInbox(supabaseAuth.configured, supabaseAuth.session?.user?.id);
+  useEffect(() => {
+    if (supabaseAuth.configured && !supabaseAuth.loading && !supabaseAuth.session) clearCredentialSession();
+  }, [supabaseAuth.configured, supabaseAuth.loading, supabaseAuth.session]);
+  // Don't mount a ledger, sync engine, background services or editors behind
+  // the sign-in screen. Only an SDK-confirmed account owns a configured app.
+  if (supabaseAuth.configured && (supabaseAuth.loading || !hasSupabaseSession(supabaseAuth.session))) {
+    const gate = <SupabaseGate auth={supabaseAuth} invitation={inbox.notice}>{null}</SupabaseGate>;
+    return gate;
+  }
+  const effectiveSupabaseSession = supabaseAuth.session;
   const storageScope = hasSupabaseSession(effectiveSupabaseSession) ? `supabase:${effectiveSupabaseSession.user.id}` : 'local';
-  // A change of owner must discard open editors, previews and async callbacks.
-  // Normal refreshes keep the same key and never interrupt an edit.
-  return <AccountApp key={storageScope} storageScope={storageScope} supabaseAuth={supabaseAuth} effectiveSupabaseSession={effectiveSupabaseSession} />;
+  return <AccountApp key={storageScope} storageScope={storageScope} supabaseAuth={supabaseAuth}
+    inbox={inbox} effectiveSupabaseSession={effectiveSupabaseSession} />;
 }
 
-function AccountApp({ storageScope, supabaseAuth, effectiveSupabaseSession }: {
+function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSession }: {
   storageScope: string;
   supabaseAuth: ReturnType<typeof useSupabaseAuth>;
+  inbox: ReturnType<typeof useInviteInbox>;
   effectiveSupabaseSession: Session | null;
 }) {
   const isCloudSyncActive = hasSupabaseSession(effectiveSupabaseSession);
@@ -97,7 +94,6 @@ function AccountApp({ storageScope, supabaseAuth, effectiveSupabaseSession }: {
   const [globalOcrBusy, setGlobalOcrBusy] = useState('');
   const [batch, setBatch] = useState<Array<Receipt & { selected?: boolean }>>([]);
   const [skippedGuide, setSkippedGuide] = useState(false);
-  const [acceptedInviteToken, setAcceptedInviteToken] = useState('');
 
   const handleSaveGuideTrip = async (result: WelcomeGuideResult | TripProfile) => {
     const guide = 'trip' in result
@@ -158,28 +154,14 @@ function AccountApp({ storageScope, supabaseAuth, effectiveSupabaseSession }: {
     }
   };
 
-  const handleSkipGuide = async () => {
-    const today = new Date().toISOString().slice(0, 10);
-    const d = new Date();
-    d.setDate(d.getDate() + 5);
-    const end = d.toISOString().slice(0, 10);
-    const placeholderTrip = createTripProfile({
-      name: '我嘅新旅程 📓',
-      destinationSummary: '日本',
-      startDate: today,
-      endDate: end,
-      budget: 50000,
-      currency: 'JPY',
-    });
-    setSkippedGuide(true);
-    await handleSaveGuideTrip(placeholderTrip);
-  };
+  // Skipping the guide must never silently create a sample trip in the cloud.
+  const handleSkipGuide = () => setSkippedGuide(true);
 
   const showGuide =
     hasSupabaseSession(effectiveSupabaseSession) &&
     !isBoss(userEmail) &&
     (state.trips || []).length === 0 &&
-    !isHydratingScope &&
+    inbox.ready && !inbox.pending && !isHydratingScope &&
     !skippedGuide;
 
   const syncEngine = useSyncEngine(state, setState, effectiveSupabaseSession);
@@ -195,31 +177,12 @@ function AccountApp({ storageScope, supabaseAuth, effectiveSupabaseSession }: {
   const safeTab = safeTabId(tab);
   const clearSupabaseDeviceData = async () => {
     const scope = hasSupabaseSession(effectiveSupabaseSession) ? `supabase:${effectiveSupabaseSession.user.id}` : storageScope;
+    inbox.dismiss();
     if (effectiveSupabaseSession) clearAccountAiData(effectiveSupabaseSession);
     await clearPersistedScope(scope);
     clearCredentialSession();
     await clearDeviceTrust();
   };
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const rawHash = window.location.hash.slice(1);
-    if (!rawHash.startsWith('accept-invite')) return;
-    const query = rawHash.includes('?') ? rawHash.slice(rawHash.indexOf('?') + 1) : '';
-    const token = new URLSearchParams(query).get('token')?.trim();
-    if (!token || token === acceptedInviteToken || !hasSupabaseSession(effectiveSupabaseSession)) return;
-    setAcceptedInviteToken(token);
-    acceptSupabaseTripInvite(effectiveSupabaseSession, token)
-      .then(async () => {
-        window.history.replaceState(null, '', '#settings');
-        setTab('settings');
-        await pull();
-      })
-      .catch((inviteError) => {
-        console.error('[TripInvite] accept failed:', inviteError);
-        updateState({ syncError: inviteError instanceof Error ? inviteError.message : 'Trip invite accept failed' });
-      });
-  }, [acceptedInviteToken, effectiveSupabaseSession, pull, updateState]);
 
   useEffect(() => {
     const onHash = () => {
@@ -379,6 +342,15 @@ function AccountApp({ storageScope, supabaseAuth, effectiveSupabaseSession }: {
   const appContent = (
     <TripThemeProvider state={state}>
       <HyperframeBackground />
+      {inbox.pending && hasSupabaseSession(supabaseAuth.session) && (
+        <TripInvitation key={inbox.pending.key} inbox={inbox} email={userEmail || undefined} trips={state.trips}
+          editing={showGuide || editing !== undefined || batch.length > 0 || !!globalOcrBusy}
+          accept={token => acceptSupabaseTripInvite(supabaseAuth.session!, token)} pull={pull}
+          open={id => {
+            const patch = switchTrip(state, id);
+            if (patch) { updateState(patch); changeTab('dashboard'); }
+          }} />
+      )}
       {showGuide && (
         <WelcomeGuidePopup
           state={state}
@@ -436,7 +408,7 @@ function AccountApp({ storageScope, supabaseAuth, effectiveSupabaseSession }: {
                 )}
                 {safeTab === 'weather' && <Weather state={state} />}
                 {safeTab === 'stats' && <Stats state={state} onRecord={upsertReceipt} updateState={updateState} />}
-                {safeTab === 'settings' && <Settings state={state} setState={setState} updateState={updateState} onReset={resetLocal} syncState={syncEngine.engineState} onPull={syncEngine.pull} onPush={syncEngine.push} onPushSettings={syncEngine.pushSettings} cloudSyncAvailable={isCloudSyncActive} storageScope={storageScope} changeTab={changeTab} updatePassword={supabaseAuth.updatePassword} userEmail={userEmail} onSignOut={supabaseAuth.signOut} onClearDeviceData={clearSupabaseDeviceData} />}
+                {safeTab === 'settings' && <Settings supabaseAuth={supabaseAuth} state={state} setState={setState} updateState={updateState} onReset={resetLocal} syncState={syncEngine.engineState} onPull={syncEngine.pull} onPush={syncEngine.push} onPushSettings={syncEngine.pushSettings} cloudSyncAvailable={isCloudSyncActive} storageScope={storageScope} changeTab={changeTab} updatePassword={supabaseAuth.updatePassword} userEmail={userEmail} onSignOut={supabaseAuth.signOut} onClearDeviceData={clearSupabaseDeviceData} />}
               </div>
             ) : (
               <AnimatePresence mode="wait" initial={false}>
@@ -487,7 +459,7 @@ function AccountApp({ storageScope, supabaseAuth, effectiveSupabaseSession }: {
                   )}
                   {safeTab === 'weather' && <Weather state={state} />}
                   {safeTab === 'stats' && <Stats state={state} onRecord={upsertReceipt} updateState={updateState} />}
-                 {safeTab === 'settings' && <Settings state={state} setState={setState} updateState={updateState} onReset={resetLocal} syncState={syncEngine.engineState} onPull={syncEngine.pull} onPush={syncEngine.push} onPushSettings={syncEngine.pushSettings} cloudSyncAvailable={isCloudSyncActive} storageScope={storageScope} changeTab={changeTab} updatePassword={supabaseAuth.updatePassword} userEmail={userEmail} onSignOut={supabaseAuth.signOut} onClearDeviceData={clearSupabaseDeviceData} />}
+                 {safeTab === 'settings' && <Settings supabaseAuth={supabaseAuth} state={state} setState={setState} updateState={updateState} onReset={resetLocal} syncState={syncEngine.engineState} onPull={syncEngine.pull} onPush={syncEngine.push} onPushSettings={syncEngine.pushSettings} cloudSyncAvailable={isCloudSyncActive} storageScope={storageScope} changeTab={changeTab} updatePassword={supabaseAuth.updatePassword} userEmail={userEmail} onSignOut={supabaseAuth.signOut} onClearDeviceData={clearSupabaseDeviceData} />}
                 </motion.div>
               </AnimatePresence>
             )}
@@ -564,7 +536,7 @@ function AccountApp({ storageScope, supabaseAuth, effectiveSupabaseSession }: {
 
   if (isHydratingScope) return <LoadingState label="載入帳號資料" />;
   if (supabaseAuth.configured) {
-    return <SupabaseGate auth={supabaseAuth}>{appContent}</SupabaseGate>;
+    return appContent;
   }
 
   return (

@@ -72,7 +72,7 @@ test('unreachable Supabase releases the reconnect screen after session refresh f
 
   await expect(page.getByLabel('Travel Expense Supabase login')).toBeVisible({ timeout: 10_000 });
   await expect(page.getByLabel('Supabase reconnect')).toBeHidden();
-  await expect(page.locator('.lock-error')).toContainText(/fetch|network/i);
+  await expect(page.locator('.lock-error')).toContainText(/網絡/);
 });
 
 test('mail tabs stay put and do not copy a sign-in password to registration', async ({page}) => {
@@ -86,12 +86,12 @@ test('mail tabs stay put and do not copy a sign-in password to registration', as
     const y = (await tabs.boundingBox()).y;
     await gate.getByLabel('Email',{exact:true}).fill('example@example.invalid');
     await gate.getByLabel('密碼',{exact:true}).fill('synthetic-draft');
-    for (const mode of ['註冊','Email','密碼']) {
+    for (const mode of ['註冊','電郵連結','密碼']) {
       await tabs.getByRole('button',{name:mode,exact:true}).click();
       await expect(tabs.getByRole('button',{name:mode,exact:true})).toHaveAttribute('aria-pressed','true');
       expect(Math.abs((await tabs.boundingBox()).y - y)).toBeLessThan(2);
       await expect(gate.getByLabel('Email',{exact:true})).toHaveValue('example@example.invalid');
-      if (mode !== 'Email') await expect(gate.getByLabel('密碼',{exact:true})).toHaveValue('');
+      if (mode !== '電郵連結') await expect(gate.getByLabel('密碼',{exact:true})).toHaveValue('');
     }
   }
 });
@@ -204,7 +204,7 @@ for (const [mode, elapsed] of [['signup', 27], ['magiclink', 49]]) {
     await page.clock.install({ time: new Date('2026-11-01T12:00:00Z') });
     await page.goto(APP_ORIGIN + '/travel-expense/compact/');
     const gate = page.getByLabel('Travel Expense Supabase login');
-    await gate.getByRole('button', { name: mode === 'signup' ? '註冊' : 'Email', exact: true }).click();
+    await gate.getByRole('button', { name: mode === 'signup' ? '註冊' : '電郵連結', exact: true }).click();
     await gate.getByLabel('Email', { exact: true }).fill(address);
     const action = mode === 'signup' ? 'resend' : 'otp';
     let send;
@@ -308,3 +308,58 @@ for (const [location, callback] of [
     expect(requests[0].get('redirect_to')).toBe(new URL(redirect).toString());
   });
 }
+
+require('../../scripts/account-entry-smoke.cjs').accountEntry(test, expect, APP_ORIGIN + '/travel-expense/compact/');
+
+test('Supabase entry keeps login controls readable across every travel theme', async ({ page }, info) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.route('**/*', route => new URL(route.request().url()).origin === APP_ORIGIN ? route.continue() : route.abort());
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(APP_ORIGIN + '/travel-expense/compact/');
+  const panel = page.getByLabel('Travel Expense Supabase login');
+  await panel.getByLabel('Email', { exact: true }).fill('example@example.invalid');
+  await panel.getByLabel('密碼', { exact: true }).fill('fixture');
+  const picker = panel.locator('.entry-theme-trigger');
+  await picker.click();
+  const themes = await panel.locator('.entry-theme-chip .entry-theme-name').allInnerTexts();
+  expect(themes.length).toBeGreaterThanOrEqual(27);
+  const failures = [];
+  for (const [index, theme] of themes.entries()) {
+    if (index) await picker.click();
+    await panel.locator('.entry-theme-chip').nth(index).click();
+    await expect(panel.locator('figcaption')).toHaveText(theme);
+    const report = await panel.evaluate(root => {
+      // Composite the computed CSS paints, including color-mix and alpha, onto
+      // the actual field and card beneath rather than comparing raw palette entries.
+      const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+      function light() {
+        const [r,g,b] = Array.from(ctx.getImageData(0,0,1,1).data).map(c => c / 255)
+          .map(c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4);
+        return .2126*r + .7152*g + .0722*b;
+      }
+      const results = [];
+      function measure(selector, pseudo) {
+        const el = root.querySelector(selector);
+        const layers = [];
+        for (let parent = el; parent; parent = parent.parentElement) layers.push(getComputedStyle(parent).backgroundColor);
+        const paint = color => { ctx.fillStyle = color; ctx.fillRect(0,0,1,1); };
+        paint('white');
+        layers.reverse().forEach(paint);
+        const paper = light();
+        paint(getComputedStyle(el,pseudo).color);
+        const ink = light(), contrast = (Math.max(paper,ink)+.05)/(Math.min(paper,ink)+.05);
+        if (contrast < 4.5) results.push([selector+(pseudo || ''), contrast.toFixed(2)]);
+      }
+      ['.compact-login-brand', '.compact-login-head p', '.compact-login-privacy', '.compact-login-divider',
+        '.compact-login-google', '.compact-login-tabs .is-active', '.compact-login-tabs button:not(.is-active)',
+        '.cloud-recover', '.cloud-login input', '.cloud-login label', '.compact-login-primary'].forEach(s => measure(s));
+      measure('.cloud-login input','::placeholder');
+      if (document.documentElement.scrollWidth > innerWidth || root.scrollWidth > root.clientWidth + 1) results.push(['overflow']);
+      return results;
+    });
+    if (report.length) failures.push([theme, report]);
+    if (index === 1 || index === themes.length - 1) await page.screenshot({ path: info.outputPath('login-'+index+'.png'), fullPage:true });
+  }
+  expect(failures).toEqual([]);
+});

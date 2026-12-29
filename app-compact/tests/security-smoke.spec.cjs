@@ -318,8 +318,8 @@ test('Supabase magic-link redirect uses a clean app root without route hash', as
   });
 
   await page.goto(`${APP_ORIGIN}/travel-expense/compact/#settings`);
-  await page.getByRole('button', { name: 'Email' }).click();
-  await expect(page.getByText('Email 連結登入')).toBeVisible();
+  await page.getByRole('button', { name: '電郵連結' }).click();
+  await expect(page.getByRole('heading', { name: '電郵連結登入' })).toBeVisible();
   await page.getByPlaceholder('you@example.com').fill('redirect-smoke@example.com');
   await page.getByRole('button', { name: /寄出登入連結/ }).click();
 
@@ -366,11 +366,13 @@ test('Supabase clear-device sign out removes scoped local snapshots', async ({ p
   const scopedStorageKey = `boss-japan-tracker:state:${scope}`;
   const scopedIndexedKey = `app-state:${scope}`;
   let logoutRequested = false;
+  let logoutScope;
   let releaseLogout;
   const delayedLogout = new Promise(resolve => { releaseLogout = resolve; });
 
   await page.route('https://test-travel-expense.supabase.co/auth/v1/**', async (route) => {
     if (new URL(route.request().url()).pathname.endsWith('/logout')) {
+      logoutScope = new URL(route.request().url()).searchParams.get('scope');
       logoutRequested = true;
       await delayedLogout;
     }
@@ -439,6 +441,7 @@ test('Supabase clear-device sign out removes scoped local snapshots', async ({ p
   // the pagehide flush nor the ensuing account transition may revive the cache.
   try {
     await expect.poll(() => logoutRequested).toBe(true);
+    expect(logoutScope).toBe('local');
     await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
     expect(await page.evaluate(key => localStorage.getItem(key), scopedStorageKey)).toBeNull();
   } finally {

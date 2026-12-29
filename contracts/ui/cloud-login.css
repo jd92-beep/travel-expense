@@ -1,0 +1,45 @@
+.compact-login-form.cloud-login .cloud-password {
+  display: grid; min-width: 0; gap: 7px;
+}
+.cloud-login .cloud-password-head {
+  display: flex; align-items: center; justify-content: space-between; gap: .75rem; min-height: 1.25rem;
+}
+.cloud-login .cloud-recover {
+  padding: 0 4px; margin: -11px 0; min-height: 44px; background: none; border: 0;
+  color: var(--theme-text, #143f50); font-size: .8125rem; font-weight: 700; cursor: pointer;
+  text-decoration: underline; text-underline-offset: .22em;
+}
+.cloud-login .entry-password { position: relative; min-width: 0; }
+.cloud-login .entry-password input { padding-inline-end: 50px; }
+.cloud-login .entry-password button {
+  display: grid; place-items: center; position: absolute; inset: 1px 1px 1px auto; padding: 0;
+  background: transparent; color: var(--theme-text, #143f50); border: 0; border-radius: 7px; width: 44px; min-height: 44px; cursor: pointer;
+}
+.cloud-login button:focus-visible,
+.cloud-login input:focus-visible { outline: 2px solid var(--theme-text, #143f50); outline-offset: 2px; }
+.cloud-login .cloud-note, .cloud-login .compact-login-message {
+  margin: 0; font-size: .875rem; line-height: 1.5; overflow-wrap: anywhere;
+}
+.cloud-login .cloud-note { color: var(--theme-text, #143f50); }
+.cloud-login .compact-login-message { font-weight: 700; }
+.cloud-login input, .cloud-login button { scroll-margin-block: 96px; }
+.compact-login-privacy svg { flex-shrink: 0; }
+@media (max-width: 375px) {
+  .compact-login-tabs > button svg { display: none; }
+  .compact-login-tabs > button { padding-inline: 2px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .compact-login-tabs button, .cloud-login input, .compact-login-primary, .compact-login-google { transition: none; }
+}
+
+.password-change.cloud-login {
+  display: grid; gap: 14px; min-width: 0; padding-block: 14px;
+}
+.password-change .cloud-password label { color: var(--theme-text, #1d3541); font-size: .875rem; }
+.password-change .entry-password input {
+  width: 100%; min-width: 0; min-height: 48px; padding: 10px 48px 10px 12px;
+  border: 1px solid var(--theme-border, #84949b); border-radius: 12px; font-size: 16px;
+  color: var(--theme-text, #1d3541); background: var(--theme-surface, white);
+}
+.password-change p { margin: 0; font-size: .875rem; line-height: 1.45; }
+.password-change button[type=submit] { min-height: 46px; }

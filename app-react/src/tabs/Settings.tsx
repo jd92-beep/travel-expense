@@ -1,3 +1,6 @@
+import { PasswordUpdate } from '../../../contracts/ui/PasswordUpdate';
+import { Eye as ShowPassword, EyeOff as HidePassword } from 'lucide-react';
+import { switchTrip } from '../../../contracts/trip-selection';
 import { BudgetFields } from '../../../contracts/ui/BudgetFields';
 import { amountEntry } from '../../../contracts/repayment';
 import { tripEditKey } from '../../../contracts/trip-currency';
@@ -50,7 +53,7 @@ import { canUseNotionMirror, configuredNotionDatabaseId, hasUserScopedNotionData
 import { receiptSourceTombstoneKey } from '../lib/syncMerge';
 import type { AppState, Person, Receipt, SyncEngineState, SyncQueueItem, TripDraft, TripInviteSummary, TripMemberRole, TripSharingInviteDraft, TripSharingState, TripProfile } from '../lib/types';
 import { clearCredentialSession, saveState, stripPortableBackupState } from '../lib/storage';
-import { createSupabaseTripInvite, inviteLinkForToken, removeSupabaseTripMember, revokeSupabaseTripInvite, updateSupabaseTripMemberRole, useSupabaseAuth } from '../lib/supabase';
+import { createSupabaseTripInvite, inviteLinkForToken, removeSupabaseTripMember, revokeSupabaseTripInvite, updateSupabaseTripMemberRole, type useSupabaseAuth } from '../lib/supabase';
 import { clearDeviceTrust } from '../security/deviceTrust';
 import { clearTrustedDevice } from '../security/trustedDevice';
 import { GlassCard, StatefulActionButton, StatusPill, Toast } from '../components/ui';
@@ -75,6 +78,7 @@ function syncConfidenceTone(syncState: SyncEngineState | undefined, cloudSyncAva
 }
 
 export function Settings({
+  supabaseAuth,
   state,
   setState,
   updateState,
@@ -91,6 +95,7 @@ export function Settings({
   onSignOut,
   onClearDeviceData,
 }: {
+  supabaseAuth: Pick<ReturnType<typeof useSupabaseAuth>, 'session' | 'deleteUserAccount'>;
   state: AppState;
   setState: Dispatch<SetStateAction<AppState>>;
   updateState: (patch: Partial<AppState>) => void;
@@ -107,7 +112,6 @@ export function Settings({
   onSignOut?: () => Promise<void> | void;
   onClearDeviceData?: () => Promise<void> | void;
 }) {
-  const supabaseAuth = useSupabaseAuth();
   const persons = getPersons(state);
   const currentTrip = activeTrip(state);
   const trips = state.trips?.length ? state.trips : [currentTrip];
@@ -134,7 +138,6 @@ export function Settings({
   const [personalNotionStatus, setPersonalNotionStatus] = useState<PersonalNotionStatus | null>(null);
   const [schemaDiag, setSchemaDiag] = useState<Array<{ name: string; type: string; mapped: string | null }> | null>(null);
   const [mappingDiag, setMappingDiag] = useState<ReactMappingDiagnostics | null>(null);
-  const [newPasswordInput, setNewPasswordInput] = useState('');
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showClearDeviceConfirm, setShowClearDeviceConfirm] = useState(false);
   const [deleteConfirmEmailInput, setDeleteConfirmEmailInput] = useState('');
@@ -157,21 +160,6 @@ export function Settings({
   const sharingMembers = tripSharing.members || [];
   const sharingInvites = tripSharing.invites || [];
   const sharingSession = supabaseAuth.session;
-
-  const handleUpdatePassword = async () => {
-    if (!updatePassword || newPasswordInput.length < 6) return;
-    setBusy('設定密碼');
-    setStatus('');
-    try {
-      await updatePassword(newPasswordInput);
-      setStatus('成功喺雲端為你嘅帳號設定密碼！以後喺新裝置可以直接用呢個密碼登入 🔑');
-      setNewPasswordInput('');
-    } catch (err) {
-      setStatus(`設定密碼失敗：${redactedError(err)}`);
-    } finally {
-      setBusy('');
-    }
-  };
 
   const handleSupabaseSignOut = async () => {
     if (!onSignOut) return;
@@ -788,17 +776,8 @@ export function Settings({
       setStatus('呢個旅程已封存；請先改回「進行中」並儲存，然後再切換為 active。');
       return;
     }
-    const selectedTrip = { ...trip, archived: false, active: true, updatedAt: Date.now() };
-    updateState({
-      ...peopleForSwitch(state, selectedTrip.id),
-      activeTripId: selectedTrip.id,
-      trips: trips.map((item) => item.id === selectedTrip.id ? selectedTrip : { ...item, active: false }),
-      tripName: selectedTrip.name,
-      tripDateRange: { start: selectedTrip.startDate, end: selectedTrip.endDate },
-      tripCurrency: currencyOfTrip(selectedTrip, state.tripCurrency),
-      budget: selectedTrip.budget ?? 0,
-      customItinerary: selectedTrip.itinerary,
-    });
+    const selection = switchTrip({ ...state, trips }, tripId);
+    if (selection) updateState(selection);
   }
 
   function applyTripDraft(draft: TripDraft) {
@@ -2067,43 +2046,7 @@ export function Settings({
               )}
             </div>
           </GlassCard>
-          <div style={{ display: 'grid', gap: '12px', maxWidth: '380px', marginTop: '12px' }}>
-            <label style={{ display: 'grid', gap: '4px', fontSize: '12px', fontWeight: 800, color: '#374151' }}>
-              設定新密碼 (最少 6 位)
-              <input
-                type="password"
-                value={newPasswordInput}
-                onChange={(e) => setNewPasswordInput(e.target.value)}
-                placeholder="請輸入新密碼"
-                style={{ width: '100%', padding: '9px 12px', border: '1px solid rgba(139, 115, 85, 0.22)', borderRadius: '8px', fontSize: '13px', outline: 'none', background: 'white' }}
-              />
-            </label>
-            <div className="action-row">
-              <button
-                className="primary"
-                type="button"
-                disabled={!!busy || newPasswordInput.length < 6}
-                onClick={() => void handleUpdatePassword()}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '6px',
-                  padding: '9px 16px',
-                  borderRadius: '10px',
-                  border: 0,
-                  background: !!busy || newPasswordInput.length < 6 ? '#9CA3AF' : 'linear-gradient(135deg, #CC2929, #E07B39)',
-                  color: 'white',
-                  fontSize: '13px',
-                  fontWeight: 900,
-                  cursor: !!busy || newPasswordInput.length < 6 ? 'default' : 'pointer',
-                  boxShadow: '0 4px 12px rgba(204, 41, 41, 0.15)',
-                }}
-              >
-                儲存雲端登入密碼 💾
-              </button>
-            </div>
-          </div>
+          <PasswordUpdate update={updatePassword} busy={!!busy} setBusy={setBusy} icons={{ Eye: ShowPassword, EyeOff: HidePassword }} />
         </AccordionCard>
       )}
 
