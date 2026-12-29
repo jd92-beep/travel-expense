@@ -33,3 +33,26 @@ dialog.account-exit button.exit-delete { background: #a22437; color: white; bord
 .exit-progress h1 { font-size: 1.375rem; }
 .exit-progress button { color: white; background: #105965; min-height: 48px; border-radius: 12px; border: 0; font-size: 1rem; cursor: pointer; }
 .exit-progress button + button { color: #143949; background: transparent; border: 1px solid currentColor; }
+
+dialog.ledger-reset .tf-actions { grid-auto-flow: row; row-gap: 6px; padding-top: 9px; }
+dialog.ledger-reset .tf-actions label.reset-ack {
+  display: grid; grid-column: 1 / -1; font-weight: 650; text-align: start; color: inherit;
+  grid-template-columns: 22px minmax(0, 1fr); align-items: center;
+  min-height: 48px; gap: 10px; cursor: pointer;
+}
+dialog.ledger-reset .reset-ack input[type="checkbox"] {
+  width: 21px; height: 21px; min-height: 0; margin: 0; padding: 0; cursor: pointer;
+  accent-color: var(--tf-accent, #105965);
+}
+dialog.ledger-reset .reset-ack input:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+@media (max-height: 380px) {
+  dialog.ledger-reset[open] { overflow-y: auto; }
+  dialog.ledger-reset .tf-body { min-height: 7rem; }
+}
+
+.exit-progress .reset-ack {
+  display: grid; grid-template-columns: 22px 1fr; gap: 10px; align-items: center;
+  min-height: 48px; line-height: 1.55; text-align: left; cursor: pointer;
+}
+.exit-progress .reset-ack input { width: 21px; height: 21px; margin: 0; min-height: 0; }
+.exit-progress button:disabled { opacity: .55; cursor: not-allowed; }

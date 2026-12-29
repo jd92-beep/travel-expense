@@ -82,6 +82,7 @@ export function createPersonalAiClient<TSession extends Session>(
   getSession: () => Promise<TSession | null>,
   brokerUrl: (state: BrokerTarget) => string,
   parseBrokerResponse: <T>(response: Response) => Promise<T>,
+  snapshotBlocked: (scope: string) => boolean,
 ) {
   async function currentAiSession() {
     const session = await getSession();
@@ -92,7 +93,7 @@ export function createPersonalAiClient<TSession extends Session>(
       const timeout = path === '/ai/postcard' ? 120_000 : path.endsWith('/json') ? 90_000 : 25_000;
       return boundedAi(s => personalPost<T>(state, path, session, body, s), timeout, 'AI');
     }
-    if (signal.aborted) throw new Error('AI 要求已取消。');
+    if (signal.aborted || snapshotBlocked('supabase:' + session.user.id)) throw new Error('AI 要求已取消。');
     const base = brokerUrl(state);
     if (new URL(base).protocol !== 'https:') throw new Error('個人 AI 需要 HTTPS。');
     const result = await fetch(base + path, { signal, method: 'POST', mode:'cors', redirect:'error', cache:'no-store', credentials:'omit',
@@ -104,7 +105,7 @@ export function createPersonalAiClient<TSession extends Session>(
     const revision = deviceRevisions.get(initial.prefix);
     return async () => {
       const now = aiSessionScope(await currentAiSession());
-      if (!now || initial.prefix !== now.prefix || initial.sessionId !== now.sessionId
+      if (snapshotBlocked('supabase:' + session.user.id) || !now || initial.prefix !== now.prefix || initial.sessionId !== now.sessionId
           || revision !== deviceRevisions.get(initial.prefix)) throw new Error('登入已變更，請再試。');
     };
   }

@@ -1,5 +1,5 @@
 import { useCaptureQueue } from '../../contracts/ui/useCaptureQueue';
-import { clearAccountSidecars, clearDeviceCopies } from '../../contracts/device-clearance';
+import { clearAccountSidecars, clearScopeSidecars, clearDeviceCopies, removeDeviceEntry } from '../../contracts/device-clearance';
 import { type ExitAction } from '../../contracts/account-exit';
 import { useAccountExit, type StartExit } from '../../contracts/ui/useAccountExit';
 import { TripInvitation, useInviteInbox } from '../../contracts/ui/TripInvitation';
@@ -19,7 +19,9 @@ import { hasCredentialBrokerSession } from './lib/credentialBroker';
 import { canUseNotionMirror } from './lib/notionAccess';
 import { useAppState } from './lib/useAppState';
 import { useSyncEngine } from './lib/useSyncEngine';
-import { clearCredentialSession, clearStoredState } from './lib/storage';
+import { DeviceResetGate, type BeginReset } from '../../contracts/ui/DeviceResetGate';
+import { clearCurrencyCache } from './lib/currency';
+import { clearCredentialSession, clearStoredState, clearStoredCredentials } from './lib/storage';
 import { clearIndexedState } from './storage/indexedDb';
 import type { Receipt, SyncQueueItem, TabId } from './lib/types';
 import { TAB_MANIFEST } from './lib/tabs';
@@ -85,11 +87,21 @@ export function App() {
   }
   const effectiveSupabaseSession = supabaseAuth.session;
   const storageScope = hasSupabaseSession(effectiveSupabaseSession) ? `supabase:${effectiveSupabaseSession.user.id}` : 'local';
-  return <AccountApp startExit={exit.start} key={storageScope} storageScope={storageScope} supabaseAuth={supabaseAuth}
-    inbox={inbox} effectiveSupabaseSession={effectiveSupabaseSession} />;
+  return <DeviceResetGate key={storageScope} scope={storageScope} clear={current => clearDeviceCopies([
+    () => clearStoredState(storageScope), () => clearIndexedState(storageScope, current),
+    () => clearStoredCredentials(), () => clearDeviceTrust(true), () => clearTrustedDevice(true, current),
+    () => clearCurrencyCache(true), () => removeDeviceEntry('boss-japan-tracker:theme:v1'),
+    () => effectiveSupabaseSession?.user.id
+      ? clearAccountSidecars(effectiveSupabaseSession.user.id, true) : clearScopeSidecars(storageScope),
+    () => effectiveSupabaseSession && clearAccountAiData(effectiveSupabaseSession),
+  ])}>
+    {beginReset => <AccountApp startExit={exit.start} beginReset={beginReset} storageScope={storageScope} supabaseAuth={supabaseAuth}
+      inbox={inbox} effectiveSupabaseSession={effectiveSupabaseSession} />}
+  </DeviceResetGate>;
 }
 
-function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSession, startExit }: {
+function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSession, startExit, beginReset }: {
+  beginReset: BeginReset;
   startExit: StartExit;
   storageScope: string;
   supabaseAuth: ReturnType<typeof useSupabaseAuth>;
@@ -99,7 +111,7 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
   const isCloudSyncActive = hasSupabaseSession(effectiveSupabaseSession);
   const userEmail = effectiveSupabaseSession?.user?.email || null;
   const cloudAccountId = effectiveSupabaseSession?.user?.id || '';
-  const { state, setState, updateState, upsertReceipt, appendReceipts, deleteReceipt, resolveReceipt, resetLocal, pausePersistence, isHydratingScope } = useAppState(isCloudSyncActive, storageScope, userEmail, cloudAccountId);
+  const { state, setState, updateState, upsertReceipt, appendReceipts, deleteReceipt, resolveReceipt, pausePersistence, isHydratingScope } = useAppState(isCloudSyncActive, storageScope, userEmail, cloudAccountId);
   useEffect(() => {
     const session = supabaseAuth.session;
     if (session?.provider_token) void prepareGoogleAiSession({credentialBrokerUrl:state.credentialBrokerUrl},session).catch(() => {});
@@ -320,7 +332,7 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
               )}
               {safeTab === 'weather' && <Weather state={state} />}
               {safeTab === 'stats' && <Stats state={state} onRecord={upsertReceipt} updateState={updateState} />}
-              {safeTab === 'settings' && <Settings onReopenGuide={reopenGuide} supabaseAuth={supabaseAuth} state={state} setState={setState} updateState={updateState} onReset={resetLocal} syncState={syncEngine.engineState} onPull={syncEngine.pull} onPush={syncEngine.push} onPushSettings={syncEngine.pushSettings} cloudSyncAvailable={isCloudSyncActive} storageScope={storageScope} changeTab={changeTab} updatePassword={supabaseAuth.updatePassword} userEmail={userEmail} onSignOut={supabaseAuth.signOut} onExit={exitAccount} />}
+              {safeTab === 'settings' && <Settings onReopenGuide={reopenGuide} supabaseAuth={supabaseAuth} state={state} setState={setState} updateState={updateState} onReset={() => beginReset(pausePersistence)} syncState={syncEngine.engineState} onPull={syncEngine.pull} onPush={syncEngine.push} onPushSettings={syncEngine.pushSettings} cloudSyncAvailable={isCloudSyncActive} storageScope={storageScope} changeTab={changeTab} updatePassword={supabaseAuth.updatePassword} userEmail={userEmail} onSignOut={supabaseAuth.signOut} onExit={exitAccount} />}
             </div>
           </Suspense>
           {editing !== undefined && (

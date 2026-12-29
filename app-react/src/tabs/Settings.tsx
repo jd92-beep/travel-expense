@@ -1,3 +1,4 @@
+import { ResetLedgerPreview } from '../../../contracts/ui/ResetLedgerPreview';
 import { clearTrust } from '../../../contracts/device-clearance';
 import { AccountActions } from '../../../contracts/ui/AccountActions';
 import type { ExitAction } from '../../../contracts/account-exit';
@@ -111,7 +112,7 @@ export function Settings({
   state: AppState;
   setState: Dispatch<SetStateAction<AppState>>;
   updateState: (change: SettingsUpdate) => void;
-  onReset: () => void;
+  onReset: () => Promise<void>;
   syncState?: SyncEngineState;
   onPull?: () => Promise<void>;
   onPush?: () => Promise<void>;
@@ -202,6 +203,7 @@ export function Settings({
   }, [state.notionDb]);
 
   const [clickCount, setClickCount] = useState(0);
+  const [showClearLocalPreview, setShowClearLocalPreview] = useState(false);
   const [showStressPanel, setShowStressPanel] = useState(() => localStorage.getItem('__stress_panel_unlocked') === 'true');
   const [stressLatency, setStressLatency] = useState(() => localStorage.getItem('__stress_latency') === 'true');
   const [stressFault, setStressFault] = useState(() => localStorage.getItem('__stress_fault') === 'true');
@@ -1197,18 +1199,11 @@ export function Settings({
           setStatus(cleared ? '已清除此裝置信任，下次開 app 會重新鎖定。' : '未能確認清除裝置信任。請重試，完成前唔好交畀其他人使用。');
           setBusy('');
         }}><ShieldCheck size={18} /> 清除裝置信任</button>
-          <button className="danger" type="button" disabled={!!busy} onClick={async () => {
-            if (!window.confirm('確定清除 React 本地紀錄？')) return;
-            setBusy('清除資料');
-            try {
-              await onReset();
-              setStatus('已清除 React 本地紀錄、broker session、裝置信任同快取。');
-            } catch (error) {
-              setStatus(`清除失敗：${redactedError(error)}`);
-            } finally {
-              setBusy('');
-            }
-          }}><RotateCcw size={18} /> 清除本地資料</button>
+          <button className="danger" type="button" disabled={!!busy} onClick={() => setShowClearLocalPreview(true)}>
+            <RotateCcw size={18} /> 清除本地資料
+          </button>
+          {showClearLocalPreview && <ResetLedgerPreview state={state} tripName={currentTrip.name || state.tripName}
+            scope={storageScope} email={userEmail} busy={!!busy} onDismiss={() => setShowClearLocalPreview(false)} confirm={onReset} />}
         </div>
         <div className="settings-backup-safety" aria-label="Backup safety scope">
           <span><ShieldCheck size={15} /> CSV / Backup JSON 只包含目前旅程，不會匯出其他旅程紀錄。</span>

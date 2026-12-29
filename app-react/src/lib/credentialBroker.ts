@@ -1,3 +1,4 @@
+import { snapshotBlocked } from '../../../contracts/device-clearance';
 import { readAiResponse } from '../../../contracts/ai-failure';
 import { createPersonalAiClient, type AiRequest, type TravelTask } from '../../../contracts/personal-ai';
 import { ALLOWED_CREDENTIAL_BROKER_URLS, DEFAULT_CREDENTIAL_BROKER_URL } from './constants';
@@ -128,6 +129,7 @@ async function brokerFetch<T>(
 export { aiSessionScope, clearAccountAiData, type AiProvider, type TravelTask } from '../../../contracts/personal-ai';
 export const {currentAiSession,personalTask,generateTripPostcard,prepareGoogleAiSession,hasPersonalKey,savePersonalKey,forgetPersonalKey} = createPersonalAiClient(
   async () => (await getSupabaseClient()?.auth.getSession())?.data.session ?? null, brokerUrl, response => readAiResponse(response, redactedError),
+  snapshotBlocked,
 );
 
 async function brokerNotionFetch<T>(

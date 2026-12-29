@@ -31,7 +31,8 @@ globalThis.fetch = async (url,options) => {
   assert.ok(!JSON.stringify(body).includes('local-fixture-secret')); uses++;
   return Response.json({data:{ok:true}});
 };
-const client = () => createPersonalAiClient(async()=>session,()=>'https://example.invalid',res=>res.json());
+const retired = new Set<string>();
+const client = () => createPersonalAiClient(async()=>session,()=>'https://example.invalid',res=>res.json(),scope=>retired.has(scope));
 const providers = ['google','openrouter','opencode','volcano','kimi','mimo'] as const;
 for (const [n,provider] of providers.entries()) {
   const owner = 'fixture-user-'+n;
@@ -64,7 +65,7 @@ console.log('Personal AI device properties passed for six providers: ciphertext-
 
 // A delayed session proof must not repopulate a cleared device or send a
 // queued document under the next login, even for the same Google account.
-for (const mode of ['erase', 'relogin', 'trip', 'forget', 'abort']) {
+for (const mode of ['erase', 'peer-reset', 'relogin', 'trip', 'forget', 'abort']) {
   const identity = sessionFor('delayed-fixture-' + mode);
   session = identity;
   const scope = aiSessionScope(identity)!;
@@ -89,6 +90,7 @@ for (const mode of ['erase', 'relogin', 'trip', 'forget', 'abort']) {
     id => id === identity.user.id && current, { signal: controller.signal });
   await arrived;
   if (mode === 'erase') clearAccountAiData(identity);
+  else if (mode === 'peer-reset') retired.add('supabase:' + identity.user.id);
   else if (mode === 'relogin') session = sessionFor(identity.user.id, 'oauth', 'second-login');
   else if (mode === 'forget') client().forgetPersonalKey(identity, 'google');
   else if (mode === 'abort') controller.abort();

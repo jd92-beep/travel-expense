@@ -102,19 +102,20 @@ export function writeIndexedSnapshot(state: object, scope?: string): Promise<voi
   return task;
 }
 
-async function clearIndexedStateUnqueued(scope?: string): Promise<void> {
+async function clearIndexedStateUnqueued(scope?: string, current?: () => boolean): Promise<void> {
   if (!('indexedDB' in window)) return;
   if (!window.indexedDB) throw new Error('IndexedDB unavailable');
   const db = await openDb();
   try {
+    if (current && !current()) throw new Error('Device reset changed');
     await runTx<void>(db, 'readwrite', (store) => store.delete(scopedSnapshotKey(scope)));
   } finally {
     db.close();
   }
 }
 
-export function clearIndexedState(scope?: string): Promise<void> {
-  const task = writeChain.then(() => clearIndexedStateUnqueued(scope));
+export function clearIndexedState(scope?: string, current?: () => boolean): Promise<void> {
+  const task = writeChain.then(() => clearIndexedStateUnqueued(scope, current));
   writeChain = task.catch(() => undefined);
   return task;
 }

@@ -1,9 +1,10 @@
+import { ResetLedgerPreview } from '../../../../contracts/ui/ResetLedgerPreview';
 import { clearTrust } from '../../../../contracts/device-clearance';
-import { AlertTriangle, Cloud, Copy, Download, KeyRound, RotateCcw, Server, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import { AlertTriangle, Cloud, Copy, Download, KeyRound, RotateCcw, Server, ShieldCheck, Upload } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { AccordionCard } from '../../components/AccordionCard';
 import type { Session } from '@supabase/supabase-js';
-import { activeTrip, migrateAppState, scopedReceiptsForTrip } from '../../domain/trip/normalize';
+import { activeTrip, migrateAppState } from '../../domain/trip/normalize';
 import {
   redactedError,
 } from '../../lib/credentialBroker';
@@ -22,7 +23,7 @@ import { applyBackup, BackupError, readBackupFile, stillTargets, type BackupImpo
 import { buildTripSharePreview, buildDiagnosticsPreview, formatMoney, type TripSharePreview, type DiagnosticsPreview } from './reports';
 import { ExportDownloads } from './ExportDownloads';
 
-export function DataSection({ ctx, session, syncState, storageScope, brokerReady, notionMirrorReady, onReset }: { ctx: SettingsContext; session: Session | null; syncState?: SyncEngineState; storageScope: string; brokerReady: boolean; notionMirrorReady: boolean; onReset: () => void }) {
+export function DataSection({ ctx, session, syncState, storageScope, brokerReady, notionMirrorReady, onReset }: { ctx: SettingsContext; session: Session | null; syncState?: SyncEngineState; storageScope: string; brokerReady: boolean; notionMirrorReady: boolean; onReset: () => Promise<void> }) {
   const { state, setState, updateState, busy, setBusy, setStatus, copyText, persons, currentTrip, cloudSyncAvailable, userEmail, showStressPanel } = ctx;
   const [showClearLocalPreview, setShowClearLocalPreview] = useState(false);
   const [backupPreview, setBackupPreview] = useState<BackupImportPreview | null>(null);
@@ -39,20 +40,6 @@ export function DataSection({ ctx, session, syncState, storageScope, brokerReady
   useEffect(() => {
     if (backupPreview) previewRegion.current?.focus();
   }, [backupPreview]);
-
-  const handleClearLocalData = async () => {
-    setBusy('清除資料');
-    setStatus('');
-    try {
-      await onReset();
-      setShowClearLocalPreview(false);
-      setStatus('已清除本機紀錄、連線、裝置信任同快取。');
-    } catch (error) {
-      setStatus(`清除失敗：${redactedError(error)}`);
-    } finally {
-      setBusy('');
-    }
-  };
 
   function safeBackupState() {
     return portableTripBackup(state, currentTrip);
@@ -312,51 +299,8 @@ export function DataSection({ ctx, session, syncState, storageScope, brokerReady
       </div>
     </AccordionCard>
 
-    {showClearLocalPreview && (
-      <div
-        className="modal-backdrop"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Clear local data preview"
-        onClick={() => setShowClearLocalPreview(false)}
-        style={{ placeItems: 'center', zIndex: 9999, padding: '20px 20px max(110px, env(safe-area-inset-bottom))' }}
-      >
-        <div className="modal settings-clear-device-modal" onClick={(event) => event.stopPropagation()}>
-          <div className="settings-warning-icon">
-            <AlertTriangle size={30} />
-          </div>
-          <h2>清除本地資料前預覽</h2>
-          <p>
-            將清除本機紀錄、連線、裝置信任同快取。
-          </p>
-          <div className="settings-restore-preview-grid">
-            <span>
-              <small>Current trip</small>
-              <strong>{currentTrip.name || state.tripName || 'Current trip'}</strong>
-            </span>
-            <span>
-              <small>Local receipts</small>
-              <strong>{scopedReceiptsForTrip(state, currentTrip).length}</strong>
-            </span>
-            <span>
-              <small>Cloud data</small>
-              <strong>Not deleted</strong>
-            </span>
-          </div>
-          <p className="muted">
-            雲端同 Notion 資料會保留。請先匯出 JSON，以免遺失未同步資料。
-          </p>
-          <div className="modal-actions">
-            <button className="secondary" type="button" disabled={!!busy} onClick={() => setShowClearLocalPreview(false)}>
-              Cancel clear
-            </button>
-            <button className="danger" type="button" disabled={!!busy} onClick={() => void handleClearLocalData()}>
-              <Trash2 size={18} /> Confirm local clear
-            </button>
-          </div>
-        </div>
-      </div>
-    )}
+    {showClearLocalPreview && <ResetLedgerPreview state={state} tripName={currentTrip.name || state.tripName}
+      scope={storageScope} email={userEmail} busy={!!busy} onDismiss={() => setShowClearLocalPreview(false)} confirm={onReset} />}
     </>
   );
 }

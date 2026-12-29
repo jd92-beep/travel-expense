@@ -2953,34 +2953,6 @@ body {
   font-size: 12px;
   line-height: 1.35;
 }
-.settings-clear-device-modal {
-  width: min(430px, calc(100vw - 32px));
-  display: grid;
-  gap: 12px;
-  border-radius: 22px;
-  border: 1px solid rgba(194, 59, 94, .24);
-  background:
-    linear-gradient(135deg, rgba(255,255,255,.94), rgba(255,246,238,.88)),
-    rgba(255,255,255,.86);
-  box-shadow: 0 26px 70px rgba(70, 37, 24, .22);
-}
-.settings-clear-device-modal h2,
-.settings-clear-device-modal p {
-  margin: 0;
-}
-.settings-clear-device-modal p {
-  color: var(--ink);
-  line-height: 1.48;
-}
-.settings-warning-icon {
-  width: 58px;
-  height: 58px;
-  display: grid;
-  place-items: center;
-  border-radius: 18px;
-  background: rgba(194,59,94,.12);
-  color: #A83030;
-}
 
 .timeline-screen .timeline-command {
   background:

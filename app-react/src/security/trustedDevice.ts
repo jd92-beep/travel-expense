@@ -120,11 +120,11 @@ export async function signTrustedDeviceChallenge(deviceId: string, challenge: st
   return bytesToB64Url(signature);
 }
 
-export async function clearTrustedDevice(strict = false): Promise<void> {
+export async function clearTrustedDevice(strict = false, current?: () => boolean): Promise<void> {
   try {
     await clearDeviceCopies([
       () => removeDeviceEntry(TRUSTED_DEVICE_META_KEY),
-      () => clearTrustKey(openTrustDb, TRUST_STORE, TRUST_PRIVATE_KEY),
+      () => clearTrustKey(openTrustDb, TRUST_STORE, TRUST_PRIVATE_KEY, current),
     ]);
   } catch (error) {
     if (strict) throw error;

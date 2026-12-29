@@ -182,13 +182,14 @@ export function loadCurrencySnapshot(): CurrencySnapshot | null {
   }
 }
 
-export function clearCurrencyCache(): void {
+export function clearCurrencyCache(strict = false): void {
   generation++;
   pendingSnapshot = undefined;
   try {
     localStorage.removeItem(CACHE_KEY);
+    if (strict && localStorage.getItem(CACHE_KEY) !== null) throw new Error('Currency cache retained');
   } catch {
-    // Best effort only.
+    if (strict) throw new Error('Currency cache clearance incomplete');
   }
 }
 

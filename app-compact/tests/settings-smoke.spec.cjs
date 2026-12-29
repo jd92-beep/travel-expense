@@ -614,16 +614,16 @@ test('Settings expandable cards, safe broker actions, backup, restore, and trust
   expect(await page.evaluate(() => localStorage.getItem('travel-expense-react:device-trust:v1'))).toBeNull();
 
   await page.locator('#settings-data-panel').getByRole('button', { name: /清除本地資料/ }).click();
-  const clearLocalPreview = page.getByLabel('Clear local data preview');
+  const clearLocalPreview = page.getByRole('dialog', { name: '清除本機帳本？' });
   await expect(clearLocalPreview).toBeVisible();
-  await expect(clearLocalPreview).toContainText('清除本地資料前預覽');
+  await expect(clearLocalPreview).toContainText('清除本機帳本？');
   await expect(clearLocalPreview).toContainText('M10 Export Trip');
-  await expect(clearLocalPreview).toContainText('Local receipts');
+  await expect(clearLocalPreview).toContainText('筆紀錄');
   await expect(clearLocalPreview).toContainText('1');
-  await expect(clearLocalPreview).toContainText('Cloud data');
-  await expect(clearLocalPreview).toContainText('Not deleted');
-  await expect(clearLocalPreview).toContainText('請先匯出 JSON，以免遺失未同步資料');
-  await clearLocalPreview.getByRole('button', { name: /Cancel clear/ }).click();
+  await expect(clearLocalPreview).toContainText('雲端、Notion');
+  await expect(clearLocalPreview).toContainText('不會刪除');
+  await expect(clearLocalPreview).toContainText('逐個行程匯出 JSON');
+  await clearLocalPreview.getByRole('button', { name: '取消' }).click();
   await expect(clearLocalPreview).toBeHidden();
   const storageAfterClearCancel = await page.evaluate(() => localStorage.getItem('boss-japan-tracker') || '');
   expect(storageAfterClearCancel).toContain('M10 Restore Cafe');

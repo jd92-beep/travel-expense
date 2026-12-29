@@ -4,6 +4,7 @@ import {
 } from '../../contracts/account-exit';
 import {
   clearDeviceCopies, clearTrust, exitKey, removeDeviceEntry, snapshotBlocked,
+  resetKey, resetStatus, startDeviceReset, watchDeviceScope,
 } from '../../contracts/device-clearance';
 
 const user = { id: 'owner', email: 'a@example.invalid' };
@@ -74,6 +75,7 @@ try {
   const retained = new Map([[exitKey('owner'), 'clear']]);
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
     getItem: (key: string) => retained.get(key) ?? null, removeItem: () => {},
+    setItem: (key: string, value: string) => retained.set(key, value),
   } });
   assert.throws(() => removeDeviceEntry(exitKey('owner')), /incomplete/);
   assert.doesNotThrow(() => removeDeviceEntry(exitKey('owner'), false));
@@ -84,6 +86,36 @@ try {
   assert.equal(snapshotBlocked('supabase:owner'), true);
   retained.set(exitKey('owner'), 'untrusted');
   assert.equal(snapshotBlocked('supabase:owner'), false);
+
+  // A suspended peer might miss both storage events. The old document must
+  // not write or start another reset after a new ledger takes its place.
+  const scope = 'supabase:owner';
+  watchDeviceScope(scope);
+  retained.set(resetKey(scope), 'cleared:elsewhere');
+  assert.equal(snapshotBlocked(scope), true);
+  assert.equal(snapshotBlocked('supabase:peer'), false);
+  assert.throws(() => startDeviceReset(scope), /Stale/);
+  retained.delete(resetKey(scope));
+  assert.equal(snapshotBlocked(scope), true);
+
+  watchDeviceScope('local');
+  const first = startDeviceReset('local');
+  let late = () => true;
+  await assert.rejects(first(async current => {
+    assert.equal(current(), true);
+    assert.equal(snapshotBlocked('local'), true);
+    late = current;
+    throw new Error('fixture');
+  }), /fixture/);
+  assert.equal(late(), false);
+  assert.equal(resetStatus('local'), 'interrupted');
+  const second = startDeviceReset('local');
+  await second(async current => {
+    assert.equal(current(), true);
+    assert.equal(late(), false);
+  });
+  assert.equal(snapshotBlocked('local'), true);
+  assert.match(retained.get(resetKey('local')) || '', /^cleared:/);
 } finally {
   if (previous) Object.defineProperty(globalThis, 'localStorage', previous);
   else Reflect.deleteProperty(globalThis, 'localStorage');

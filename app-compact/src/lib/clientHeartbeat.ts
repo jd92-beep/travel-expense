@@ -2,7 +2,7 @@ import type { Session } from '@supabase/supabase-js';
 import { APP_SCHEMA_VERSION, APP_VERSION } from './constants';
 import { getSupabaseClient } from './supabase';
 import { heartbeatPrefix } from '../../../contracts/device-keys';
-import { exitStage } from '../../../contracts/device-clearance';
+import { snapshotBlocked } from '../../../contracts/device-clearance';
 
 export const CLIENT_CONTRACT_VERSION = 4;
 
@@ -50,7 +50,7 @@ export async function recordClientHeartbeat(session: Session | null | undefined,
     const supabase = getSupabaseClient(session);
     if (!supabase) return;
     const sessionIdHash = await sha256(`${session.user.id}:${installationId()}`);
-    if (cancelled?.() || exitStage(session.user.id)) return;
+    if (cancelled?.() || snapshotBlocked('supabase:' + session.user.id)) return;
     const { error } = await supabase.from('app_usage_events').insert({
       user_id: session.user.id,
       session_id_hash: sessionIdHash,
@@ -65,7 +65,7 @@ export async function recordClientHeartbeat(session: Session | null | undefined,
       app_build: APP_VERSION,
       user_agent: navigator.userAgent.slice(0, 160),
     });
-    if (!error && !cancelled?.() && !exitStage(session.user.id)) localStorage.setItem(sentKey, String(Date.now()));
+    if (!error && !cancelled?.() && !snapshotBlocked('supabase:' + session.user.id)) localStorage.setItem(sentKey, String(Date.now()));
   } catch {
     // Advisory telemetry must never block login, sync, or offline use.
   }

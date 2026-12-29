@@ -1,4 +1,4 @@
-import { removeDeviceEntry, snapshotBlocked } from '../../../contracts/device-clearance';
+import { clearDeviceCopies, removeDeviceEntry, snapshotBlocked } from '../../../contracts/device-clearance';
 import { portableLedger } from '../../../contracts/portable-ledger';
 import { ALLOWED_CREDENTIAL_BROKER_URLS, DEFAULT_CREDENTIAL_BROKER_URL, DEFAULT_NOTION_DB, DEFAULT_STATE, STORAGE_KEY, normalizeAiModelSettings } from './constants';
 import { restoreJournal } from './changeJournal';
@@ -204,12 +204,7 @@ export function clearCredentialSession(strict = false): void {
   removeDeviceEntry(BROKER_SESSION_KEY, strict);
 }
 
-export function clearStoredCredentials(): void {
-  try {
-    localStorage.removeItem(CREDENTIALS_KEY);
-    localStorage.removeItem(DIRECT_NOTION_TOKEN_KEY);
-    clearCredentialSession();
-  } catch {
-    // Best effort only.
-  }
+export async function clearStoredCredentials(): Promise<void> {
+  await clearDeviceCopies([() => removeDeviceEntry(CREDENTIALS_KEY), () => removeDeviceEntry(DIRECT_NOTION_TOKEN_KEY),
+    () => clearCredentialSession(true)]);
 }

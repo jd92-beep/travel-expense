@@ -7,11 +7,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { activeTrip, migrateAppState, stampReceiptForTrip } from '../domain/trip/normalize';
 import { DEFAULT_STATE, isBoss, MAX_SYNC_RETRY_ATTEMPTS } from './constants';
 import { hasCredentialBrokerSession } from './credentialBroker';
-import { clearStoredCredentials, hasStoredState, loadState, saveState } from './storage';
-import { clearIndexedState, loadIndexedState } from '../storage/indexedDb';
-import { clearDeviceTrust } from '../security/deviceTrust';
-import { clearTrustedDevice } from '../security/trustedDevice';
-import { clearCurrencyCache } from './currency';
+import { hasStoredState, loadState, saveState } from './storage';
+import { loadIndexedState } from '../storage/indexedDb';
 import { isReceiptTombstoned, receiptSourceTombstoneKey } from './syncMerge';
 import type { AppState, Receipt, SyncQueueItem } from './types';
 
@@ -218,14 +215,5 @@ export function useAppState(syncAvailable = false, storageScope = 'local', userE
     },
   );
 
-  const resetLocal = useCallback(async () => {
-    await clearIndexedState(storageScope);
-    await clearTrustedDevice();
-    clearStoredCredentials();
-    clearDeviceTrust();
-    clearCurrencyCache();
-    setState(withoutPublicDemoTrip({ ...DEFAULT_STATE, receipts: [] }, storageScope, userEmail));
-  }, [storageScope, userEmail]);
-
-  return { state, setState, updateState, upsertReceipt, appendReceipts, deleteReceipt, resolveReceipt, resetLocal, pausePersistence, hydratedScope, isHydratingScope: hydratedScope !== storageScope };
+  return { state, setState, updateState, upsertReceipt, appendReceipts, deleteReceipt, resolveReceipt, pausePersistence, hydratedScope, isHydratingScope: hydratedScope !== storageScope };
 }

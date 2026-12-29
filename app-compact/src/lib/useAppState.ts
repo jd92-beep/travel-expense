@@ -3,14 +3,8 @@ import { useReceiptWrites } from '../../../contracts/ui/useReceiptWrites';
 import { withPartyEdit } from '../../../contracts/ledger-people';
 import { useCallback, useLayoutEffect, useRef, useState, type SetStateAction } from 'react';
 import { activeTrip, migrateAppState, stampReceiptForTrip } from '../domain/trip/normalize';
-import { DEFAULT_STATE } from './constants';
 import { hasCredentialBrokerSession } from './credentialBroker';
-import { clearStoredCredentials } from './storage';
-import { clearIndexedState } from '../storage/indexedDb';
 import { hydrateScope, safeInitialState, sanitizePublicDemoState, type ReadBarrier } from './scopedPersistence';
-import { clearDeviceTrust } from '../security/deviceTrust';
-import { clearTrustedDevice } from '../security/trustedDevice';
-import { clearCurrencyCache } from './currency';
 import { enqueueChange } from './changeJournal';
 import { isReceiptTombstoned, receiptSourceTombstoneKey } from './syncMerge';
 import { useSnapshotWriter } from './useSnapshotWriter';
@@ -237,15 +231,6 @@ export function useAppState(syncAvailable = false, storageScope = 'local', userE
     },
   );
 
-  const resetLocal = useCallback(async () => {
-    await clearIndexedState(storageScope);
-    await clearTrustedDevice();
-    clearStoredCredentials();
-    clearDeviceTrust();
-    clearCurrencyCache();
-    commitState(sanitizePublicDemoState({ ...DEFAULT_STATE, receipts: [] }, storageScope, userEmail));
-  }, [storageScope, userEmail, commitState]);
-
   return {
     state,
     setState: commitState,
@@ -254,7 +239,6 @@ export function useAppState(syncAvailable = false, storageScope = 'local', userE
     appendReceipts,
     deleteReceipt,
     resolveReceipt,
-    resetLocal,
     ...writer,
     readFailed,
     retryLoad: () => { setReadFailed(false); setReadAttempt(n => n + 1); },

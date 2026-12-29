@@ -68,7 +68,7 @@ export function Settings({
   state: AppState;
   setState: Dispatch<SetStateAction<AppState>>;
   updateState: (change: SettingsUpdate) => void;
-  onReset: () => void;
+  onReset: () => Promise<void>;
   syncState?: SyncEngineState;
   initialSection?: string; onSectionOpened?: () => void;
   onPull?: () => Promise<void>;
