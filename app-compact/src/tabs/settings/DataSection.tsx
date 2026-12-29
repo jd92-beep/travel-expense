@@ -24,7 +24,7 @@ import { buildTripSharePreview, buildDiagnosticsPreview, formatMoney, type TripS
 import { ExportDownloads } from './ExportDownloads';
 
 export function DataSection({ ctx, session, syncState, storageScope, brokerReady, notionMirrorReady, onReset }: { ctx: SettingsContext; session: Session | null; syncState?: SyncEngineState; storageScope: string; brokerReady: boolean; notionMirrorReady: boolean; onReset: () => Promise<void> }) {
-  const { state, setState, updateState, busy, setBusy, setStatus, copyText, persons, currentTrip, cloudSyncAvailable, userEmail, showStressPanel } = ctx;
+  const { state, setState, updateState, busy, setBusy, setStatus, copyText, persons, currentTrip, cloudSyncAvailable, userEmail, reviewOpen } = ctx;
   const [showClearLocalPreview, setShowClearLocalPreview] = useState(false);
   const [backupPreview, setBackupPreview] = useState<BackupImportPreview | null>(null);
   const [tripSharePreview, setTripSharePreview] = useState<TripSharePreview | null>(null);
@@ -184,7 +184,7 @@ export function DataSection({ ctx, session, syncState, storageScope, brokerReady
           <button className="danger" type="button" disabled={!!busy} onClick={() => setShowClearLocalPreview(true)}><RotateCcw size={18} /> 清除本地資料</button>
         </div>
       </div>
-      {showStressPanel && (<div className="action-row wrap" style={{ marginTop: '0.5rem' }}>
+      {reviewOpen && (<div className="action-row wrap" style={{ marginTop: '0.5rem' }}>
         <button className="secondary" type="button" onClick={previewTripShareExport}><Copy size={18} /> Preview trip share</button>
         <button className="secondary" type="button" onClick={previewDiagnosticsExport}><ShieldCheck size={18} /> Preview diagnostics</button>
         <button className="danger" type="button" onClick={() => { clearCredentialSession(); updateState({ credentialSession: '', credentialSessionExpiresAt: 0 }); }}><KeyRound size={18} /> 清除 broker session</button>
@@ -198,7 +198,7 @@ export function DataSection({ ctx, session, syncState, storageScope, brokerReady
           setBusy('');
         }}><ShieldCheck size={18} /> 清除裝置信任</button>
       </div>)}
-      {showStressPanel && tripSharePreview && (
+      {reviewOpen && tripSharePreview && (
         <div className="settings-trip-share-preview" role="region" aria-label="Private trip-share preview">
           <div className="settings-restore-preview-head">
             <span><ShieldCheck size={15} /> Private trip-share preview</span>
@@ -231,7 +231,7 @@ export function DataSection({ ctx, session, syncState, storageScope, brokerReady
           </div>
         </div>
       )}
-      {showStressPanel && diagnosticsPreview && (
+      {reviewOpen && diagnosticsPreview && (
         <div className="settings-trip-share-preview" role="region" aria-label="Public diagnostics preview">
           <div className="settings-restore-preview-head">
             <span><ShieldCheck size={15} /> Public diagnostics preview</span>
@@ -264,7 +264,7 @@ export function DataSection({ ctx, session, syncState, storageScope, brokerReady
           </div>
         </div>
       )}
-      {showStressPanel && (<details className="settings-maintainer-release-note" aria-label="Maintainer deploy recovery note">
+      {reviewOpen && (<details className="settings-maintainer-release-note" aria-label="Maintainer deploy recovery note">
         <summary>
           <span><Server size={15} /> Maintainer deploy recovery</span>
           <strong>Quota-safe</strong>

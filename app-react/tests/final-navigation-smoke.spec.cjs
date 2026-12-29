@@ -115,9 +115,17 @@ test('Sync error indicator is clickable and retries a failed pull with an empty 
   });
   await page.goto(APP_URL + '#dashboard');
   const retry = page.getByRole('button', { name: /Sync error/ });
+  await expect(page.locator('.sync-status-indicator')).toContainText('Offline');
+  await expect(page.locator('body')).toContainText('有資料同步失敗');
+  await expect(page.locator('body')).not.toContainText('synthetic pull failure');
+  await expect(retry).toHaveCount(0);
+  expect(requests).toHaveLength(0);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true });
+    window.dispatchEvent(new Event('online'));
+  });
   await expect(retry).toBeVisible();
   expect(requests).toHaveLength(0);
-  await page.evaluate(() => { Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true }); });
   await retry.click();
   await expect.poll(() => requests.some(request => request.endsWith('/query'))).toBe(true);
   await expect(retry).toBeHidden();

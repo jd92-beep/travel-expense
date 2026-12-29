@@ -227,7 +227,7 @@ test('Settings expandable cards, safe broker actions, backup, restore, and trust
       },
     });
     localStorage.clear();
-    localStorage.setItem('__stress_panel_unlocked', 'true');
+    window.__travel_review_fixture = true;
     localStorage.setItem('travel-expense-react:device-trust:v1', JSON.stringify({ ok: true, exp: Date.now() + 31_536_000_000 }));
     localStorage.setItem('boss-japan-tracker:credential-session:v1', JSON.stringify({
       credentialSession: 'settings-session',
@@ -716,7 +716,7 @@ test('Settings Trip Doctor summarizes compact data quality and opens repair pane
   await page.addInitScript(() => {
     window.__disable_supabase_configured = true;
     localStorage.clear();
-    localStorage.setItem('__stress_panel_unlocked', 'true');
+    window.__travel_review_fixture = true;
     localStorage.setItem('travel-expense-react:device-trust:v1', JSON.stringify({ ok: true, exp: Date.now() + 31_536_000_000 }));
     localStorage.setItem('boss-japan-tracker', JSON.stringify({
       lastTab: 'settings',
@@ -824,7 +824,7 @@ test.skip('Settings sync readiness dry run summarizes offline queue without prov
   await page.addInitScript(() => {
     window.__disable_supabase_configured = true;
     localStorage.clear();
-    localStorage.setItem('__stress_panel_unlocked', 'true');
+    window.__travel_review_fixture = true;
     const now = Date.now();
     localStorage.setItem('travel-expense-react:device-trust:v1', JSON.stringify({ ok: true, exp: now + 31_536_000_000 }));
     localStorage.setItem('boss-japan-tracker', JSON.stringify({
@@ -1007,7 +1007,7 @@ test('Settings trip scope audit flags active trip boundaries without provider ca
   await page.addInitScript(() => {
     window.__disable_supabase_configured = true;
     localStorage.clear();
-    localStorage.setItem('__stress_panel_unlocked', 'true');
+    window.__travel_review_fixture = true;
     localStorage.setItem('travel-expense-react:device-trust:v1', JSON.stringify({ ok: true, exp: Date.now() + 31_536_000_000 }));
     localStorage.setItem('boss-japan-tracker', JSON.stringify({
       lastTab: 'settings',

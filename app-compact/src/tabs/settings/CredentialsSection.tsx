@@ -22,7 +22,7 @@ import { clearCredentialSession } from '../../lib/storage';
 import { type SettingsContext } from './shared';
 
 export function CredentialsSection({ ctx, brokerReady, personalNotionStatus, setPersonalNotionStatus, personalNotionDb, setPersonalNotionDb, applyPersonalNotionConnection }: { ctx: SettingsContext; brokerReady: boolean; personalNotionStatus: PersonalNotionStatus | null; setPersonalNotionStatus: (status: PersonalNotionStatus) => void; personalNotionDb: string; setPersonalNotionDb: (value: string) => void; applyPersonalNotionConnection: (databaseId: string, connected: boolean) => void }) {
-  const { state, updateState, busy, setStatus, run, cloudSyncAvailable, showStressPanel } = ctx;
+  const { state, updateState, busy, setStatus, run, cloudSyncAvailable, reviewOpen } = ctx;
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus | null>(null);
   const [rotationProvider, setRotationProvider] = useState<CredentialProvider>('notion');
   const [rotationSecret, setRotationSecret] = useState('');
@@ -255,7 +255,7 @@ export function CredentialsSection({ ctx, brokerReady, personalNotionStatus, set
           </button>
         </div>
       )}
-      {showStressPanel && (
+      {reviewOpen && (
         <div className="credential-status-grid">
           <span className={`pill ${brokerReady || cloudSyncAvailable ? 'ok' : 'hot'}`}>
             <Server size={14} /> Session: {brokerReady ? 'active' : cloudSyncAvailable ? 'active (Supabase)' : 'missing'}
@@ -266,7 +266,7 @@ export function CredentialsSection({ ctx, brokerReady, personalNotionStatus, set
           {statusPill('weatherapi')}
         </div>
       )}
-      {showStressPanel && (<div className="action-row wrap">
+      {reviewOpen && (<div className="action-row wrap">
         <button className="secondary" type="button" disabled={!!busy} onClick={refreshCredentialStatus}>
           Test all connections
         </button>
@@ -277,7 +277,7 @@ export function CredentialsSection({ ctx, brokerReady, personalNotionStatus, set
           Test Google
         </button>
       </div>)}
-      {import.meta.env.DEV && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) && showStressPanel && (<div className="rotation-box">
+      {import.meta.env.DEV && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) && reviewOpen && (<div className="rotation-box">
         <div className="form-grid">
           <label>Provider
             <select value={rotationProvider} onChange={(e) => setRotationProvider(e.target.value as CredentialProvider)}>

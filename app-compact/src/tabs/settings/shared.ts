@@ -21,7 +21,7 @@ export type SettingsContext = {
   trips: TripProfile[];
   cloudSyncAvailable: boolean;
   userEmail: string | null;
-  showStressPanel: boolean;
+  reviewOpen: boolean;
   onPull?: () => Promise<void>;
   onPush?: () => Promise<void>;
 };

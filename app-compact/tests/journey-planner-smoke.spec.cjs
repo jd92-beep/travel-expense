@@ -436,7 +436,7 @@ test('tools live inside Settings and download only the active trip', async ({ pa
   await expectCurrentTab(page, 'history');
   const panel = await openTripTools(page);
   await expectCurrentTab(page, 'settings');
-  await expect(panel).toContainText('自動同步已關閉');
+  await expect(panel).toContainText('目前只保存在本機');
   const file = page.waitForEvent('download');
   await panel.getByRole('button', { name: /匯出旅程備份/ }).click();
   const backup = JSON.parse(await readDownload(await file));

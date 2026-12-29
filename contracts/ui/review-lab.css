@@ -1,0 +1,12 @@
+.build-info {
+  font-size: .8125rem;
+  color: inherit;
+  font-variant-numeric: tabular-nums;
+}
+button.build-info { min-height: 44px; }
+.review-lab { grid-column: 1 / -1; scroll-margin-block: 7rem; }
+.review-lab :is(p, h3) { margin-block: .5rem; }
+.review-lab p { font-size: .9375rem; line-height: 1.6; }
+.review-lab .action-row { display: flex; flex-wrap: wrap; gap: .5rem; }
+.review-lab button { min-height: 44px; white-space: normal; }
+.review-lab [role=status]:empty { margin: 0; }

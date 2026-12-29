@@ -192,3 +192,39 @@ html:root[data-app-theme] .settings-screen .settings-data-actions > button {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Network reachability and a successful cloud write are different states. */
+html:root[data-app-theme] .journey-shell .compact-pwa-readiness {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+}
+.compact-pwa-readiness .pwa-chip.neutral { --chip-tone: var(--journey-muted); }
+html:root[data-app-theme] .journey-shell .compact-pwa-readiness .pwa-chip {
+  width: auto;
+  white-space: normal;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  flex: 1 0 auto;
+  max-width: 100%;
+  min-height: 36px;
+  font-size: .8125rem;
+  padding: 5px 10px;
+}
+html:root[data-app-theme] .journey-shell .compact-pwa-readiness .pwa-chip.install {
+  min-height: 44px;
+}
+.compact-pwa-readiness .pwa-chip::before { display: none; }
+html:root[data-app-theme] .journey-shell .settings-trip-tools-sync[data-tone] {
+  background: var(--journey-ground) !important;
+  color: var(--journey-ink) !important;
+  border: 1px solid var(--journey-rule) !important;
+  white-space: normal !important;
+}
+.settings-trip-tools-sync[data-tone] > svg { flex-shrink: 0; }
+.settings-trip-tools-sync[data-tone=danger] > svg { color: var(--theme-status-danger); }
+html:root[data-app-theme] .journey-shell .settings-screen .accordion-summary {
+  scroll-margin-top: calc(5rem + env(safe-area-inset-top, 0px));
+}
+.settings-screen .accordion-summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

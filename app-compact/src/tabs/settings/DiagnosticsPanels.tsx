@@ -1,3 +1,4 @@
+import { queueReport, syncIssueText } from '../../../../contracts/sync-display';
 import { AlertTriangle, Cloud, Copy, RotateCcw, Server, ShieldCheck } from 'lucide-react';
 import { useMemo } from 'react';
 import { saveReceiptRepairIntent } from '../../lib/repairIntent';
@@ -6,7 +7,7 @@ import { GlassCard } from '../../components/ui';
 import { type SettingsContext } from './shared';
 import { syncQueueSummary, compactTripDoctor, buildTripScopeAudit, formatSyncAge, formatSessionExpiry, shortId } from './reports';
 
-export function DiagnosticsPanels({ ctx, syncState, storageScope, brokerReady, notionMirrorReady, supabaseAccountId, supabaseSessionExpiresAt, queuePendingCount, queueFailedCount, changeTab, openSettingsPanel }: { ctx: SettingsContext; syncState?: SyncEngineState; storageScope: string; brokerReady: boolean; notionMirrorReady: boolean; supabaseAccountId: string; supabaseSessionExpiresAt: number; queuePendingCount: number; queueFailedCount: number; changeTab?: (tabId: any) => void; openSettingsPanel: (id: string) => void }) {
+export function DiagnosticsPanels({ ctx, syncState, storageScope, brokerReady, notionMirrorReady, supabaseAccountId, supabaseSessionExpiresAt, queuePendingCount, queueFailedCount, changeTab, openSettingsPanel }: { ctx: SettingsContext; syncState?: SyncEngineState; storageScope: string; brokerReady: boolean; notionMirrorReady: boolean; supabaseAccountId: string; supabaseSessionExpiresAt: number; queuePendingCount: number; queueFailedCount: number; changeTab?: (tabId: 'history') => void; openSettingsPanel: (id: string) => void }) {
   const { state, setStatus, copyText, persons, currentTrip, cloudSyncAvailable, userEmail, onPull, onPush } = ctx;
   const tripDoctor = useMemo(() => compactTripDoctor(state, currentTrip, persons, syncState, cloudSyncAvailable, notionMirrorReady, storageScope), [
     state.receipts,
@@ -32,24 +33,9 @@ export function DiagnosticsPanels({ ctx, syncState, storageScope, brokerReady, n
     { key: 'pull', title: 'Last pull', value: formatSyncAge(state.settingsPulledAt || 0), detail: `Auto sync ${state.autoSync ? 'on' : 'off'}` },
   ];
   const activeQueue = syncQueueSummary(state.syncQueue).active;
-  // Built on demand in copyQueueReport — stringifying the queue on every render is wasted work.
-  const buildQueueReportText = () => JSON.stringify({
-    generatedAt: new Date().toISOString(),
-    storageScope,
-    account: userEmail || shortId(supabaseAccountId || storageAccountId),
-    syncStatus: syncState?.status || state.globalSyncStatus || 'local',
-    pending: queuePendingCount,
-    failed: queueFailedCount,
-    queue: activeQueue.map((item) => ({
-      type: item.type,
-      op: item.op,
-      status: item.status,
-      attempts: item.attempts,
-      age: formatSyncAge(item.updatedAt || item.createdAt),
-      entity: shortId(item.entityId),
-      error: item.error || '',
-    })),
-  }, null, 2);
+  const buildQueueReportText = () => JSON.stringify(queueReport(activeQueue,
+    cloudSyncAvailable ? 'Supabase' : notionMirrorReady ? 'Notion' : 'device',
+  ), null, 2);
 
   function openScopeRepairShortcut() {
     if (!tripScopeAudit.repairReceiptId) {
@@ -132,7 +118,7 @@ export function DiagnosticsPanels({ ctx, syncState, storageScope, brokerReady, n
                 <div className="settings-trip-doctor-item">
                   <span>Failed</span>
                   <strong>{queueFailedCount}</strong>
-                  <small>{syncState?.error || 'No engine error'}</small>
+                  <small>{syncState?.error ? syncIssueText(syncState.error) : 'No engine error'}</small>
                 </div>
                 <div className="settings-trip-doctor-item">
                   <span>Oldest</span>
@@ -147,15 +133,15 @@ export function DiagnosticsPanels({ ctx, syncState, storageScope, brokerReady, n
                 {!activeQueue.length && <span>Queue clear</span>}
               </div>
               <div className="settings-trip-doctor-actions">
-                <button type="button" disabled={!onPush || !activeQueue.length} onClick={() => void onPush?.()}>
+                <button type="button" disabled={!onPush || !activeQueue.length || (!cloudSyncAvailable && !notionMirrorReady)} onClick={() => void onPush?.()}>
                   <RotateCcw size={14} />
                   <span>Retry queue</span>
                 </button>
                 <button type="button" onClick={() => void copyQueueReport()}>
                   <Copy size={14} />
-                  <span>Copy report</span>
+                  <span>Copy report · 只含統計</span>
                 </button>
-                <button type="button" disabled={!onPull} onClick={() => void onPull?.()}>
+                <button type="button" disabled={!onPull || (!cloudSyncAvailable && !notionMirrorReady)} onClick={() => void onPull?.()}>
                   <Cloud size={14} />
                   <span>Pull now</span>
                 </button>

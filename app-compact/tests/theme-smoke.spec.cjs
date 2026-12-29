@@ -566,7 +566,7 @@ test('regional and style theme catalogs expose their choices, semantic roles, an
           const style = getComputedStyle(document.querySelector('.person-add .primary'));
           return { background: style.backgroundColor, color: style.color, image: style.backgroundImage };
         })(),
-        statusPills: Array.from(document.querySelectorAll('.settings-command .status-pill')).slice(0, 2).map((node) => {
+        statusPills: Array.from(document.querySelectorAll('.compact-pwa-readiness .pwa-chip')).slice(0, 2).map((node) => {
           const style = getComputedStyle(node);
           return { background: style.backgroundColor, color: style.color };
         }),
@@ -624,6 +624,7 @@ test('regional and style theme catalogs expose their choices, semantic roles, an
       expect(contrast(statusTone, catalog.surface)).toBeGreaterThanOrEqual(4.5);
       expect(contrast(statusTone, catalog.card)).toBeGreaterThanOrEqual(4.5);
     }
+    expect(catalog.statusPills).toHaveLength(2);
     for (const pill of catalog.statusPills) expect(contrast(pill.color, pill.background)).toBeGreaterThanOrEqual(4.5);
   }
   await group.getByRole('radio', { name: '自動（依旅程）' }).check();

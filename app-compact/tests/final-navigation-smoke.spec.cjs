@@ -152,7 +152,7 @@ test('Sync error indicator is clickable and retries sync', async ({ page }) => {
     window.__disable_supabase_configured = true;
     const now = Date.now();
     localStorage.clear();
-    localStorage.setItem('__stress_panel_unlocked', 'true');
+    window.__travel_review_fixture = true;
     localStorage.setItem('travel-expense-react:device-trust:v1', JSON.stringify({ ok: true, exp: now + 31_536_000_000 }));
     // Credential Broker session (not a Supabase session — Supabase is disabled above) so
     // canUseNotionMirror() lets push() actually attempt the Notion mirror write.
@@ -206,7 +206,7 @@ test('Console surfaces failed queue items before another backend retry', async (
     window.__disable_supabase_configured = true;
     const now = Date.now();
     localStorage.clear();
-    localStorage.setItem('__stress_panel_unlocked', 'true');
+    window.__travel_review_fixture = true;
     localStorage.setItem('travel-expense-react:device-trust:v1', JSON.stringify({ ok: true, exp: now + 31_536_000_000 }));
     localStorage.setItem('boss-japan-tracker:credential-session:v1', JSON.stringify({
       credentialSession: 'queue-inspector-rig-session',
@@ -246,9 +246,17 @@ test('Console surfaces failed queue items before another backend retry', async (
   const queueInspector = page.getByRole('region', { name: 'Sync Queue Inspector' });
   await expect(queueInspector).toContainText('1 active');
   await expect(queueInspector).toContainText('receipt · create · error');
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+    value: { writeText: async value => { window.reportText = value; } }, configurable: true,
+  }));
+  await queueInspector.getByRole('button', { name: /Copy report/ }).click();
+  const report = await page.evaluate(() => JSON.parse(window.reportText));
+  expect(Object.keys(report).sort()).toEqual(['destination', 'failed', 'issues', 'jobs', 'pending']);
+  expect(report).toMatchObject({ failed: 1, pending: 0, jobs: { receipt: 1 }, issues: { access: 1 } });
+  expect(JSON.stringify(report)).not.toMatch(/queue_inspector|rig store|permission denied/i);
 
   await page.getByRole('button', { name: /同步失敗.*1 筆失敗/ }).click();
-  await expect.poll(async () => page.getByLabel('Compact travel readiness').innerText()).not.toContain('failed');
+  await expect.poll(async () => page.getByLabel('Compact travel readiness').innerText()).not.toContain('筆失敗');
   await expect(page.getByRole('button', { name: /同步失敗/ })).toHaveCount(0);
 });
 
@@ -298,7 +306,7 @@ test('Account switch watchdog keeps Compact console scoped to the active backend
       localStorage.setItem(`boss-japan-tracker:state:supabase:${betaId}`, stateFor(betaId, 'Beta Scoped Trip'));
       localStorage.setItem('travel-expense:supabase-auth:v1', sessionFor(alphaId, 'alpha@example.com'));
     }
-    localStorage.setItem('__stress_panel_unlocked', 'true');
+    window.__travel_review_fixture = true;
     localStorage.setItem('travel-expense-react:device-trust:v1', JSON.stringify({ ok: true, exp: now + 31_536_000_000 }));
     window.__sessionForBeta = sessionFor(betaId, 'beta@example.com');
   });
@@ -397,7 +405,7 @@ test('Compact PWA readiness strip surfaces queue, install, update, cache, and mo
   const readiness = page.getByLabel('Compact travel readiness');
   await expect(readiness).toBeVisible();
   await expect(readiness).toContainText('已連線');
-  await expect(readiness).toContainText('同步佇列 · 1 筆待上傳');
+  await expect(readiness).toContainText('本機模式 · 1 項未上傳');
 
   await page.evaluate(() => {
     const event = new Event('beforeinstallprompt');

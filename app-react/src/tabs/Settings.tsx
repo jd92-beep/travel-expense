@@ -1,3 +1,4 @@
+import { syncIssueText, syncMode } from '../../../contracts/sync-display';
 import { ResetLedgerPreview } from '../../../contracts/ui/ResetLedgerPreview';
 import { clearTrust } from '../../../contracts/device-clearance';
 import { AccountActions } from '../../../contracts/ui/AccountActions';
@@ -31,7 +32,7 @@ import { AccordionCard } from '../components/AccordionCard';
 import { AvatarBadge } from '../components/AvatarBadge';
 import { parseTripParagraph, testGoogleBackupConnection, testKimiConnection } from '../lib/ai';
 import { activeTrip, createTripProfile, migrateAppState, normalizeItinerary, normalizeTripIntelligence, scopedReceiptsForTrip } from '../domain/trip/normalize';
-import { AI_MODELS, APP_VERSION, DEFAULT_STATE, DEFAULT_TRIP_UPDATE_MODEL_ID } from '../lib/constants';
+import { AI_MODELS, APP_VERSION, isBoss, DEFAULT_STATE, DEFAULT_TRIP_UPDATE_MODEL_ID } from '../lib/constants';
 import {
   brokerHealth,
   disconnectPersonalNotionIntegration,
@@ -72,7 +73,8 @@ import { clearDeviceTrust } from '../security/deviceTrust';
 import { clearTrustedDevice } from '../security/trustedDevice';
 import { GlassCard, StatefulActionButton, StatusPill, Toast } from '../components/ui';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../components/ui/tooltip';
-import { generateMockReceipts, simulateTabSwitching } from '../lib/stressTest';
+import { BuildInfo, ReviewLab } from '../../../contracts/ui/BuildInfo';
+import { useReviewTools } from '../../../contracts/ui/useReviewTools';
 
 const COLORS = ['#CC2929', '#FF91A4', '#2D5A8E', '#059669', '#D97706', '#7C3AED', '#0891B2', '#DB2777'];
 
@@ -83,12 +85,6 @@ function formatSyncTime(value?: number): string {
   if (diff < 3_600_000) return `${Math.max(1, Math.round(diff / 60_000))} 分鐘前`;
   if (diff < 86_400_000) return `${Math.max(1, Math.round(diff / 3_600_000))} 小時前`;
   return new Date(value).toLocaleString('zh-HK', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-}
-
-function syncConfidenceTone(syncState: SyncEngineState | undefined, cloudSyncAvailable: boolean): 'ok' | 'warning' | 'danger' {
-  if (syncState?.status === 'error' || syncState?.status === 'offline') return 'danger';
-  if (!cloudSyncAvailable || (syncState?.pendingCount || 0) > 0 || syncState?.status === 'queued') return 'warning';
-  return 'ok';
 }
 
 export function Settings({
@@ -104,7 +100,6 @@ export function Settings({
   onPushSettings,
   cloudSyncAvailable = false,
   storageScope = 'local',
-  changeTab,
   updatePassword,
   userEmail = null,
   onSignOut,
@@ -123,7 +118,6 @@ export function Settings({
   onPushSettings?: () => Promise<void>;
   cloudSyncAvailable?: boolean;
   storageScope?: string;
-  changeTab?: (tabId: any) => void;
   updatePassword?: (password: string) => Promise<void>;
   userEmail?: string | null;
   onSignOut?: () => Promise<void> | void;
@@ -198,7 +192,10 @@ export function Settings({
   const pendingQueue = state.syncQueue?.filter((item) => item.status !== 'synced') || [];
   const failedQueue = pendingQueue.filter((item) => item.status === 'error' || item.status === 'failed');
   const safeStorageScope = storageScope.startsWith('supabase:') ? 'Supabase scoped cache' : 'Local device cache';
-  const syncConfidence = syncConfidenceTone(syncState, cloudSyncAvailable);
+  const destination = cloudSyncAvailable ? 'Supabase' : notionMirrorReady ? 'Notion' : 'device';
+  const mode = syncMode(syncState, destination, navigator.onLine);
+  const syncConfidence = mode === 'error' || mode === 'offline' || failedQueue.length ? 'danger'
+    : mode === 'synced' && !pendingQueue.length ? 'ok' : 'warning';
   const syncConfidenceLabel = syncConfidence === 'ok' ? 'Ready' : syncConfidence === 'danger' ? 'Needs attention' : 'Watch';
   const buildLabel = `v${APP_VERSION} · ${import.meta.env.MODE} · React ${reactVersion}`;
 
@@ -206,61 +203,8 @@ export function Settings({
     setPersonalNotionDb(state.notionDb || '');
   }, [state.notionDb]);
 
-  const [clickCount, setClickCount] = useState(0);
+  const review = useReviewTools(isBoss(userEmail), storageScope);
   const [showClearLocalPreview, setShowClearLocalPreview] = useState(false);
-  const [showStressPanel, setShowStressPanel] = useState(() => localStorage.getItem('__stress_panel_unlocked') === 'true');
-  const [stressLatency, setStressLatency] = useState(() => localStorage.getItem('__stress_latency') === 'true');
-  const [stressFault, setStressFault] = useState(() => localStorage.getItem('__stress_fault') === 'true');
-
-  const handleVersionClick = () => {
-    setClickCount((prev) => {
-      const next = prev + 1;
-      if (next >= 5) {
-        setShowStressPanel(true);
-        localStorage.setItem('__stress_panel_unlocked', 'true');
-        setStatus('🔓 已成功解鎖「開發者極限壓力與故障測試面板」！🚀✨');
-        return 0;
-      }
-      return next;
-    });
-  };
-
-  const toggleStressLatency = (val: boolean) => {
-    localStorage.setItem('__stress_latency', String(val));
-    setStressLatency(val);
-    setStatus(val ? '⏳ 已開啟 5 秒同步網絡延遲模擬' : '⚡ 已關閉同步網絡延遲模擬');
-  };
-
-  const toggleStressFault = (val: boolean) => {
-    localStorage.setItem('__stress_fault', String(val));
-    setStressFault(val);
-    setStatus(val ? '⚠️ 已開啟 Notion 同步 500 伺服器故障模擬' : '✅ 已關閉 Notion 同步故障模擬');
-  };
-
-  const handleMassInject = () => {
-    void run('瞬間導入 1000 筆名古屋消費', async () => {
-      const mockReceipts = generateMockReceipts(1000);
-      setState((prev) => migrateAppState({
-        ...prev,
-        receipts: [...prev.receipts, ...mockReceipts],
-      }));
-      return '🎉 成功瞬間導入 1,000 筆 Nagoya 消費數據！請去 History 或 Dashboard 滾動驗收！';
-    });
-  };
-
-  const handleTabSwitchTest = () => {
-    if (!changeTab) {
-      setStatus('⚠️ changeTab prop 缺失，無法啟動切換壓力測試');
-      return new Promise<string>((resolve) => resolve('changeTab is missing'));
-    }
-    return run('自動高頻 Tab 切換壓力測試', async () => {
-      return new Promise((resolve) => {
-        simulateTabSwitching(changeTab, () => {
-          resolve('🎉 自動 Tab 極速切換壓力測試完成！WebGL 內存已強制回收，React 狀態穩定！');
-        });
-      });
-    });
-  };
 
   async function run(label: string, fn: () => Promise<string>) {
     setBusy(label);
@@ -652,7 +596,7 @@ export function Settings({
               {syncState && (
                 <Tooltip>
                   <TooltipTrigger asChild>
-                    <span><StatusPill tone={syncState.status === 'error' ? 'danger' : syncState.pendingCount ? 'warning' : 'ok'}><Cloud size={14} /> Sync {syncState.status}{syncState.pendingCount ? ` · ${syncState.pendingCount}` : ''}</StatusPill></span>
+                    <span><StatusPill tone={syncConfidence}><Cloud size={14} /> Sync {mode}{syncState.pendingCount ? ` · ${syncState.pendingCount}` : ''}</StatusPill></span>
                   </TooltipTrigger>
                   <TooltipContent>雲端同步狀態與等待上傳隊列</TooltipContent>
                 </Tooltip>
@@ -677,7 +621,7 @@ export function Settings({
           <div>
             <span>Supabase</span>
             <strong>{cloudSyncAvailable ? '已登入雲端' : '未登入'}</strong>
-            <small>{cloudSyncAvailable ? '資料會按帳號隔離同步' : '目前只保存在本機'}</small>
+            <small>{cloudSyncAvailable ? '資料會按帳號隔離同步' : notionMirrorReady ? '未連接 Supabase' : '目前只保存在本機'}</small>
           </div>
           <div>
             <span>Notion Mirror</span>
@@ -691,13 +635,13 @@ export function Settings({
           </div>
           <div>
             <span>Last Sync</span>
-            <strong>{formatSyncTime(syncState?.lastSyncedAt || state.lastSyncedAt)}</strong>
+            <strong>{destination === 'device' ? '本機模式' : formatSyncTime(syncState?.lastSyncedAt || state.lastSyncedAt)}</strong>
             <small>{syncState?.status ? `Status: ${syncState.status}` : safeStorageScope}</small>
           </div>
         </div>
         {(syncState?.error || state.syncError) && (
           <p className="settings-sync-confidence-error">
-            <AlertTriangle size={15} /> {syncState?.error || state.syncError}
+            <AlertTriangle size={15} /> {syncIssueText(syncState?.error || state.syncError)}
           </p>
         )}
       </GlassCard>
@@ -1219,55 +1163,11 @@ export function Settings({
           <span><AlertTriangle size={15} /> 匯入 Backup 時會丟棄外部 cloud IDs、sync queue、舊 Trip links 同 credential 欄位。</span>
         </div>
         <div className="mini-list">
-          <span onClick={handleVersionClick} style={{ cursor: 'pointer', userSelect: 'none' }}>
-            Build: {buildLabel} {clickCount > 0 ? `(${clickCount}/5)` : ''} {showStressPanel ? '🔓' : '🔒'}
-          </span>
+          <BuildInfo build={buildLabel} review={review} />
         </div>
       </AccordionCard>
 
-      {showStressPanel && (
-        <AccordionCard id="settings-stress-test" eyebrow="Stress Test Portal" title="極限壓力與故障測試面板 🚀" icon={<Sparkles />}>
-          <p className="muted">呢度係專為 Boss 設計嘅 Premium 測試中心！你可以一鍵模擬高達 1,000 筆數據、網絡延遲、API 斷網故障以及 Tab 內存洩漏測試！</p>
-          
-          <div className="action-row wrap" style={{ marginBottom: '1rem' }}>
-            <button className="primary" type="button" disabled={!!busy} onClick={handleMassInject}>
-              瞬間導入 1,000 筆名古屋消費 📊
-            </button>
-            <button className="secondary" type="button" disabled={!!busy} onClick={handleTabSwitchTest}>
-              高頻 Tab 切換洩漏監測 🔄
-            </button>
-            <button className="danger" type="button" onClick={() => {
-              if (window.confirm('確定清除所有壓力測試導入的模擬數據？')) {
-                setState(prev => ({
-                  ...prev,
-                  receipts: prev.receipts.filter(r => r.source !== 'mock_stress_test')
-                }));
-                setStatus('🧹 已成功清空所有壓力測試數據！');
-              }
-            }}>
-              清空壓力測試數據 🧹
-            </button>
-          </div>
-
-          <div className="stack" style={{ gap: '0.8rem', padding: '10px 0' }}>
-            <label className="check-row" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
-              <input type="checkbox" checked={stressLatency} onChange={(e) => toggleStressLatency(e.target.checked)} />
-              <span>模擬 Notion 同步 5 秒網絡延遲 ⏳</span>
-            </label>
-            <label className="check-row" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
-              <input type="checkbox" checked={stressFault} onChange={(e) => toggleStressFault(e.target.checked)} />
-              <span style={{ color: stressFault ? '#CC2929' : 'inherit' }}>
-                模擬 Notion 同步 500 伺服器故障 (Sync 容災測試) ⚠️
-              </span>
-            </label>
-          </div>
-
-          <div className="mini-list" style={{ marginTop: '0.5rem' }}>
-            <span>數據規模：當前 receipts 共 {state.receipts.length} 筆 (其中 mock 數據 {state.receipts.filter(r => r.source === 'mock_stress_test').length} 筆)。</span>
-            <span>網絡狀態代理：{stressLatency ? '延遲 (5s) ⏳' : '正常 ⚡'} · {stressFault ? '伺服器故障模擬中 (500) ⚠️' : '連線正常 ✅'}</span>
-          </div>
-        </AccordionCard>
-      )}
+      {review.opened && <ReviewLab />}
 
       {status && <Toast tone={/失敗|未連線|暫停|請輸入|未能|只儲存|請確認後重試/.test(status) ? 'warning' : 'success'}>{status}</Toast>}
       </div>

@@ -1,0 +1,48 @@
+/* Settings lookup has an independent result list. Opening a destination
+   never remounts other panels, so drafts survive the search. */
+html:root[data-app-theme] .journey-shell .settings-screen .find-setting {
+  flex: 1 0 100%;
+  min-width: 0;
+  color: var(--journey-ink);
+  text-align: start;
+  --find-line: var(--journey-rule);
+}
+.find-setting .find-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 3px 0 12px;
+  border: 1px solid var(--find-line);
+  border-radius: 12px;
+  background: var(--journey-ground);
+}
+.find-field > svg, .find-links button > svg { flex-shrink: 0; color: var(--journey-accent); }
+.find-field:focus-within {
+  outline: 2px solid var(--journey-accent);
+  outline-offset: 2px;
+}
+html:root[data-app-theme] .journey-shell .settings-screen .find-field input {
+  flex: 1; min-width: 0; min-height: 46px; padding: 0 !important;
+  background: none !important; border: 0 !important;
+  box-shadow: none !important; outline: none !important;
+  color: inherit !important; font-size: 16px !important;
+}
+.find-field input::-webkit-search-cancel-button { display: none; }
+.find-count:not(:empty) { display: block; padding: 12px 0 6px; font-size: .875rem; }
+html:root[data-app-theme] .journey-shell .settings-screen .find-setting button {
+  display: flex; align-items: center; justify-content: space-between;
+  text-align: start; padding: 10px 4px !important; gap: 8px;
+  min-height: 46px; width: 100%; color: var(--journey-ink) !important;
+  border: 0 !important; border-top: 1px solid var(--find-line) !important;
+  border-radius: 0 !important; background: transparent !important;
+  box-shadow: none !important;
+}
+html:root[data-app-theme] .journey-shell .settings-screen .find-setting button.find-clear {
+  justify-content: center; width: 44px; border: 0 !important;
+}
+.find-links button span { display: grid; gap: 3px; }
+.find-links small { font-size: .8125rem; font-weight: 400; }
+.find-setting button:focus-visible { outline: 2px solid currentColor !important; }
+@media (min-width: 700px) {
+  .find-links { display: grid; grid-template-columns: 1fr 1fr; column-gap: 24px; }
+}

@@ -1,5 +1,5 @@
+import { syncIssueText, syncMode } from '../../../contracts/sync-display';
 import { useKeyboardVisibility } from './useKeyboardVisibility';
-import { isVersionConflictError } from '../lib/changeJournal';
 import { RefreshCw, Wifi, WifiOff, Smartphone, Archive, AlertTriangle } from 'lucide-react';
 import { ThemeTabIcon } from '../theme/kit/KitIcons';
 import type { ReactNode } from 'react';
@@ -190,17 +190,20 @@ export function Shell({
   const failedSyncCount = syncState?.failedCount || 0;
   const pendingSyncCount = syncState?.pendingCount || 0;
   const hasSyncProblem = syncState?.status === 'error' || failedSyncCount > 0;
+  const mode = syncMode(syncState, syncDestination, online);
   const queueLabel = failedSyncCount
-    ? `${failedSyncCount} 筆失敗${pendingSyncCount ? ` · ${pendingSyncCount} 筆待上傳` : ''}`
-    : pendingSyncCount
-      ? `${pendingSyncCount} 筆待上傳`
-      : !online || syncState?.status === 'offline' ? '已暫停'
-      : syncState?.status === 'error' ? '同步失敗'
-      : syncState?.status === 'pushing' ? '上傳中'
-      : syncState?.status === 'pulling' ? '下載中'
-      : syncDestination === 'device' ? '本機模式'
-      : syncState?.status === 'synced' && syncState.lastSyncedAt ? '已同步'
-      : '暫無待辦';
+    ? `同步佇列 · ${failedSyncCount} 筆失敗${pendingSyncCount ? ` · ${pendingSyncCount} 筆待上傳` : ''}`
+    : syncDestination === 'device'
+      ? '本機模式' + (pendingSyncCount ? ` · ${pendingSyncCount} 項未上傳` : '')
+      : pendingSyncCount
+        ? `同步佇列 · ${pendingSyncCount} 筆待上傳`
+        : syncDestination + ' · ' + ({
+            pushing: '上傳中', pulling: '下載中', offline: '已暫停', synced: '已同步',
+            error: '同步失敗', idle: '暫無待辦', queued: '等待上傳', local: '本機模式',
+          } as const)[mode];
+  const queueTone = hasSyncProblem ? 'danger'
+    : pendingSyncCount || mode === 'offline' || mode === 'queued' ? 'warning'
+    : mode === 'synced' ? 'ok' : 'neutral';
 
   useEffect(() => {
     const handlePerformanceAndEffects = () => {
@@ -260,15 +263,9 @@ export function Shell({
         </div>
       )}
       {hasSyncProblem && !updateReady && <div className="top-notice sync-problem-notice" role="status">
-        <span>{/負數退款/.test(syncState?.error || '')
-          ? '雲端暫不支援負數退款，已保留本機金額，未有上載。'
-          : /存取權|permission denied|row-level security|\bRLS\b|42501/i.test(syncState?.error || '')
-            ? '部分記帳未能同步，請檢查旅程權限。'
-            : isVersionConflictError(syncState?.error)
-              ? '版本有衝突，請到紀錄頁核對。'
-              : '有資料同步失敗，請檢查連線或設定。'}
+        <span>{syncIssueText(syncState?.error)}
           {failedSyncCount ? `${failedSyncCount} 筆受影響。` : ''}</span>
-        {onRetryFailed && <button type="button" onClick={onRetryFailed}>手動重試</button>}
+        {syncDestination !== 'device' && onRetryFailed && <button type="button" onClick={onRetryFailed}>手動重試</button>}
       </div>}
       <header className="journey-topbar" aria-labelledby="journey-page-heading">
         <div className="journey-topbar-brand"><JourneyMark /><span>Travel Ledger</span></div>
@@ -283,7 +280,21 @@ export function Shell({
           </div>}
         </div>
       </header>
-      {active === 'settings' && <section className="compact-pwa-readiness" aria-label="Compact travel readiness"><span className={`pwa-chip ${online ? 'ok' : 'warning'}`}>{online ? <Wifi size={13} /> : <WifiOff size={13} />}{online ? '已連線' : '離線'}</span><span className="pwa-chip"><Archive size={13} />同步佇列 · {queueLabel}</span>{installReady && <button className="pwa-chip install" type="button" onClick={handleInstallClick}><Smartphone size={13} /> 安裝到主畫面</button>}</section>}
+      {active === 'settings' && (
+        <section className="compact-pwa-readiness" aria-label="Compact travel readiness">
+          <span className={`pwa-chip ${online ? 'neutral' : 'warning'}`}>
+            {online ? <Wifi size={15} /> : <WifiOff size={15} />}
+            {online ? '網絡已連線' : '網絡離線'}
+          </span>
+          <span className={`pwa-chip ${queueTone}`}>
+            {syncDestination === 'device' ? <Smartphone size={15} /> : <Archive size={15} />}
+            {queueLabel}
+          </span>
+          {installReady && <button className="pwa-chip install" type="button" onClick={handleInstallClick}>
+            <Smartphone size={15} /> 安裝到主畫面
+          </button>}
+        </section>
+      )}
       {active === 'settings' && updateReady && releaseNotesOpen && <section className="compact-release-notes" aria-label="Compact release notes"><div className="compact-release-notes-head"><strong>這次更新</strong><button type="button" onClick={handleReleaseNotesDismiss}>知道了</button></div><div className="compact-release-note-list">{COMPACT_RELEASE_NOTES.map(note => <article key={note.title}><b>{note.title}</b><small>{note.detail}</small></article>)}</div></section>}
       <main id="journey-main" className="content" tabIndex={-1}>{children}</main>
       <div className={`fixed-tab-bar journey-dock${keyboardOpen ? ' is-keyboard-open' : ''}`}>

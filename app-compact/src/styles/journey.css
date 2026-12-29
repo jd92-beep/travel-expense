@@ -656,7 +656,6 @@ html:root[data-app-theme] .journey-shell .history-day-subtotal { font-size: 13px
 html:root[data-app-theme] .journey-shell .settings-command { padding: 12px 12px 20px !important; border: 0 !important; border-bottom: 1px solid var(--journey-rule) !important; border-radius: 0 !important; background: transparent !important; }
 html:root[data-app-theme] .journey-shell .settings-command > div { display: block !important; }
 html:root[data-app-theme] .journey-shell .settings-command h2 { display: block !important; margin: 0 0 16px; font-size: 28px !important; }
-html:root[data-app-theme] .journey-shell .settings-status-tooltips { display: none !important; }
 html:root[data-app-theme] .journey-shell .settings-preview-controls { display: flex !important; gap: 12px; margin-top: 16px; }
 html:root[data-app-theme] .journey-shell .settings-preview-controls button { flex: 1; display: flex; align-items: flex-start; text-align: left; gap: 5px; border: 0 !important; border-right: 1px solid var(--journey-rule) !important; border-radius: 0 !important; background: transparent !important; padding: 8px !important; min-height: 72px !important; }
 html:root[data-app-theme] .journey-shell .settings-preview-controls button:last-child { border-right: 0 !important; }

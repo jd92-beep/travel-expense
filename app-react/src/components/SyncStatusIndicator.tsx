@@ -1,7 +1,9 @@
-import { AlertCircle, CheckCircle2, CloudOff, Loader2, RefreshCw } from 'lucide-react';
+import { AlertCircle, CheckCircle2, CloudOff, Loader2, RefreshCw, Smartphone } from 'lucide-react';
+import { syncIssueText, syncMode, type SyncDestination } from '../../../contracts/sync-display';
 import type { SyncEngineState } from '../lib/types';
 
 const config = {
+  local: { label: '本機模式', tone: 'neutral', icon: Smartphone },
   idle: { label: 'Sync idle', tone: 'neutral', icon: RefreshCw },
   queued: { label: 'Sync queued', tone: 'warning', icon: RefreshCw },
   pushing: { label: 'Pushing', tone: 'info', icon: Loader2 },
@@ -12,7 +14,7 @@ const config = {
 } as const;
 
 function relativeTime(value: number) {
-  if (!value) return '未同步';
+  if (!(value > 0) || !Number.isFinite(value)) return '未同步';
   const seconds = Math.max(1, Math.round((Date.now() - value) / 1000));
   if (seconds < 60) return `${seconds}s 前`;
   const minutes = Math.round(seconds / 60);
@@ -20,18 +22,27 @@ function relativeTime(value: number) {
   return `${Math.round(minutes / 60)}h 前`;
 }
 
-export function SyncStatusIndicator({ state, onRetry }: { state: SyncEngineState; onRetry?: () => void }) {
-  const item = config[state.status] || config.idle;
+export function SyncStatusIndicator({ state, destination, online, onRetry }: {
+  state: SyncEngineState; destination: SyncDestination; online: boolean; onRetry?: () => void;
+}) {
+  const mode = syncMode(state, destination, online);
+  const item = config[mode];
   const Icon = item.icon;
-  const title = `${item.label} · ${relativeTime(state.lastSyncedAt)}${state.pendingCount ? ` · ${state.pendingCount} pending` : ''}${state.error ? ` · ${state.error}` : ''}`;
+  const title = [
+    item.label,
+    destination !== 'device' ? relativeTime(state.lastSyncedAt) : '',
+    state.pendingCount ? state.pendingCount + ' pending' : '',
+    state.failedCount ? state.failedCount + ' failed' : '',
+    mode === 'error' ? syncIssueText(state.error) : '',
+  ].filter(Boolean).join(' · ');
   const content = (
     <>
-      <Icon size={14} className={state.status === 'pushing' || state.status === 'pulling' ? 'spin' : ''} />
+      <Icon size={14} className={mode === 'pushing' || mode === 'pulling' ? 'spin' : ''} />
       <span>{item.label}</span>
-      {state.pendingCount > 0 && <b>{state.pendingCount}</b>}
+      {(state.failedCount || state.pendingCount) > 0 && <b>{state.failedCount || state.pendingCount}</b>}
     </>
   );
-  if (state.status === 'error' && onRetry) {
+  if (mode === 'error' && destination !== 'device' && onRetry) {
     return (
       <button
         type="button"

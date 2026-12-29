@@ -438,7 +438,8 @@ test('Settings sync confidence center shows queued and failed local health state
   await expect(center).toContainText('Pending Queue');
   await expect(center).toContainText('2 項');
   await expect(center).toContainText('1 項需要重試');
-  await expect(center).toContainText('offline smoke failure');
+  await expect(center).toContainText('網絡暫時中斷');
+  await expect(page.locator('body')).not.toContainText('offline smoke failure');
   await expect(center).toContainText('Status: offline');
   expect(await center.locator('.settings-sync-confidence-grid > div').count()).toBe(4);
 });

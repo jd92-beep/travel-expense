@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useReducedMotion } from 'motion/react';
 import { TAB_MANIFEST } from '../lib/tabs';
 import type { SyncEngineState, TabId } from '../lib/types';
-import { StatusPill } from './ui';
+import { syncIssueText, type SyncDestination } from '../../../contracts/sync-display';
 import { WindmillTransition } from './WindmillTransition';
 import { FloatingDock } from './ui/floating-dock';
 import { NoiseTexture } from './ui/noise-texture';
@@ -46,6 +46,7 @@ export function Shell({
   onTab,
   children,
   syncState,
+  syncDestination,
   onRetryFailed,
   saveProblem,
   onRetrySave,
@@ -55,6 +56,7 @@ export function Shell({
   onTab: (tab: TabId) => void;
   children: ReactNode;
   syncState?: SyncEngineState;
+  syncDestination: SyncDestination;
   onRetryFailed?: () => void;
   saveProblem?: SaveProblem | null;
   onRetrySave: () => void;
@@ -173,16 +175,16 @@ export function Shell({
           <button type="button" onClick={() => location.reload()}>立即更新</button>
         </div>
       )}
-      {syncState?.status === 'error' && (
+      {syncState && (syncState.status === 'error' || syncState.failedCount > 0) && (
         <div className="top-notice text-red-700 bg-red-50 border border-red-200/60 dark:bg-red-950/20 dark:border-red-900/30 dark:text-red-300 backdrop-blur-md flex items-center justify-between gap-4 w-full" style={{ background: 'rgba(253, 240, 240, 0.95)', border: '1px solid rgba(194, 59, 94, 0.3)', color: '#A83030' }}>
           <div className="flex items-center gap-2">
             <span className="flex h-2 w-2 relative">
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
               <span className="relative inline-flex rounded-full h-2 w-2 bg-red-500"></span>
             </span>
-            <span className="truncate max-w-[200px] xs:max-w-xs md:max-w-md font-semibold">有資料同步失敗，請檢查連線或設定。{syncState.error ? `(${syncState.error})` : ''}</span>
+            <span className="font-semibold">{syncIssueText(syncState.error)}</span>
           </div>
-          {onRetryFailed && (
+          {online && syncDestination !== 'device' && onRetryFailed && (
             <button
               type="button"
               onClick={onRetryFailed}
@@ -202,7 +204,7 @@ export function Shell({
               : activeCopy.title}
           </h1>
         </div>
-        {syncState ? <SyncStatusIndicator state={syncState} onRetry={onRetryFailed} /> : <StatusPill tone="ok">Broker-ready</StatusPill>}
+        {syncState && <SyncStatusIndicator state={syncState} online={online} destination={syncDestination} onRetry={onRetryFailed} />}
       </header>
       <main className="content">{children}</main>
       <WindmillTransition activeKey={active} />

@@ -2,11 +2,11 @@ import type { SettingsUpdate } from '../lib/useAppState';
 import { applyReview } from '../../../contracts/trip-review';
 import { useTripReview } from '../../../contracts/ui/useTripReview';
 import type { ExitAction } from '../../../contracts/account-exit';
-import { Cloud, LogOut, NotebookText, Plane, RotateCcw, Server, ShieldCheck, Sparkles } from 'lucide-react';
+import { Cloud, LogOut, Plane, RotateCcw, ShieldCheck, Sparkles } from 'lucide-react';
 import type { Dispatch, SetStateAction } from 'react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { activeTrip, migrateAppState } from '../domain/trip/normalize';
-import { APP_VERSION } from '../lib/constants';
+import { APP_VERSION, isBoss } from '../lib/constants';
 import {
   getPersonalNotionIntegration,
   hasCredentialBrokerSession,
@@ -18,8 +18,7 @@ import { enqueueChange } from '../lib/changeJournal';
 import { canUseNotionMirror, notionMirrorGuardMessage } from '../lib/notionAccess';
 import type { AppState, SyncEngineState, TripDraft } from '../lib/types';
 import type { useSupabaseAuth } from '../lib/supabase';
-import { GlassCard, StatusPill, Toast } from '../components/ui';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../components/ui/tooltip';
+import { GlassCard, Toast } from '../components/ui';
 import { useModalOpenClass } from '../lib/useModalOpenClass';
 import type { SettingsContext } from './settings/shared';
 import { syncQueueSummary } from './settings/reports';
@@ -37,9 +36,11 @@ import { DataSection } from './settings/DataSection';
 import { AccountSection } from './settings/AccountSection';
 import { ThemeSection } from './settings/ThemeSection';
 import { ItineraryJsonSection } from './settings/ItineraryJsonSection';
-import { StressTestSection } from './settings/StressTestSection';
+import { FindSetting } from './settings/FindSetting';
+import './settings/find-setting.css';
 import { DiagnosticsPanels } from './settings/DiagnosticsPanels';
-import { useStressTools } from './settings/useStressTools';
+import { BuildInfo, ReviewLab } from '../../../contracts/ui/BuildInfo';
+import { useReviewTools } from '../../../contracts/ui/useReviewTools';
 
 export function Settings({
   supabaseAuth,
@@ -78,7 +79,7 @@ export function Settings({
   storageScope?: string;
   supabaseAccountId?: string;
   supabaseSessionExpiresAt?: number;
-  changeTab?: (tabId: any) => void;
+  changeTab?: (tabId: 'history') => void;
   updatePassword?: (password: string) => Promise<void>;
   userEmail?: string | null;
   onSignOut?: () => Promise<void> | void;
@@ -151,22 +152,18 @@ export function Settings({
   const buildLabel = `v${APP_VERSION}`;
   const failedSyncCount = syncState?.failedCount || 0;
   const pendingSyncCount = syncState?.pendingCount || 0;
-  const syncPillTone = syncState?.status === 'error' || failedSyncCount ? 'danger' : pendingSyncCount ? 'warning' : 'ok';
-  const syncPillDetail = failedSyncCount
-    ? ` · ${failedSyncCount} failed${pendingSyncCount ? ` · ${pendingSyncCount} pending` : ''}`
-    : pendingSyncCount
-      ? ` · ${pendingSyncCount}`
-      : '';
   const queueSummary = syncQueueSummary(state.syncQueue);
   const queuePendingCount = Math.max(pendingSyncCount, queueSummary.pending.length);
   const queueFailedCount = Math.max(failedSyncCount, queueSummary.failed.length);
+  const showSyncRepair = (cloudSyncAvailable || notionMirrorReady) &&
+    (queueFailedCount > 0 || syncState?.status === 'error' || !!state.syncError);
 
   useEffect(() => {
     setPersonalNotionDb(state.notionDb || '');
   }, [state.notionDb]);
 
-  const stress = useStressTools(userEmail, setStatus);
-  const { showStressPanel } = stress;
+  const review = useReviewTools(isBoss(userEmail), storageScope);
+  const reviewOpen = review.opened;
 
   async function run(label: string, fn: () => Promise<string>) {
     setBusy(label);
@@ -188,8 +185,15 @@ export function Settings({
 
   function openSettingsPanel(id: string) {
     const trigger = document.querySelector<HTMLButtonElement>(`[aria-controls="${id}-panel"]`);
-    if (trigger && trigger.getAttribute('aria-expanded') !== 'true') trigger.click();
-    window.setTimeout(() => trigger?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'start' }), 40);
+    if (!trigger) return;
+    if (trigger.getAttribute('aria-expanded') !== 'true') trigger.click();
+    trigger.focus({ preventScroll: true });
+    // Let the results collapse and the keyboard close before positioning.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (trigger.isConnected && document.activeElement === trigger) {
+        trigger.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'start' });
+      }
+    }));
   }
 
   function applyPersonalNotionConnection(databaseId: string, connected: boolean) {
@@ -264,7 +268,7 @@ export function Settings({
     trips,
     cloudSyncAvailable,
     userEmail,
-    showStressPanel,
+    reviewOpen,
     onPull,
     onPush,
   };
@@ -278,43 +282,8 @@ export function Settings({
       <GlassCard className="settings-command">
         <div>
           <h2>常用設定</h2>
-          <TooltipProvider>
-            <div className="stats-status-row settings-status-tooltips">
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <span><StatusPill tone="info"><Plane size={14} /> {trips.length} 個旅程</StatusPill></span>
-                </TooltipTrigger>
-                <TooltipContent>此帳戶嘅本機旅程數量</TooltipContent>
-              </Tooltip>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <span><StatusPill tone={brokerReady ? 'ok' : 'warning'}><Server size={14} /> Broker {brokerReady ? 'session active' : 'session missing'}</StatusPill></span>
-                </TooltipTrigger>
-                <TooltipContent>連線狀態</TooltipContent>
-              </Tooltip>
-              {syncState && (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <span><StatusPill tone={syncPillTone}><Cloud size={14} /> Sync {syncState.status}{syncPillDetail}</StatusPill></span>
-                  </TooltipTrigger>
-                  <TooltipContent>待上傳同失敗項目</TooltipContent>
-                </Tooltip>
-              )}
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <span><StatusPill tone={personalNotionStatus?.status === 'connected' ? 'ok' : 'neutral'}><NotebookText size={14} /> Notion {personalNotionStatus?.status === 'connected' ? '鏡像已連接' : cloudSyncAvailable ? '鏡像未連接' : '鏡像（登入後可用）'}</StatusPill></span>
-                </TooltipTrigger>
-                <TooltipContent>可在「連線（進階）」啟用 Notion 備份，不影響雲端同步。</TooltipContent>
-              </Tooltip>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <span><StatusPill tone="neutral"><ShieldCheck size={14} /> {buildLabel}</StatusPill></span>
-                </TooltipTrigger>
-                <TooltipContent>應用程式版本</TooltipContent>
-              </Tooltip>
-            </div>
-          </TooltipProvider>
-          {(queueFailedCount > 0 || syncState?.status === 'error' || !!state.syncError) && (onPush || onPull) && (
+          <FindSetting open={openSettingsPanel} account={cloudSyncAvailable && !!updatePassword} />
+          {showSyncRepair && (onPush || onPull) && (
             <div className="settings-sync-retry" role="group" aria-label="同步修復">
               <button type="button" className="secondary compact" disabled={!!busy} onClick={onRetryFailed} aria-label="重試同步">
                 <RotateCcw size={14} /> 重試同步{queueFailedCount ? `（${queueFailedCount} 項失敗）` : ''}
@@ -346,7 +315,7 @@ export function Settings({
         </div>
       </GlassCard>
 
-      {showStressPanel && (
+      {reviewOpen && (
         <DiagnosticsPanels
           ctx={ctx}
           syncState={syncState}
@@ -363,6 +332,7 @@ export function Settings({
       )}
       <TripToolsSection
         ctx={ctx}
+        notionMirrorReady={notionMirrorReady}
         syncState={syncState}
         openSettingsPanel={openSettingsPanel}
         onOpenPlannerView={onOpenPlannerView}
@@ -399,8 +369,8 @@ export function Settings({
         setPersonalNotionDb={setPersonalNotionDb}
         applyPersonalNotionConnection={applyPersonalNotionConnection}
       />
-      {showStressPanel && <ItineraryJsonSection ctx={ctx} />}
-      {stress.stressToolsUnlocked && showStressPanel && <StressTestSection ctx={ctx} stress={stress} changeTab={changeTab} />}
+      {reviewOpen && <ItineraryJsonSection ctx={ctx} />}
+      {reviewOpen && <ReviewLab />}
 
       {tripDraftModalOpen && tripDraft && (
         <TripReviewModal state={state} tripDraft={tripDraft} setTripDraftModalOpen={setTripDraftModalOpen} applyTripDraft={applyTripDraft}
@@ -415,7 +385,7 @@ export function Settings({
             <Sparkles size={14} /> 重新開啟歡迎指南
           </button>
         )}
-        {onSignOut && (
+        {cloudSyncAvailable && onSignOut && (
           <button
             type="button"
             className="danger"
@@ -427,9 +397,7 @@ export function Settings({
             <LogOut size={16} /> 登出帳號
           </button>
         )}
-        <span onClick={stress.handleVersionClick} style={{ cursor: 'pointer', userSelect: 'none', color: 'var(--theme-muted, #5d5041)', fontSize: '12px', letterSpacing: '0.05em' }}>
-          Build: {buildLabel} {stress.clickCount > 0 ? `(${stress.clickCount}/5)` : ''} {showStressPanel ? '🔓' : '🔒'}
-        </span>
+        <BuildInfo build={buildLabel} review={review} />
       </footer>
       </div>
     </section>

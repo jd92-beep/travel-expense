@@ -288,6 +288,7 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
         </div>
       )}
       <Shell active={safeTab} onTab={changeTab} syncState={syncEngine.engineState} onRetryFailed={handleSyncRetry}
+        syncDestination={isCloudSyncActive ? 'Supabase' : canUseNotionMirror(state, false, userEmail) ? 'Notion' : 'device'}
         saveProblem={saveProblem} onRetrySave={retrySave} onBackup={() => downloadCurrentTrip(state)}>
         {tripNotice && <div className="invitation-note" role="status"><span>{tripNotice}</span>
           <button type="button" onClick={() => setTripNotice('')}>知道了</button></div>}
@@ -336,7 +337,7 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
               )}
               {safeTab === 'weather' && <Weather state={state} />}
               {safeTab === 'stats' && <Stats state={state} onRecord={upsertReceipt} updateState={updateState} />}
-              {safeTab === 'settings' && <Settings onReopenGuide={reopenGuide} supabaseAuth={supabaseAuth} state={state} setState={setState} updateState={updateState} onReset={() => beginReset(pausePersistence)} saveNow={saveNow} syncState={syncEngine.engineState} onPull={syncEngine.pull} onPush={syncEngine.push} onPushSettings={syncEngine.pushSettings} cloudSyncAvailable={isCloudSyncActive} storageScope={storageScope} changeTab={changeTab} updatePassword={supabaseAuth.updatePassword} userEmail={userEmail} onSignOut={supabaseAuth.signOut} onExit={exitAccount} />}
+              {safeTab === 'settings' && <Settings onReopenGuide={reopenGuide} supabaseAuth={supabaseAuth} state={state} setState={setState} updateState={updateState} onReset={() => beginReset(pausePersistence)} saveNow={saveNow} syncState={syncEngine.engineState} onPull={syncEngine.pull} onPush={syncEngine.push} onPushSettings={syncEngine.pushSettings} cloudSyncAvailable={isCloudSyncActive} storageScope={storageScope} updatePassword={supabaseAuth.updatePassword} userEmail={userEmail} onSignOut={supabaseAuth.signOut} onExit={exitAccount} />}
             </div>
           </Suspense>
           {editing !== undefined && (

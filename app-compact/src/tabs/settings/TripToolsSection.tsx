@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { BedDouble, CalendarDays, Cloud, Compass, Download, Gamepad2, ListChecks, MapPin, Plane, Settings as SettingsIcon, Upload } from 'lucide-react';
+import { BedDouble, CalendarDays, Cloud, Smartphone, AlertCircle, Compass, Download, Gamepad2, ListChecks, MapPin, Plane, Settings as SettingsIcon, Upload } from 'lucide-react';
 import { AccordionCard } from '../../components/AccordionCard';
 import { activeTrip } from '../../domain/trip/normalize';
 import { downloadJson, getItinerary, getScheduleSpots } from '../../lib/domain';
@@ -20,29 +20,31 @@ const SHORTCUTS: Array<{ id: PlannerView; label: string; icon: typeof Plane }> =
 export function TripToolsSection({
   ctx,
   syncState,
+  notionMirrorReady,
   openSettingsPanel,
   onOpenPlannerView,
 }: {
   ctx: SettingsContext;
   syncState?: SyncEngineState;
+  notionMirrorReady: boolean;
   openSettingsPanel: (id: string) => void;
   onOpenPlannerView?: (view: PlannerView) => void;
 }) {
   const { state, currentTrip } = ctx;
   const [notice, setNotice] = useState('');
   const trip = activeTrip(state);
-  const failed = syncState?.failedCount || state.syncQueue?.filter((x) => x.status === 'failed').length || 0;
-  const syncText = failed || syncState?.status === 'error'
-    ? '同步有未完成項目，請查看資料管理'
-    : !state.autoSync
-      ? '自動同步已關閉'
-      : (syncState?.status === 'pushing' || syncState?.status === 'pulling')
-        ? '正在同步…'
-        : syncState?.pendingCount
-          ? `${syncState.pendingCount} 項等待同步`
-          : syncState?.lastSyncedAt
-            ? `上次同步 ${new Date(syncState.lastSyncedAt).toLocaleString('zh-HK')}`
-            : '尚未確認雲端同步';
+  const local = !ctx.cloudSyncAvailable && !notionMirrorReady;
+  const failed = syncState?.failedCount || state.syncQueue?.filter(x => x.status === 'failed' || x.status === 'error').length || 0;
+  const error = !!failed || syncState?.status === 'error';
+  const waiting = syncState?.pendingCount || 0;
+  const syncText = error ? '同步有未完成項目，請查看資料管理'
+    : local ? '目前只保存在本機'
+    : syncState?.status === 'pushing' || syncState?.status === 'pulling' ? '正在同步…'
+    : syncState?.status === 'offline' ? '離線，暫停同步'
+    : waiting ? `${waiting} 項等待同步`
+    : !state.autoSync ? '自動同步已關閉'
+    : syncState?.lastSyncedAt ? `上次同步 ${new Date(syncState.lastSyncedAt).toLocaleString('zh-HK')}`
+    : '尚未確認雲端同步';
 
   return (
     <AccordionCard
@@ -54,11 +56,12 @@ export function TripToolsSection({
       meta={<span className="pill">{currentTrip.name}</span>}
     >
       <p className="muted">快速開啟航班、住宿、行李清單、小遊戲，或匯出目前旅程日曆同備份。</p>
-      <button type="button" className="planner-sync-status settings-trip-tools-sync" onClick={() => openSettingsPanel('settings-data')}>
-        <Cloud size={20} />
+      <button type="button" className="planner-sync-status settings-trip-tools-sync"
+        data-tone={error ? 'danger' : local ? 'neutral' : 'cloud'} onClick={() => openSettingsPanel('settings-data')}>
+        {error ? <AlertCircle size={20} /> : local ? <Smartphone size={20} /> : <Cloud size={20} />}
         <span>
           {syncText}
-          <small>查看同步與資料管理</small>
+          <small>{local ? '換機前，請到資料管理另存備份' : '查看同步與資料管理'}</small>
         </span>
       </button>
       {onOpenPlannerView && (

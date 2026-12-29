@@ -1,3 +1,4 @@
+import { syncMode } from '../../../contracts/sync-display';
 import { AlertCircle, CheckCircle2, Cloud, CloudOff, CloudUpload, Loader2, Smartphone } from 'lucide-react';
 import { useState } from 'react';
 import { TripFlow } from '../../../contracts/ui/TripFlow';
@@ -25,18 +26,6 @@ interface Props {
   onManage?: () => void;
 }
 
-// A persisted success can outlive connectivity, new edits, or the session itself.
-// Never let that old green check stand in for the current upload queue.
-function presentation({ state, online, destination }: Props): keyof typeof config {
-  if (!online) return 'offline';
-  if (destination !== 'device' && (state.status === 'pushing' || state.status === 'pulling')) return state.status;
-  if (state.status === 'error' || state.failedCount > 0) return 'error';
-  if (destination === 'device') return 'local';
-  if (state.pendingCount) return 'queued';
-  if (state.status === 'offline') return 'offline';
-  return state.status === 'synced' && state.lastSyncedAt > 0 ? 'synced' : 'idle';
-}
-
 function lastSync(value: number) {
   const time = new Date(value);
   return value > 0 && Number.isFinite(time.getTime())
@@ -46,10 +35,10 @@ function lastSync(value: number) {
 export function SyncStatusIndicator(props: Props) {
   const { state, destination, automatic, problem, onRetry, onManage } = props;
   const [open, setOpen] = useState(false);
-  const status = presentation(props);
+  const status = syncMode(state, destination, props.online);
   const item = config[status];
   const Icon = item.icon;
-  const retry = status === 'error' ? onRetry : undefined;
+  const retry = status === 'error' && destination !== 'device' ? onRetry : undefined;
   const local = destination === 'device';
   const title = [
     item.label,
