@@ -4,6 +4,35 @@ export type TravelTask =
   | { task: 'organize' | 'extract'; source: string; trip: object; intent: string }
   | { task: 'merchants'; names: string[] }
   | { task: 'test' };
+// One scope per user action, never serialized. All automatic attempts must
+// stay with the initiating login and the current revision of its device keys.
+export type AiRun = { login?: string; envelopes?: Map<AiProvider, string> };
+export type AiRequest = { signal?: AbortSignal; run?: AiRun };
+
+export async function boundedAi<T>(start: (signal: AbortSignal) => Promise<T>, milliseconds: number, label: string, parent?: AbortSignal): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  if (parent?.aborted) throw new Error('AI 要求已取消。');
+  let cancel: () => void;
+  const timeout = new Promise<never>((_, reject) => {
+    cancel = () => {
+      reject(new Error('AI 要求已取消。'));
+      controller.abort();
+    };
+    parent?.addEventListener('abort', cancel, { once: true });
+    timer = setTimeout(() => {
+      reject(new Error(label + ' timed out after ' + Math.ceil(milliseconds / 1000) + 's'));
+      controller.abort();
+    }, milliseconds);
+  });
+  try {
+    return await Promise.race([start(controller.signal), timeout]);
+  } finally {
+    clearTimeout(timer);
+    parent?.removeEventListener('abort', cancel!);
+  }
+}
+
 type Envelope = { version: 1; iv: string; ciphertext: string };
 type BrokerTarget = {credentialBrokerUrl?:string};
 type Session = {access_token:string; provider_token?:string|null; user:{ id:string; identities?:{provider:string}[] }};
@@ -58,10 +87,15 @@ export function createPersonalAiClient<TSession extends Session>(
     const session = await getSession();
     return session && aiSessionScope(session) ? session : null;
   }
-  async function personalPost<T>(state: BrokerTarget, path: string, session: TSession, body: object): Promise<T> {
+  async function personalPost<T>(state: BrokerTarget, path: string, session: TSession, body: object, signal?: AbortSignal): Promise<T> {
+    if (!signal) {
+      const timeout = path === '/ai/postcard' ? 120_000 : path.endsWith('/json') ? 90_000 : 25_000;
+      return boundedAi(s => personalPost<T>(state, path, session, body, s), timeout, 'AI');
+    }
+    if (signal.aborted) throw new Error('AI 要求已取消。');
     const base = brokerUrl(state);
     if (new URL(base).protocol !== 'https:') throw new Error('個人 AI 需要 HTTPS。');
-    const result = await fetch(base + path, { method: 'POST', mode:'cors', redirect:'error', cache:'no-store', credentials:'omit',
+    const result = await fetch(base + path, { signal, method: 'POST', mode:'cors', redirect:'error', cache:'no-store', credentials:'omit',
       headers: { 'Content-Type':'application/json', ['X-Supabase-Auth']:'Bearer ' + session.access_token }, body:JSON.stringify(body) });
     return parseBrokerResponse<T>(result);
   }
@@ -103,11 +137,19 @@ export function createPersonalAiClient<TSession extends Session>(
   }
   function hasPersonalKey(session: TSession, provider: AiProvider) {
     const scope = aiSessionScope(session);
-    return !!scope && !!localStorage.getItem(scope.prefix + provider);
+    if (!scope) return false;
+    try {
+      envelopeFrom(JSON.parse(localStorage.getItem(scope.prefix + provider) || 'null'));
+      return true;
+    } catch { return false; }
   }
   function forgetPersonalKey(session: TSession, provider: AiProvider) {
     const scope = aiSessionScope(session);
-    if (scope) localStorage.removeItem(scope.prefix + provider);
+    if (!scope) return;
+    deviceRevisions.set(scope.prefix, (deviceRevisions.get(scope.prefix) || 0) + 1);
+    const key = scope.prefix + provider;
+    localStorage.removeItem(key);
+    if (localStorage.getItem(key) !== null) throw new Error('未能移除本機金鑰。');
   }
   async function requireAiSession(expectedId?: string) {
     const session = await currentAiSession();
@@ -121,23 +163,51 @@ export function createPersonalAiClient<TSession extends Session>(
     await check();
     const result = await personalPost<{envelope:Envelope}>(state,'/ai/key/seal',session,{provider,key,grant});
     await check();
-    localStorage.setItem(aiSessionScope(session)!.prefix + provider,JSON.stringify(envelopeFrom(result.envelope)));
+    const prefix = aiSessionScope(session)!.prefix;
+    const sealed = JSON.stringify(envelopeFrom(result.envelope));
+    localStorage.setItem(prefix + provider, sealed);
+    if (localStorage.getItem(prefix + provider) !== sealed) throw new Error('未能儲存本機金鑰。');
+    deviceRevisions.set(prefix, (deviceRevisions.get(prefix) || 0) + 1);
   }
   async function personalTask<T>(state: BrokerTarget, path: string, provider: AiProvider, body: object,
-    isCurrent?: (userId: string) => boolean) {
+    isCurrent?: (userId: string) => boolean, request: AiRequest = {}) {
     const session = await requireAiSession();
     const check = sameLogin(session);
+    const scope = aiSessionScope(session)!;
+    const { run, signal } = request;
+    const login = JSON.stringify([scope.prefix, scope.sessionId, deviceRevisions.get(scope.prefix)]);
+    if (run && run.login == null) run.login = login;
     const checkScope = () => {
-      if (isCurrent && !isCurrent(session.user.id)) throw new Error('旅程已切換，未有傳送收據。');
+      if (signal?.aborted) throw new Error('AI 要求已取消。');
+      if (run && run.login !== login) throw new Error('登入或本機金鑰已變更，請再試。');
+      if (isCurrent && !isCurrent(session.user.id)) throw new Error('旅程已切換，請重新操作。');
     };
     checkScope();
-    const stored = localStorage.getItem(aiSessionScope(session)!.prefix + provider);
+    const key = scope.prefix + provider;
+    const stored = localStorage.getItem(key);
     if (!stored) throw new Error('請到設定加入你嘅 ' + provider + ' 個人 API key。');
+    if (run) {
+      // A different tab may replace this provider's key between attempts.
+      const keys = run.envelopes ||= new Map();
+      if (keys.has(provider) && keys.get(provider) !== stored) throw new Error('本機金鑰已變更，請再試。');
+      keys.set(provider, stored);
+    }
+    const envelope = envelopeFrom(JSON.parse(stored));
     const grant = await prepareGoogleAiSession(state,session);
     await check();
     checkScope();
-    const result = await personalPost<T>(state,path,session,{...body,grant,envelope:envelopeFrom(JSON.parse(stored))});
+    if (localStorage.getItem(key) !== stored) throw new Error('本機金鑰已變更，請再試。');
+    let result: T;
+    try {
+      result = await personalPost<T>(state, path, session, { ...body, grant, envelope }, signal);
+    } catch (error) {
+      // A login or seal error must never advance a multi-model route.
+      if (error instanceof Error && 'status' in error) Object.assign(error, { modelResponse: true });
+      throw error;
+    }
     await check();
+    checkScope();
+    if (localStorage.getItem(key) !== stored) throw new Error('本機金鑰已變更，請再試。');
     return result;
   }
   function generateTripPostcard(state: BrokerTarget, tripId: string, date: string) {

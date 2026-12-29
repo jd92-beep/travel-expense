@@ -7875,3 +7875,30 @@ html.fx-balanced .history-ledger-row:active {
 }
 .settings-screen .settings-restore-preview-warnings span.restore-attention { background: #fff1d2; color: #733e04; }
 .settings-screen .settings-restore-preview-warnings svg { flex-shrink: 0; }
+
+/* AI settings: the paid route warning stays attached to its radio, not a tooltip. */
+#settings-ai-models-panel :is(.ai-model-grid, .ai-model-body, .ai-route, .personal-ai-settings, .ai-health, form, label, .ai-provider-group, .ai-provider-models) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#settings-ai-models-panel :is(.personal-ai-settings, .ai-health) { display: grid; gap: 10px; margin: 12px 0; }
+#settings-ai-models-panel :is(.personal-ai-settings, .ai-health) :is(h3,p) { margin: 0; }
+#settings-ai-models-panel .personal-ai-settings form { display: grid; gap: 10px; }
+#settings-ai-models-panel .ai-health { padding-top: 16px; border-top: 1px solid var(--theme-border, #ddd); }
+#settings-ai-models-panel .ai-model-option { padding-block: 6px; line-height: 1.45; }
+#settings-ai-models-panel .ai-model-option input { flex: 0 0 18px; height: 18px; }
+#settings-ai-models-panel .ai-route {
+  border: 1px solid var(--theme-border, #ddd);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--theme-accent, #c23b5e) 4%, transparent);
+}
+#settings-ai-models-panel .ai-route-detail {
+  padding: 4px 12px 12px;
+  font-size: 13px;
+  line-height: 1.6;
+  font-weight: 500;
+}
+#settings-ai-models-panel .ai-route-detail ol { margin: 0 0 6px; padding-left: 1.5em; font-weight: 650; }
+#settings-ai-models-panel .ai-route-detail li::marker { color: var(--theme-text); font-weight: 800; }
+#settings-ai-models-panel .ai-model-test-status { min-width: 0; overflow-wrap: anywhere; }
+#settings-ai-models-panel :is(.ai-model-test-button, .ai-health > button, .ai-provider-toggle) { min-height: 44px; }

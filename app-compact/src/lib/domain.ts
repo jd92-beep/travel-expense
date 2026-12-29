@@ -1,3 +1,4 @@
+import { validateDays } from '../../../contracts/itinerary-input';
 import { dailyAverage, travelWindow } from '../../../contracts/ledger-budget';
 import { currencyOfTrip } from '../../../contracts/trip-currency';
 import { getReceiptHkdAmount, getReceiptTripAmount } from '../../../contracts/ledger-currency';
@@ -11,10 +12,8 @@ export { isExpenseReceipt, isRepayment } from '../../../contracts/settlement';
 import { itineraryMapQuery } from './journeyTools';
 import { packingSuggestions, dayQuestions } from './journeyActivities';
 import { CATEGORIES, ITINERARY, PAYMENTS } from './constants';
-import { activeTrip, normalizeItinerary, normalizeSpotTime, normalizeZone, scopedReceiptsForTrip } from '../domain/trip/normalize';
+import { activeTrip, normalizeItinerary, normalizeZone, scopedReceiptsForTrip } from '../domain/trip/normalize';
 import { canonicalizeItineraryRange, isNagoyaCanonicalRange } from '../domain/trip/itineraryContract';
-import { isTripDate, isTripName } from '../domain/trip/itineraryInput';
-import { coordinateNumber } from './geo';
 import { enqueueChange } from './changeJournal';
 import type { AppState, CategoryId, ItineraryDay, ItinerarySpot, PaymentId, Person, Receipt, SettlementSnapshot, TripPhase, TripProfile } from './types';
 
@@ -57,75 +56,13 @@ export function getItinerary(state: AppState): ItineraryDay[] {
 }
 
 export function validateItinerary(input: unknown): { ok: true; itinerary: ItineraryDay[] } | { ok: false; error: string } {
-  if (!Array.isArray(input)) return { ok: false, error: 'JSON 必須係 itinerary array' };
-  if (input.length === 0) return { ok: false, error: 'Itinerary 不可為空' };
-  const days: ItineraryDay[] = [];
-  const dates = new Set<string>();
-  for (const [idx, item] of input.entries()) {
-    if (!item || typeof item !== 'object') return { ok: false, error: `Day ${idx + 1}: 格式錯誤` };
-    const d = item as Partial<ItineraryDay>;
-    if (!isTripDate(d.date)) return { ok: false, error: `Day ${idx + 1}: date 必須係有效日期 YYYY-MM-DD` };
-    if (dates.has(d.date)) return { ok: false, error: d.date + ' 日期重複，請先合併同日行程。' };
-    dates.add(d.date);
-    if (!Array.isArray(d.spots)) return { ok: false, error: `Day ${idx + 1}: spots 必須係 array` };
-    if (d.spots.some(spot => !isTripName(spot?.name))) {
-      return { ok: false, error: d.date + ' 有行程點缺少有效名稱。' };
-    }
-    if (d.spots.some(spot => spot.endDate && !isTripDate(spot.endDate))) {
-      return { ok: false, error: d.date + ' 有無效抵達日期。' };
-    }
-    const times = [d.lodging?.checkIn, d.lodging?.checkOut, ...d.spots.flatMap(spot => [spot.time, spot.timeEnd])];
-    if (times.some(time => time && !normalizeSpotTime(time))) {
-      return { ok: false, error: d.date + ' 有無效時間，請用 HH:MM 格式或留空。' };
-    }
-    days.push({
-      date: String(d.date),
-      day: Number(d.day) || idx + 1,
-      region: String(d.region || d.city || `Day ${idx + 1}`),
-      city: d.city ? String(d.city) : '',
-      country: d.country ? String(d.country) : '',
-      timezone: d.timezone ? normalizeZone(d.timezone) : '',
-      currency: d.currency ? String(d.currency) : '',
-      highlight: d.highlight ? String(d.highlight) : '',
-      note: typeof d.note === 'string' ? d.note : '',
+  return validateDays(input, CATEGORIES, normalizeZone, item => {
+    const d = item as ItineraryDay;
+    return {
       ...(d.packing && { packing: packingSuggestions(d.packing) }),
-      ...(d.quiz && { quiz: dayQuestions({ ...d, spots: d.spots.filter(s => s && typeof s === 'object') } as ItineraryDay) }),
-      lodging: d.lodging && typeof d.lodging === 'object' ? {
-        name: String(d.lodging.name || ''),
-        address: d.lodging.address ? String(d.lodging.address) : '',
-        mapUrl: d.lodging.mapUrl ? String(d.lodging.mapUrl) : '',
-        checkIn: normalizeSpotTime(d.lodging.checkIn),
-        checkOut: normalizeSpotTime(d.lodging.checkOut),
-        bookingRef: d.lodging.bookingRef ? String(d.lodging.bookingRef) : '',
-        lat: coordinateNumber(d.lodging.lat, 90),
-        lon: coordinateNumber(d.lodging.lon, 180),
-        sourceText: d.lodging.sourceText ? String(d.lodging.sourceText) : '',
-        confidence: d.lodging.confidence === 'high' || d.lodging.confidence === 'medium' || d.lodging.confidence === 'low' ? d.lodging.confidence : undefined,
-      } : undefined,
-      spots: d.spots.map((s) => {
-        return {
-          time: normalizeSpotTime(s.time),
-          endDate: typeof s.endDate === 'string' ? s.endDate : undefined,
-          endTimezone: s.endTimezone ? normalizeZone(s.endTimezone) : undefined,
-          timeEnd: normalizeSpotTime(s.timeEnd),
-          name: s.name.trim(),
-          type: s.type === 'sightseeing' || CATEGORIES.some(category => category.id === s.type) ? s.type : 'other',
-          note: s.note ? String(s.note) : '',
-          address: s.address ? String(s.address) : '',
-          timezone: s.timezone ? normalizeZone(s.timezone) : '',
-          mapUrl: s.mapUrl ? String(s.mapUrl) : '',
-          lat: coordinateNumber(s.lat, 90),
-          lon: coordinateNumber(s.lon, 180),
-          bookingRef: s.bookingRef ? String(s.bookingRef) : '',
-          sourceText: s.sourceText ? String(s.sourceText) : '',
-          confidence: s.confidence === 'high' || s.confidence === 'medium' || s.confidence === 'low' ? s.confidence : undefined,
-        };
-      }),
-    });
-  }
-  days.sort((a, b) => a.date.localeCompare(b.date));
-  days.forEach((day, i) => { day.day = i + 1; });
-  return { ok: true, itinerary: days };
+      ...(d.quiz && { quiz: dayQuestions(d) }),
+    };
+  });
 }
 
 export function downloadJson(filename: string, value: unknown): void {

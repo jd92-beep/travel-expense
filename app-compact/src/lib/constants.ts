@@ -3,10 +3,13 @@ import type { AppState, ItineraryDay, StyleThemeKey, ThemePreference, TripThemeK
 // @ts-expect-error TS5097: Node's strip-types runner needs the extension.
 import { COMPACT_AI_MODELS, resolveCatalogAiModelId } from './providerCatalog.ts';
 
+// @ts-expect-error TS5097: Node's strip-types runner needs the extension.
+import { AUTOMATIC_ROUTE, DEFAULT_CHOICE } from './modelPolicy.ts';
+
 // App build version — single source of truth, shown in the Settings build label.
 // RULE: bump this on every code change (patch for fixes, minor for features) and
 // keep package.json "version" in sync. See HANDOVER.md "Build Versioning Rule".
-export const APP_VERSION = '0.58.0';
+export const APP_VERSION = '0.59.0';
 export const MAX_SYNC_RETRY_ATTEMPTS = 3;
 
 export const STORAGE_KEY = 'boss-japan-tracker';
@@ -18,7 +21,6 @@ export const DEFAULT_GOOGLE_BACKUP_MODEL = 'gemma-4-31b-it';
 export const DEFAULT_AI_MODEL_ID = 'openrouter/deepseek/deepseek-v4.1-flash-1214';
 export const DEFAULT_SCAN_VOICE_MODEL_ID = DEFAULT_AI_MODEL_ID;
 export const DEFAULT_VOICE_MODEL_ID = DEFAULT_AI_MODEL_ID;
-export const AUTOMATIC_AI_MODEL = 'auto';
 export const DEFAULT_TRIP_UPDATE_MODEL_ID = DEFAULT_AI_MODEL_ID;
 
 const STALE_GOOGLE_BACKUP_MODELS = new Set(['gemma-3-27b-it', 'gemma-4-31b', 'gemma-4-26b-a4b-it']);
@@ -37,13 +39,21 @@ export function normalizeThemePreference(value: unknown): ThemePreference {
 
 export function normalizeAiModelSettings<T extends Partial<Pick<AppState, 'scanModel' | 'voiceModel' | 'emailModel' | 'tripUpdateModel' | 'googleBackupModel'>>>(settings: T): T {
   const next = { ...settings };
-  if (!next.googleBackupModel || STALE_GOOGLE_BACKUP_MODELS.has(String(next.googleBackupModel))) {
-    next.googleBackupModel = DEFAULT_GOOGLE_BACKUP_MODEL;
+  if (next.googleBackupModel != null) {
+    const model = String(next.googleBackupModel).replace(/^(?:models|google)\//, '');
+    next.googleBackupModel = !model || STALE_GOOGLE_BACKUP_MODELS.has(model) ? DEFAULT_GOOGLE_BACKUP_MODEL : model;
   }
   for (const key of ['scanModel', 'voiceModel', 'emailModel', 'tripUpdateModel'] as const) {
-    const chosen = String(next[key] || '');
-    // Retired or hidden direct providers migrate to the automatic policy once.
-    if (chosen !== AUTOMATIC_AI_MODEL && !AI_MODELS.some(model => model.id === resolveCatalogAiModelId(chosen))) next[key] = AUTOMATIC_AI_MODEL;
+    // Sparse cloud settings must not undo a selection on this device. Preserve
+    // valid choices from another client even if Compact cannot run them.
+    if (next[key] == null) continue;
+    const chosen = String(next[key]).trim();
+    if (chosen === AUTOMATIC_ROUTE || chosen === DEFAULT_CHOICE) { next[key] = chosen; continue; }
+    if (!chosen || /^(?:openrouter\/)?(?:deepseek\/)?deepseek-v4\.1-flash-1017$/.test(chosen)) {
+      next[key] = DEFAULT_CHOICE;
+    } else {
+      next[key] = resolveCatalogAiModelId(chosen) || 'unsupported';
+    }
   }
   return next;
 }
@@ -122,10 +132,10 @@ export const DEFAULT_STATE: AppState = {
   credentialSession: '',
   credentialSessionExpiresAt: 0,
   aiTranslationLanguage: 'yue-HK',
-  scanModel: AUTOMATIC_AI_MODEL,
-  voiceModel: AUTOMATIC_AI_MODEL,
-  emailModel: AUTOMATIC_AI_MODEL,
-  tripUpdateModel: AUTOMATIC_AI_MODEL,
+  scanModel: DEFAULT_CHOICE,
+  voiceModel: DEFAULT_CHOICE,
+  emailModel: DEFAULT_CHOICE,
+  tripUpdateModel: DEFAULT_CHOICE,
   googleBackupModel: DEFAULT_GOOGLE_BACKUP_MODEL,
   hiddenAiModels: [],
   themePreference: 'auto',

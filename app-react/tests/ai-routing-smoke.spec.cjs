@@ -471,3 +471,80 @@ test('Trip 429 stops on the selected provider and preserves the original paragra
   await expect(page.getByPlaceholder(/下次/)).toHaveValue(source);
   expect(calls).toEqual([['trip', 'gemini-3.1-flash', 'extract']]);
 });
+
+test('React saves only reviewed itinerary data and rejects a stale result after changing models', async ({page})=>{
+  test.skip(process.env.SUPABASE_AI_SMOKE === '1','Uses a local snapshot and a synthetic Google session.');
+  await installPersonalFixture(page);
+  await page.setViewportSize({width:350,height:790});
+  const inputs=[];
+  await page.route('**/google/json', async route=>{
+    const data=route.request().postDataJSON();
+    inputs.push(data.input);
+    return route.fulfill({json:{ok:true,data:{trip:{
+      id:'unrelated',name:'Seoul edit',destinationSummary:'Seoul',startDate:'2026-07-10',endDate:'2026-07-10',
+      sourceId:'foreign',supabaseId:'foreign',notionPageId:'foreign',notionDb:'foreign',version:2000,archived:true,
+      budget:1000000,homeCurrency:'CAD',currencies:['CAD'],sharing:{role:'viewer'},itinerary:[
+        {date:'2026-07-10',day:1,spots:[{name:'Museum',time:'10:30',spotId:'unrelated',type:'other'}]},
+      ],
+    }}}});
+  });
+  await page.addInitScript(()=>{
+    window.__disable_supabase_configured=true;
+    localStorage.setItem('travel-expense-react:device-trust:v1',JSON.stringify({ok:true,exp:Date.now()+3600000}));
+    const trip={id:'trip-local',sourceId:'source-own',supabaseId:'previous-cloud-id',notionPageId:'previous-page-id',
+      name:'Seoul',destinationSummary:'Seoul',startDate:'2026-07-10',endDate:'2026-07-11',
+      active:true,createdAt:1,updatedAt:4,version:3,itineraryVersion:6,homeCurrency:'HKD',currencies:['HKD','KRW'],
+      timezones:['Asia/Seoul'],budget:87000,itinerary:[
+        {date:'2026-07-10',day:1,region:'Seoul',spots:[{name:'Palace',time:'08:00',bookingRef:'dont-share-ref',address:'dont-share-address',type:'other'}]},
+        {date:'2026-07-11',day:2,region:'Seoul',spots:[{name:'Market',time:'10:00',note:'dont-share-note',type:'other'}]},
+      ]};
+    localStorage.setItem('boss-japan-tracker',JSON.stringify({
+      lastTab:'settings',autoSync:false,activeTripId:trip.id,tripName:trip.name,tripCurrency:'KRW',trips:[trip],
+      budget:trip.budget,tripDateRange:{start:trip.startDate,end:trip.endDate},customItinerary:trip.itinerary,
+      emailModel:'automatic-v1',tripUpdateModel:'google/gemini-3.1-flash',receipts:[],
+    }));
+  });
+  await page.goto('http://localhost:8902/travel-expense/react/#settings');
+  const open=async name=>{
+    const button=page.getByRole('button',{name});
+    if(await button.getAttribute('aria-expanded')!=='true') await button.click();
+  };
+  await open(/AI 模型選擇/);
+  const email=page.getByLabel('Email model');
+  await expect(email).toHaveValue('');
+  await expect(email.locator('option:checked')).toContainText('不支援');
+  await expect(page.getByLabel('Scan model').locator('option[value="kimi/kimi-code"]')).toHaveCount(0);
+  await open(/AI 行程更新/);
+  const paragraph=page.getByLabel('行程及預訂原文');
+  const text='2026-07-10 Seoul\n10:30 Museum';
+  await paragraph.fill(text);
+  const analyze=page.getByRole('button',{name:/用已選模型分析/});
+  await analyze.click();
+  const apply=page.getByRole('button',{name:'確認並套用行程'});
+  await expect(apply).toBeEnabled();
+  await page.getByText(/檢查每日行程/).click();
+  await expect(page.locator('.trip-preview')).toContainText('Palace');
+  await expect(page.locator('.trip-preview')).toContainText('Museum');
+  await expect(page.locator('.trip-preview')).toContainText('Market');
+  expect(JSON.stringify(inputs)).not.toMatch(/dont-share|previous-cloud-id|trip-local|previous-page-id|87000/);
+  await page.getByLabel('Trip update model').selectOption('google/gemini-2.5-flash');
+  await expect(apply).toBeDisabled();
+  await expect(paragraph).toHaveValue(text);
+  await page.getByLabel('Trip update model').selectOption('google/gemini-3.1-flash');
+  await expect(apply).toBeDisabled();
+  await analyze.click();
+  await expect(apply).toBeEnabled();
+  await apply.click();
+  const current=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('boss-japan-tracker')));
+  await expect.poll(async()=>(await current()).tripName).toBe('Seoul edit');
+  const saved=await current();
+  expect(saved.trips).toHaveLength(1);
+  expect(saved.trips[0]).toMatchObject({id:'trip-local',homeCurrency:'HKD',budget:87000,
+    supabaseId:'previous-cloud-id',sourceId:'source-own',version:4,itineraryVersion:7});
+  expect(saved.trips[0].sharing).toBeUndefined();
+  expect(saved.trips[0].itinerary).toHaveLength(2);
+  expect(saved.trips[0].itinerary[1].spots[0].name).toBe('Market');
+  expect(saved.syncQueue.filter(item=>item.type==='trip' && item.entityId==='trip-local')).toHaveLength(1);
+  expect(inputs).toHaveLength(2);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});

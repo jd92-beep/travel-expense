@@ -1,3 +1,5 @@
+import { currencyOfTrip } from '../../../../contracts/trip-currency';
+import { moneyText } from '../../../../contracts/ledger-money';
 import { itineraryQuestions, tripPacking } from '../../lib/journeyActivities';
 import { aiChecklistItems } from '../../lib/journeyTools';
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from 'lucide-react';
@@ -112,6 +114,10 @@ export function TripReviewModal({ state, tripDraft, setTripDraftModalOpen, apply
               <p id="trip-confirm-description" className="muted">
                 {tripReviewDraft.trip.startDate} → {tripReviewDraft.trip.endDate} · {tripReviewDraft.trip.destinationSummary}
               </p>
+              <strong>{tripReviewDraft.trip.id === state.activeTripId ? '更新目前旅程' : '另建新旅程，原有紀錄不變'}
+                {!!tripReviewDraft.trip.budget && ' · 預算 ' + currencyOfTrip(tripReviewDraft.trip) + ' ' +
+                  moneyText(tripReviewDraft.trip.budget, currencyOfTrip(tripReviewDraft.trip))}
+              </strong>
               <small>所選模型 · {tripUpdateModelName}</small>
             </div>
             <div className="trip-confirm-summary">

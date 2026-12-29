@@ -7,6 +7,7 @@ import { GoogleReceiptOcr } from '../components/GoogleReceiptOcr';
 import { RateReference } from '../components/RateReference';
 import { CalculatorButton } from '../components/AmountCalculator';
 import { CurrencyCalculator, RateModeSwitch } from '../components/CurrencyTools';
+import { automaticNotice } from '../lib/modelPolicy';
 import { isQuotaOrRateLimitError, parseTextWithAi, scanReceiptImage } from '../lib/ai';
 import { convertAmount, currencyPrefix, fetchLiveCurrencySnapshot, formatReceiptAmount, loadCurrencySnapshot, perHkdForCurrency, usableSnapshot, SUPPORTED_CURRENCIES, type CurrencySnapshot } from '../lib/currency';
 import { categoryById, displayStore, getItinerary, getPersons, receiptCurrencyForDate, getReceiptTripAmount, getResolvedTripCurrency, isPendingReceipt, todayForReceipts } from '../lib/domain';
@@ -398,6 +399,7 @@ export function Scan({
           </header>
 
           <div className="planner-capture-panel"><div className="planner-panel-heading"><div><Camera size={18} /><h3>收據掃描</h3></div><span>相片交畀 AI · 你嚟確認</span></div>
+          {automaticNotice(state.scanModel, true) && <p className="rb-privacy">{automaticNotice(state.scanModel, true)}</p>}
           <JourneyCover trip={trip} className="planner-scan-cover" />
           <div className="scan-press" aria-live="polite">
             {reading ? (
@@ -481,7 +483,7 @@ export function Scan({
 
           {mode === 'voice' && (
             <div ref={modePanelRef} className="scan-sheet" role="region" aria-label="語音記帳">
-              <p className="muted">語音由裝置或瀏覽器服務處理。按「解析」會將文字交畀所選 AI。</p>
+              <p className="muted">語音由裝置或瀏覽器服務處理。按「解析」會將文字交畀所選 AI。{automaticNotice(state.voiceModel)}</p>
               <div className="scan-sheet-actions">
                 <button className="secondary" type="button" onClick={startSpeech} disabled={isListening || occupied}>
                   <Mic size={18} className={isListening ? 'scan-listening' : ''} aria-hidden="true" /> {isListening ? '聆聽中…' : '開始聽'}
@@ -504,7 +506,7 @@ export function Scan({
                   <RefreshCw size={18} className={busy === 'notion' || busy === 'cloud' ? 'spin' : ''} aria-hidden="true" /> 即時同步
                 </button>
               </div>
-              <p className="muted">不讀取共享信箱。解析時會將文字或截圖交畀所選 AI，請先刪去唔需要嘅個人資料。</p>
+              <p className="muted">不讀取共享信箱。解析時會將文字或截圖交畀所選 AI，請先刪去唔需要嘅個人資料。{automaticNotice(state.emailModel)}{automaticNotice(state.scanModel, true)}</p>
               <textarea value={emailText} onChange={(e) => setEmailText(e.target.value)} rows={4} aria-label="Email 文字" placeholder="貼上預訂確認信" />
               <div className="scan-sheet-actions">
                 <StatefulActionButton className="primary" type="button" disabled={!emailText.trim() || occupied} onClick={handleEmailParse}>

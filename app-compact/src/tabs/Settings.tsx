@@ -1,3 +1,5 @@
+import { applyReview } from '../../../contracts/trip-review';
+import { useTripReview } from '../../../contracts/ui/useTripReview';
 import type { ExitAction } from '../../../contracts/account-exit';
 import { Cloud, LogOut, NotebookText, Plane, RotateCcw, Server, ShieldCheck, Sparkles } from 'lucide-react';
 import type { Dispatch, SetStateAction } from 'react';
@@ -13,12 +15,12 @@ import {
 import { getPersons } from '../lib/domain';
 import { enqueueChange } from '../lib/changeJournal';
 import { canUseNotionMirror, notionMirrorGuardMessage } from '../lib/notionAccess';
-import type { AppState, SyncEngineState, TripDraft, TripProfile } from '../lib/types';
+import type { AppState, SyncEngineState, TripDraft } from '../lib/types';
 import type { useSupabaseAuth } from '../lib/supabase';
 import { GlassCard, StatusPill, Toast } from '../components/ui';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../components/ui/tooltip';
 import { useModalOpenClass } from '../lib/useModalOpenClass';
-import { nonHomeCurrency, type SettingsContext } from './settings/shared';
+import type { SettingsContext } from './settings/shared';
 import { syncQueueSummary } from './settings/reports';
 import { PeopleSection } from './settings/PeopleSection';
 import { AiModelsSection } from './settings/AiModelsSection';
@@ -29,7 +31,6 @@ import { ExchangeRateSection } from './settings/ExchangeRateSection';
 import { TripSharingSection } from './settings/TripSharingSection';
 import { TripUpdateSection } from './settings/TripUpdateSection';
 import { TripReviewModal } from './settings/TripReviewModal';
-import { tripReviewScope } from './settings/tripReview';
 import { CredentialsSection } from './settings/CredentialsSection';
 import { DataSection } from './settings/DataSection';
 import { AccountSection } from './settings/AccountSection';
@@ -92,22 +93,12 @@ export function Settings({
     [state.trips, state.activeTripId, state.tripName, state.tripDateRange, state.customItinerary, state.tripCurrency, state.budget],
   );
   const trips = state.trips?.length ? state.trips : [currentTrip];
-  const nonHomeCurrencyForTrip = (trip: Partial<TripProfile> | undefined, fallback = 'JPY') => nonHomeCurrency(state, trip, fallback);
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState('');
-  // AI, file reads and Notion can complete after a trip switch, cloud update or role change.
-  const scope = tripReviewScope(currentTrip);
-  const latestScope = useRef(scope);
-  useLayoutEffect(() => {
-    latestScope.current = scope;
-    return () => { latestScope.current = ''; };
-  }, [scope]);
-  const isTripCurrent = () => latestScope.current === scope;
-  const [review, setReview] = useState<{ draft: TripDraft; scope: string } | null>(null);
-  const setTripDraft = (draft: TripDraft | null) => setReview(draft ? { draft, scope } : null);
-  const tripDraft = review?.draft || null;
-  const staleReview = !!review && review.scope !== scope;
+  const { base, target, isTripCurrent, tripDraft, setTripDraft, staleReview, blockedReason } =
+    useTripReview<TripDraft>(state, currentTrip, storageScope);
   const [tripDraftModalOpen, setTripDraftModalOpen] = useState(false);
+  useLayoutEffect(() => { setTripDraftModalOpen(false); }, [target]);
   const [personalNotionDb, setPersonalNotionDb] = useState(state.notionDb || '');
   const [personalNotionStatus, setPersonalNotionStatus] = useState<PersonalNotionStatus | null>(null);
   const sharingSession = supabaseAuth.session;
@@ -231,69 +222,15 @@ export function Settings({
     return false;
   }
 
-  function applyTripDraft(draft: TripDraft) {
-    if (!isTripCurrent() || staleReview || currentTrip.sharing?.role === 'viewer') {
-      setStatus('旅程或權限已改變，請重新開啟行程。');
+  function applyTripDraft(draft: TripDraft, linkedPage?: string) {
+    if (!isTripCurrent() || blockedReason || !tripDraft || draft.trip.id !== tripDraft.trip.id) {
+      setStatus(blockedReason || '旅程或權限已改變，請重新開啟行程。');
       return;
     }
-    setState((prev) => {
-      const active = activeTrip(prev);
-      if (tripReviewScope(active) !== scope || active.sharing?.role === 'viewer') return prev;
-      const now = Date.now();
-      const prevTrips = prev.trips?.length ? prev.trips : [activeTrip(prev)];
-      // Snapshot outgoing active-trip people even when the draft trip id is brand new
-      // (switchTrip returns null if the target trip does not exist yet).
-      const prevTripId = prev.activeTripId;
-      const peopleByTripId = { ...(prev.peopleByTripId || {}) };
-      const shareRatiosByTripId = { ...(prev.shareRatiosByTripId || {}) };
-      if (prevTripId && prevTripId !== draft.trip.id && prev.persons?.length) {
-        peopleByTripId[prevTripId] = prev.persons;
-        if (prev.shareRatios) shareRatiosByTripId[prevTripId] = prev.shareRatios;
-      }
-      const exists = prevTrips.some((trip) => trip.id === draft.trip.id);
-      if (exists && draft.trip.id !== active.id) return prev;
-      // Manual reviews and AI edits both need a fresh mutation and itinerary version.
-      const tripsNext = exists
-        ? prevTrips.map((trip) => trip.id === draft.trip.id ? {
-          ...draft.trip, active: true, archived: false, updatedAt: now,
-          version: active.version + 1,
-          itineraryVersion: (active.itineraryVersion ?? active.version) + 1,
-          supabaseId: active.supabaseId || draft.trip.supabaseId,
-          notionPageId: draft.trip.notionPageId || active.notionPageId,
-        } : { ...trip, active: false })
-        : [...prevTrips.map((trip) => ({ ...trip, active: false })), { ...draft.trip, active: true, archived: false }];
-      return migrateAppState({
-        ...prev,
-        peopleByTripId,
-        shareRatiosByTripId,
-        // Applying a trip draft does not change the live companion list; maps snapshot the outgoing trip.
-        persons: prev.persons,
-        shareRatios: prev.shareRatios,
-        activeTripId: draft.trip.id,
-        trips: tripsNext,
-        tripName: draft.trip.name,
-        tripDateRange: { start: draft.trip.startDate, end: draft.trip.endDate },
-        tripCurrency: nonHomeCurrencyForTrip(draft.trip, prev.tripCurrency),
-        budget: draft.trip.budget,
-        customItinerary: draft.trip.itinerary,
-        // Personal day/spot patches must not re-key onto a newly extracted itinerary.
-        itineraryOverrides: {},
-        settingsUpdatedAt: now,
-        syncQueue: enqueueChange(enqueueChange(prev.syncQueue, {
-          type: 'trip',
-          entityId: draft.trip.id,
-          op: exists ? 'update' : 'create',
-          payload: {
-            sourceId: draft.trip.sourceId || `trip_${draft.trip.id}`,
-            updatedAt: exists ? now : draft.trip.updatedAt,
-          },
-        }), {
-          type: 'settings',
-          entityId: 'app-settings',
-          op: 'upsert',
-          payload: { updatedAt: now },
-        }),
-      });
+    const now = Date.now();
+    setState(prev => {
+      const next = applyReview(prev, activeTrip(prev), base, draft.trip, now, linkedPage);
+      return next === prev ? prev : migrateAppState(next);
     });
     setTripDraft(null);
     setTripDraftModalOpen(false);
@@ -435,6 +372,7 @@ export function Settings({
       <ExchangeRateSection ctx={ctx} />
       <TripSharingSection ctx={ctx} sharingSession={sharingSession} />
       <TripUpdateSection
+        key={target}
         ctx={ctx}
         tripDraft={staleReview ? null : tripDraft}
         setTripDraft={setTripDraft}
@@ -465,7 +403,7 @@ export function Settings({
 
       {tripDraftModalOpen && tripDraft && (
         <TripReviewModal state={state} tripDraft={tripDraft} setTripDraftModalOpen={setTripDraftModalOpen} applyTripDraft={applyTripDraft}
-          blockedReason={staleReview ? '旅程已更新，請關閉並重新分析。' : currentTrip.sharing?.role === 'viewer' ? '你只可以查看呢個旅程。' : ''} />
+          blockedReason={blockedReason} />
       )}
 
       {status && <Toast tone={/失敗|未連線|暫停|請輸入/.test(status) ? 'warning' : 'success'}>{status}</Toast>}

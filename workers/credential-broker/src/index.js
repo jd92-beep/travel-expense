@@ -1,10 +1,11 @@
+import { isQuotaOrRateLimitError, stopsProviderSwitch } from '../../../contracts/ai-error-kind.mjs';
 import { receiptPlaceQuery, resolveReceiptPlace, itineraryRouteQuery, computeItineraryRoute } from './google-maps-mcp.js';
 import { receiptImage, receiptBridgeUrl, reserveReceiptOcr } from './google-receipt-ocr.js';
 import { buildReceiptPrompt, buildTextReceiptPrompt, buildTripExtractionPrompt, buildTripOrganizePrompt } from './travel-prompts.js';
 import { PROVIDER_MODELS, aiModelRecord } from './provider-catalog.js';
 
 const SERVICE = 'travel-expense-credential-broker';
-const VERSION = '2026.12.15.1';
+const VERSION = '2026.12.30.1';
 const SESSION_HEADER = 'X-Travel-Session';
 const SUPABASE_AUTH_HEADER = 'X-Supabase-Auth';
 const SESSION_TTL_MS = 1000 * 60 * 60 * 8;
@@ -15,7 +16,6 @@ const PROVIDERS = ['notion', 'kimi', 'google', 'weatherapi', 'mimo', 'volcano', 
 const NOTION_VERSION = '2022-06-28';
 const KIMI_DEFAULT_BASE = 'https://api.kimi.com/coding/v1';
 const MIMO_DEFAULT_BASE = 'https://token-plan-sgp.xiaomimimo.com/v1';
-const MIMO_PAYG_BASE = 'https://api.xiaomimimo.com/v1';
 const VOLCANO_DEFAULT_BASE = 'https://ark.cn-beijing.volces.com/api/plan/v3';
 const GOOGLE_DEFAULT_MODEL = 'gemma-4-31b-it';
 const RATE_WINDOW_MS = 1000 * 60 * 15;
@@ -891,9 +891,10 @@ async function personalAi(request, env, path) {
   } catch (error) {
     // Upstream error messages may echo request content or credentials. Preserve only the status.
     const status = Number(error.status) || 502;
-    if (status === 429 || /quota|daily.limit|rate.limit/i.test(error.message)) throw new HttpError('Provider quota exceeded',429);
+    if (isQuotaOrRateLimitError(error)) throw new HttpError('Provider quota exceeded',429);
     if (status === 502 && /不完整/.test(error.message)) throw new HttpError('模型輸出不完整',502);
-    throw new HttpError('Travel task failed (' + status + ')',status);
+    const maySwitch = provider === 'openrouter' && ai?.kind !== 'test' && error?.maySwitch === true;
+    throw modelFailure(status, maySwitch, 'Travel task failed (' + status + ')');
   }
 }
 
@@ -1126,6 +1127,39 @@ function assertPersonalNotionScope(path, body, databaseId, credential, user) {
   }
 }
 
+// AI-only: a 502 can also mean that a request was already in flight
+// when the network dropped. Mark only a positive upstream rejection or
+// complete unusable output; never infer permission from a status alone.
+function modelFailure(status, maySwitch = false, message = 'Travel task unavailable') {
+  const error = new HttpError(message, status);
+  if (maySwitch) error.maySwitch = true;
+  return error;
+}
+
+async function readAiProvider(response) {
+  const text = await readTextWithLimit(response.body, response.headers.get('Content-Length'));
+  let data;
+  try { data = JSON.parse(text); }
+  catch {
+    if (response.status === 429 || isQuotaOrRateLimitError(text)) throw modelFailure(429);
+    const status = response.ok ? 502 : response.status;
+    throw modelFailure(status, !response.ok && [500, 502, 503].includes(status) && !stopsProviderSwitch(text));
+  }
+  if (!response.ok || data?.error || data?.ok === false) {
+    if (response.status === 429 || isQuotaOrRateLimitError(data)) throw modelFailure(429);
+    const code = response.ok ? Number(data?.error?.code ?? data?.status) : response.status;
+    const status = Number.isInteger(code) && code >= 400 && code <= 599 ? code : 502;
+    throw modelFailure(status, [500, 502, 503].includes(code) && !stopsProviderSwitch(data));
+  }
+  if (data?.choices?.[0]?.error) {
+    const error = data.choices[0].error;
+    if (isQuotaOrRateLimitError(error)) throw modelFailure(429);
+    throw modelFailure(502, false);
+  }
+  if (data?.promptFeedback?.blockReason || data?.choices?.[0]?.message?.refusal) throw modelFailure(422);
+  return data;
+}
+
 async function parseProviderJson(response) {
   const text = await readTextWithLimit(response.body, response.headers.get('Content-Length'));
   let data = {};
@@ -1213,7 +1247,7 @@ async function compatibleJson(env, provider, prompt, kind, image, model, candida
     // Email/voice output is an array, so json_object would break that contract.
     if (record.responseFormat && ['scan', 'trip'].includes(kind)) payload.response_format = { type: 'json_object' };
   }
-  const data = await parseProviderJson(await fetch(`${base}/chat/completions`, {
+  const data = await readAiProvider(await fetch(`${base}/chat/completions`, {
     method: 'POST', redirect:'error', headers: { Authorization: `Bearer ${credential.secret}`, 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
   }));
   logUsage(provider, model, kind, data);
@@ -1240,7 +1274,7 @@ function jsonMessages(prompt, image) {
 async function kimiJson(env, prompt, kind, image, requestedModel, credential) {
   if (!credential?.secret) throw new Error('Kimi credential missing');
   const base = String(KIMI_DEFAULT_BASE).replace(/\/+$/, '');
-  const data = await parseProviderJson(await fetch(`${base}/chat/completions`, {
+  const data = await readAiProvider(await fetch(`${base}/chat/completions`, {
     method: 'POST', redirect:'error',
     headers: {
       Authorization: `Bearer ${credential.secret}`,
@@ -1277,30 +1311,18 @@ async function mimoJson(env, prompt, kind, image, requestedModel, credential) {
 }
 
 async function mimoChatCompletion(env, credential, body) {
-  const bases = [
-    String(credential.purpose === 'personal-ai-key' ? MIMO_DEFAULT_BASE : env.MIMO_API_BASE || MIMO_DEFAULT_BASE).replace(/\/+$/, ''),
-    MIMO_PAYG_BASE,
-  ].filter((base, index, list) => base && list.indexOf(base) === index);
-  let lastError = null;
-  for (const base of bases) {
-    const response = await fetch(`${base}/chat/completions`, {
-      method: 'POST', redirect:'error',
-      headers: {
-        'api-key': credential.secret,
-        Authorization: `Bearer ${credential.secret}`,
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify(body),
-    });
-    try {
-      return await parseProviderJson(response);
-    } catch (error) {
-      lastError = error;
-      if (Number(error?.status) !== 404) throw error;
-    }
-  }
-  throw lastError || new Error('Mimo provider unavailable');
+  // A 404 on the token plan does not authorize a second paid PAYG call.
+  const base = String(credential.purpose === 'personal-ai-key' ? MIMO_DEFAULT_BASE : env.MIMO_API_BASE || MIMO_DEFAULT_BASE).replace(/\/+$/, '');
+  return readAiProvider(await fetch(`${base}/chat/completions`, {
+    method: 'POST', redirect: 'error',
+    headers: {
+      'api-key': credential.secret,
+      Authorization: `Bearer ${credential.secret}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify(body),
+  }));
 }
 
 async function googleJson(env, prompt, kind, image, requestedModel, credential) {
@@ -1309,7 +1331,7 @@ async function googleJson(env, prompt, kind, image, requestedModel, credential) 
   const parts = [{ text: prompt }];
   if (image?.base64) parts.push({ inlineData: { mimeType: image.mime, data: image.base64 } });
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-  const data = await parseProviderJson(await fetch(url, {
+  const data = await readAiProvider(await fetch(url, {
     method: 'POST', redirect:'error',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': credential.secret },
     body: JSON.stringify({
@@ -1412,57 +1434,33 @@ async function weatherApiForecast(env, { lat, lon, days }) {
 }
 
 function extractJson(text, kind, finishReason) {
-  if (kind === 'trip' && (finishReason === 'length' || finishReason === 'MAX_TOKENS')) {
-    throw new HttpError('行程回覆超過輸出上限，請分段輸入；未接受不完整的 AI 行程。', 502);
+  // The health contract is deliberately NOT a JSON generation task. A short
+  // provider acknowledgement such as plain "OK" is enough, never user data.
+  if (kind === 'test') {
+    if (typeof text !== 'string' || !text.trim()) throw modelFailure(502);
+    return { ok: true };
   }
-  if (typeof text !== 'string' || !text.trim()) throw new HttpError('Model returned empty content', 502);
-  const cleaned = String(text || '').trim().replace(/^```(?:json)?/i, '').replace(/```$/i, '').trim();
-  try {
-    return JSON.parse(cleaned);
-  } catch {
-    const firstBrace = cleaned.indexOf('{');
-    const firstBracket = cleaned.indexOf('[');
-    let start = -1;
-    if (firstBrace !== -1 && firstBracket !== -1) start = Math.min(firstBrace, firstBracket);
-    else if (firstBrace !== -1) start = firstBrace;
-    else if (firstBracket !== -1) start = firstBracket;
-    if (start === -1) throw new Error('Provider returned non-JSON response');
-
-    let str = cleaned.slice(start);
-    let inString = false;
-    let escape = false;
-    const stack = [];
-    let endIdx = -1;
-    for (let i = 0; i < str.length; i++) {
-      const char = str[i];
-      if (escape) { escape = false; continue; }
-      if (char === '\\') { escape = true; continue; }
-      if (char === '"') { inString = !inString; continue; }
-      if (!inString) {
-        if (char === '{') stack.push('}');
-        else if (char === '[') stack.push(']');
-        else if (char === '}' || char === ']') {
-          if (stack.length > 0 && stack[stack.length - 1] === char) {
-            stack.pop();
-            if (stack.length === 0) { endIdx = i; break; }
-          }
-        }
-      }
-    }
-    
-    if (endIdx !== -1) {
-      str = str.slice(0, endIdx + 1);
-    } else {
-      if (inString) str += '"';
-      while (stack.length > 0) str += stack.pop();
-    }
-    
-    try {
-      return JSON.parse(str);
-    } catch {
-      throw new Error('Provider returned non-JSON response');
-    }
+  if (/^(?:content_filter|safety|recitation|prohibited_content|blocklist|spii)$/i.test(String(finishReason))) {
+    throw modelFailure(422);
   }
+  if (finishReason === 'length' || finishReason === 'MAX_TOKENS') {
+    throw modelFailure(502, false, '模型輸出不完整');
+  }
+  if (typeof text !== 'string' || !text.trim()) throw modelFailure(502, true);
+  const cleaned = text.trim().replace(/^```(?:json)?/i, '').replace(/```$/i, '').trim();
+  let parsed;
+  try { parsed = JSON.parse(cleaned); }
+  catch {
+    // Never manufacture a missing closing string/bracket or silently drop
+    // the remaining receipts. A complete model response is required.
+    if (isQuotaOrRateLimitError(cleaned)) throw modelFailure(429);
+    throw modelFailure(502, !stopsProviderSwitch(cleaned));
+  }
+  if (parsed?.error || parsed?.ok === false) {
+    if (isQuotaOrRateLimitError(parsed)) throw modelFailure(429);
+    throw modelFailure(502, false);
+  }
+  return parsed;
 }
 
 function normalizeZone(value) {
@@ -1643,7 +1641,7 @@ async function kimiJsonWithCredential(env, credential, requestedModel) {
 async function volcanoJson(env, prompt, kind, image, requestedModel, credential) {
   if (!credential?.secret) throw new Error('Volcano credential missing');
   const base = String(VOLCANO_DEFAULT_BASE).replace(/\/+$/, '');
-  const data = await parseProviderJson(await fetch(`${base}/chat/completions`, {
+  const data = await readAiProvider(await fetch(`${base}/chat/completions`, {
     method: 'POST', redirect:'error',
     headers: {
       Authorization: `Bearer ${credential.secret}`,
@@ -1989,7 +1987,7 @@ async function handleRequest(request, env) {
     return json({ ok: false, error: 'Not found' }, 404, cors);
   } catch (error) {
     const status = Number(error?.status || 500);
-    return json({ ok: false, error: redact(error?.message || error) }, status, cors);
+    return json({ ok: false, error: redact(error?.message || error), ...(error?.maySwitch === true && { maySwitch: true }) }, status, cors);
   }
 }
 

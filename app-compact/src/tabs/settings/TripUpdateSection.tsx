@@ -1,10 +1,11 @@
+import { reviewBlock, reviewKey } from '../../../../contracts/trip-review';
 import { Plane, RotateCcw, Sparkles } from 'lucide-react';
 import { useState } from 'react';
 import { AccordionCard } from '../../components/AccordionCard';
 import { hasUsefulTripItinerary, parseTripParagraph } from '../../lib/ai';
 import { DEFAULT_TRIP_UPDATE_MODEL_ID } from '../../lib/constants';
 import { activeTrip } from '../../domain/trip/normalize';
-import { applyItineraryEdit } from '../../lib/domain';
+import { applyItineraryEdit, bakeItineraryOverrides } from '../../lib/domain';
 import {
   redactedError,
 } from '../../lib/credentialBroker';
@@ -13,12 +14,13 @@ import {
 } from '../../lib/notion';
 import type { TripDraft, TripProfile } from '../../lib/types';
 import { currenciesForTrip, type SettingsContext } from './shared';
-import { tripDraftPreviewStats, tripReviewScope } from './tripReview';
+import { tripDraftPreviewStats } from './tripReview';
 import { aiModelLabel } from './aiModels';
 
-export function TripUpdateSection({ ctx, tripDraft, setTripDraft, setTripDraftModalOpen, applyTripDraft, requireNotionMirror }: { ctx: SettingsContext; tripDraft: TripDraft | null; setTripDraft: (draft: TripDraft | null) => void; setTripDraftModalOpen: (open: boolean) => void; applyTripDraft: (draft: TripDraft) => void; requireNotionMirror: (label: string) => boolean }) {
+export function TripUpdateSection({ ctx, tripDraft, setTripDraft, setTripDraftModalOpen, applyTripDraft, requireNotionMirror }: { ctx: SettingsContext; tripDraft: TripDraft | null; setTripDraft: (draft: TripDraft | null) => void; setTripDraftModalOpen: (open: boolean) => void; applyTripDraft: (draft: TripDraft, linkedPage?: string) => void; requireNotionMirror: (label: string) => boolean }) {
   const { state, setState, busy, setStatus, run, currentTrip, isTripCurrent } = ctx;
-  const readOnly = currentTrip.sharing?.role === 'viewer';
+  const block = reviewBlock(state, currentTrip);
+  const readOnly = !!block;
   const currenciesForTripLocal = (trip: Partial<TripProfile> | undefined) => currenciesForTrip(state, trip);
   const [tripParagraph, setTripParagraph] = useState('');
   const tripUpdateModelId = state.tripUpdateModel || DEFAULT_TRIP_UPDATE_MODEL_ID;
@@ -29,10 +31,10 @@ export function TripUpdateSection({ ctx, tripDraft, setTripDraft, setTripDraftMo
     <>
     <AccordionCard id="settings-trip-update" eyebrow="AI" title="AI 行程更新" icon={<Sparkles />} defaultOpen={false}>
       <p className="muted">貼上行程或預訂，由 {tripUpdateModelName} 整理。確認後先更新，固定清單不變。</p>
-      {readOnly && <p className="muted">你只可以查看呢個旅程。</p>}
+      {block && <p className="muted">{block}</p>}
       <textarea
         aria-label="行程及預訂原文"
-        readOnly={readOnly || busy === '分析行程'}
+        readOnly={readOnly || !!busy}
         rows={4}
         value={tripParagraph}
         onChange={(e) => { setTripParagraph(e.target.value); if (tripDraft) setTripDraft(null); }}
@@ -46,7 +48,10 @@ export function TripUpdateSection({ ctx, tripDraft, setTripDraft, setTripDraftMo
           onClick={() => run('分析行程', async () => {
             try {
               setTripDraft(null);
-              const draft = await parseTripParagraph(tripParagraph, state);
+              const baked = bakeItineraryOverrides(state);
+              const source = baked ? { ...state, trips: (state.trips || [currentTrip]).map(t =>
+                t.id === currentTrip.id ? { ...t, itinerary: baked } : t) } : state;
+              const draft = await parseTripParagraph(tripParagraph, source, isTripCurrent);
               if (!isTripCurrent()) throw new Error('旅程已更新，請重新分析。');
               const hasSpots = hasUsefulTripItinerary(draft);
               if (!hasSpots) {
@@ -66,8 +71,8 @@ export function TripUpdateSection({ ctx, tripDraft, setTripDraft, setTripDraftMo
         >
           {busy === '分析行程' ? <RotateCcw size={18} className="spin" /> : <Plane size={18} />} 用已選模型分析
         </button>
-        {tripDraft && <button className="secondary" type="button" onClick={() => setTripDraftModalOpen(true)}>開啟確認視窗</button>}
-        {tripDraft && <button className="secondary" type="button" onClick={() => { setTripDraft(null); setTripDraftModalOpen(false); }}>清除 preview</button>}
+        {tripDraft && <button className="secondary" type="button" disabled={!!busy} onClick={() => setTripDraftModalOpen(true)}>開啟確認視窗</button>}
+        {tripDraft && <button className="secondary" type="button" disabled={!!busy} onClick={() => { setTripDraft(null); setTripDraftModalOpen(false); }}>清除 preview</button>}
       </div>
       <div style={{ marginTop: '0.75rem', paddingTop: '0.75rem', borderTop: '1px dashed rgba(0,0,0,.12)' }}>
         <p className="muted" style={{ margin: '0 0 0.4rem' }}>不可逆操作</p>
@@ -77,10 +82,10 @@ export function TripUpdateSection({ ctx, tripDraft, setTripDraft, setTripDraftMo
             type="button"
             disabled={!!busy || readOnly || !currentTrip.id}
             onClick={() => {
-              if (!window.confirm('清空 AI 行程？其他設定會保留。')) return;
+              if (!isTripCurrent() || !window.confirm('清空 AI 行程？其他設定會保留。')) return;
               setState(prev => {
                 const active = activeTrip(prev);
-                if (tripReviewScope(active) !== tripReviewScope(currentTrip) || active.sharing?.role === 'viewer') return prev;
+                if (reviewBlock(prev, active) || reviewKey(prev, active) !== reviewKey(state, currentTrip)) return prev;
                 return { ...applyItineraryEdit(prev, []), itineraryOverrides: {} };
               });
               setTripDraft(null);
@@ -134,13 +139,13 @@ export function TripUpdateSection({ ctx, tripDraft, setTripDraft, setTripDraftMo
             ))}
           </div>
           <div className="action-row wrap">
-            <button className="primary" type="button" onClick={() => setTripDraftModalOpen(true)}>確認 / 編輯前檢查</button>
+            <button className="primary" type="button" disabled={!!busy} onClick={() => setTripDraftModalOpen(true)}>確認 / 編輯前檢查</button>
             <button className="secondary" type="button" disabled={!!busy || readOnly} onClick={() => {
-              if (!requireNotionMirror('建立 Notion Trip')) return;
+              if (!isTripCurrent() || readOnly || !requireNotionMirror('建立 Notion Trip')) return;
               void run('建立 Notion Trip', async () => {
               const synced = await pushTripPage(state, tripDraft.trip);
               if (!isTripCurrent()) throw new Error('旅程已更新，未套用 Notion 結果。');
-              applyTripDraft({ ...tripDraft, trip: synced });
+              applyTripDraft(tripDraft, synced.notionPageId);
               return `Notion trip note 已更新：${synced.name}`;
               });
             }}>套用並同步 Notion</button>

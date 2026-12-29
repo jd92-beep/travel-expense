@@ -13,21 +13,24 @@ import { insertTrip } from '../../../contracts/trip-selection';
 import { PasswordUpdate } from '../../../contracts/ui/PasswordUpdate';
 import { Eye as ShowPassword, EyeOff as HidePassword } from 'lucide-react';
 import { switchTrip } from '../../../contracts/trip-selection';
+import { useTripReview } from '../../../contracts/ui/useTripReview';
 import { currencyOfTrip } from '../../../contracts/trip-currency';
+import { MAX_BACKUP_BYTES } from '../../../contracts/portable-data';
+import { applyReview, reviewBlock } from '../../../contracts/trip-review';
 import { moneyText, newMemberWeight } from '../../../contracts/ledger-money';
 import { refersToPerson } from '../../../contracts/settlement';
-import { peopleForSwitch, resolvedWeights } from '../../../contracts/ledger-people';
+import { resolvedWeights } from '../../../contracts/ledger-people';
 import { BackupError, clampFinite } from '../../../contracts/portable-data';
 import { applyBackup, readBackupFile, stillTargets, type BackupImportPreview } from '../../../contracts/portable-ledger';
-import { currentAiSession, savePersonalKey, type AiProvider } from '../lib/credentialBroker';
+import { AiSettings } from '../components/AiSettings';
 import { AlertTriangle, CheckCircle2, Cloud, Copy, Download, KeyRound, LogOut, Plane, Plus, RotateCcw, Server, ShieldCheck, Sparkles, Trash2, Upload, UserMinus, Users } from 'lucide-react';
 import type { Dispatch, SetStateAction } from 'react';
-import { useEffect, useRef, useState, version as reactVersion } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, version as reactVersion } from 'react';
 import { AccordionCard } from '../components/AccordionCard';
 import { AvatarBadge } from '../components/AvatarBadge';
 import { parseTripParagraph, testGoogleBackupConnection, testKimiConnection } from '../lib/ai';
-import { activeTrip, createTripProfile, migrateAppState, normalizeTripIntelligence, scopedReceiptsForTrip } from '../domain/trip/normalize';
-import { AI_MODELS, APP_VERSION, DEFAULT_STATE, DEFAULT_TRIP_UPDATE_MODEL_ID, ITINERARY } from '../lib/constants';
+import { activeTrip, createTripProfile, migrateAppState, normalizeItinerary, normalizeTripIntelligence, scopedReceiptsForTrip } from '../domain/trip/normalize';
+import { AI_MODELS, APP_VERSION, DEFAULT_STATE, DEFAULT_TRIP_UPDATE_MODEL_ID } from '../lib/constants';
 import {
   brokerHealth,
   disconnectPersonalNotionIntegration,
@@ -132,9 +135,12 @@ export function Settings({
   const [busy, setBusy] = useState('');
   const [newPersonName, setNewPersonName] = useState('');
   const [tripParagraph, setTripParagraph] = useState('');
-  const [tripDraft, setTripDraft] = useState<TripDraft | null>(null);
+  const { base, target, isTripCurrent, tripDraft, setTripDraft, blockedReason } =
+    useTripReview<TripDraft>(state, currentTrip, storageScope);
+  useLayoutEffect(() => { setTripParagraph(''); }, [target]);
+  const readOnlyTrip = !!reviewBlock(state, currentTrip);
   const tripUpdateModelId = state.tripUpdateModel || DEFAULT_TRIP_UPDATE_MODEL_ID;
-  const tripUpdateModelName = AI_MODELS.find(m => m.id === tripUpdateModelId)?.name || tripUpdateModelId;
+  const tripUpdateModelName = AI_MODELS.find(m => m.id === tripUpdateModelId)?.name || '此版本不支援，請到 AI 模型選擇重新設定';
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus | null>(null);
   const [rotationProvider, setRotationProvider] = useState<CredentialProvider>('notion');
   const [rotationSecret, setRotationSecret] = useState('');
@@ -520,38 +526,15 @@ export function Settings({
     });
   }
 
-  function applyTripDraft(draft: TripDraft) {
-    setState((prev) => {
-      const prevTrips = prev.trips?.length ? prev.trips : [activeTrip(prev)];
-      const exists = prevTrips.some((trip) => trip.id === draft.trip.id);
-      const tripsNext = exists
-        ? prevTrips.map((trip) => trip.id === draft.trip.id ? { ...draft.trip, active: true, archived: false } : { ...trip, active: false })
-        : [...prevTrips.map((trip) => ({ ...trip, active: false })), { ...draft.trip, active: true, archived: false }];
-      return migrateAppState({
-        ...prev,
-        ...peopleForSwitch(prev, draft.trip.id),
-        activeTripId: draft.trip.id,
-        trips: tripsNext,
-        tripName: draft.trip.name,
-        tripDateRange: { start: draft.trip.startDate, end: draft.trip.endDate },
-        tripCurrency: currencyOfTrip(draft.trip, prev.tripCurrency),
-        budget: draft.trip.budget ?? (draft.trip.id === prev.activeTripId ? prev.budget : 0),
-        customItinerary: draft.trip.itinerary,
-        syncQueue: [...(prev.syncQueue || []), {
-          id: `sync_${Date.now()}_${Math.random().toString(16).slice(2)}`,
-          type: 'trip',
-          entityId: draft.trip.id,
-          op: exists ? 'update' : 'create',
-          status: 'queued',
-          attempts: 0,
-          createdAt: Date.now(),
-          updatedAt: Date.now(),
-          payload: {
-            sourceId: draft.trip.sourceId || `trip_${draft.trip.id}`,
-            updatedAt: draft.trip.updatedAt,
-          },
-        }],
-      });
+  function applyTripDraft(draft: TripDraft, linkedPage?: string) {
+    if (!isTripCurrent() || blockedReason || !tripDraft || draft.trip.id !== tripDraft.trip.id) {
+      setStatus(blockedReason || '旅程已改變，請重新分析。');
+      return;
+    }
+    const now = Date.now();
+    setState(prev => {
+      const next = applyReview(prev, activeTrip(prev), base, draft.trip, now, linkedPage);
+      return next === prev ? prev : migrateAppState(next);
     });
     setTripDraft(null);
     setStatus(`已套用旅程：${draft.trip.name}`);
@@ -566,25 +549,24 @@ export function Settings({
   }
 
   async function importItinerary(file?: File) {
-    if (!file) return;
+    if (!file || readOnlyTrip) return;
     try {
-      const parsed = JSON.parse(await file.text());
+      if (file.size > MAX_BACKUP_BYTES) throw new Error('檔案超過 32 MB，請分拆行程。');
+      const contents = await file.text();
+      if (!isTripCurrent()) throw new Error('旅程已改變，請重新選擇檔案。');
+      let parsed: unknown;
+      try { parsed = JSON.parse(contents); } catch { throw new Error('檔案唔係有效 JSON。'); }
       const result = validateItinerary(parsed);
       if (!result.ok) throw new Error(result.error);
-      if (!result.itinerary.length) throw new Error('行程為空');
-      const nextTrip = {
-        ...currentTrip,
-        itinerary: result.itinerary,
-        startDate: result.itinerary[0].date,
-        endDate: result.itinerary[result.itinerary.length - 1].date,
-        version: currentTrip.version + 1,
-        updatedAt: Date.now(),
-      };
-      updateState({
-        trips: trips.map((trip) => trip.id === currentTrip.id ? nextTrip : trip),
-        customItinerary: result.itinerary,
-        itineraryOverrides: {},
-        tripDateRange: { start: nextTrip.startDate, end: nextTrip.endDate },
+      const itinerary = normalizeItinerary(result.itinerary, currentTrip.id, state.tripCurrency);
+      const startDate = itinerary[0].date;
+      const endDate = itinerary[itinerary.length - 1].date;
+      if (!window.confirm('用 ' + startDate + ' 至 ' + endDate + ' 嘅行程取代「' + currentTrip.name + '」現有安排？')) return;
+      const draft = { ...currentTrip, itinerary, startDate, endDate };
+      const now = Date.now();
+      setState(prev => {
+        const next = applyReview(prev, activeTrip(prev), base, draft, now);
+        return next === prev ? prev : migrateAppState(next);
       });
       setStatus(`已匯入 ${result.itinerary.length} 日行程`);
     } catch (error) {
@@ -783,22 +765,29 @@ export function Settings({
       </AccordionCard>
 
       <AccordionCard id="settings-trip-update" eyebrow="Trip Update AI" title="AI 行程更新" icon={<Sparkles />}>
-        <p className="muted">目前 primary：{tripUpdateModelName}。貼入新旅程或補充行程 paragraph，AI 會先產生 preview；確認後先會更新本機 trip，同步時會建立/更新 Notion trip note。</p>
+        <p className="muted">由 {tripUpdateModelName} 整理。先預覽，確認先會更新旅程。</p>
+        {blockedReason && <p role="status">{blockedReason}</p>}
         <textarea
           rows={6}
+          aria-label="行程及預訂原文"
+          readOnly={readOnlyTrip || !!busy}
           value={tripParagraph}
-          onChange={(e) => setTripParagraph(e.target.value)}
+          onChange={(e) => { setTripParagraph(e.target.value); setTripDraft(null); }}
           placeholder="例：下次 2026-07-10 至 2026-07-15 去首爾，第一晚住弘大..."
         />
         <div className="action-row wrap">
           <button
             className="primary"
             type="button"
-            disabled={!tripParagraph.trim() || !!busy}
+            disabled={readOnlyTrip || !tripParagraph.trim() || !!busy}
             onClick={() => run('分析行程', async () => {
               setTripDraft(null);
-              const draft = await parseTripParagraph(tripParagraph, state);
-              const hasSpots = draft?.trip?.itinerary?.some(day => day.spots?.length);
+              const baked = bakeItineraryOverrides(state);
+              const source = baked ? { ...state, trips: trips.map(t =>
+                t.id === currentTrip.id ? { ...t, itinerary: baked } : t) } : state;
+              const draft = await parseTripParagraph(tripParagraph, source, false, isTripCurrent);
+              if (!isTripCurrent()) throw new Error('旅程已改變，請重新分析。');
+              const hasSpots = draft?.trip?.itinerary?.some(day => day.spots?.length || day.lodging?.name);
               if (!hasSpots) {
                 throw new Error(draft?.warnings?.join(' | ') || '未能抽取日程景點，請檢查貼入嘅文字。');
               }
@@ -808,11 +797,21 @@ export function Settings({
           >
             <Plane size={18} /> 用已選模型分析
           </button>
-          {tripDraft && <button className="secondary" type="button" onClick={() => setTripDraft(null)}>清除 preview</button>}
+          {tripDraft && <button className="secondary" type="button" disabled={!!busy} onClick={() => setTripDraft(null)}>清除 preview</button>}
         </div>
         {tripDraft && (
           <div className="trip-preview">
             <h3>{tripDraft.trip.name}</h3>
+            <p>{tripDraft.trip.id === currentTrip.id ? '更新目前旅程，原有預算及分帳不變。' : '建立獨立新旅程，不會取代目前旅程。'}</p>
+            {!!tripDraft.trip.budget && <p>預算 {currencyOfTrip(tripDraft.trip)} {moneyText(tripDraft.trip.budget, currencyOfTrip(tripDraft.trip))}</p>}
+            <details>
+              <summary>檢查每日行程 · {tripDraft.trip.itinerary.length} 日</summary>
+              {tripDraft.trip.itinerary.map(day => <section key={day.date}>
+                <h4>{day.date} · {day.region}</h4>
+                {day.lodging?.name && <p>住宿：{day.lodging.name}</p>}
+                {day.spots.map((spot, index) => <p key={index}>{spot.time} {spot.name}</p>)}
+              </section>)}
+            </details>
             <p className="muted">{tripDraft.summary}</p>
             <div className="mini-list">
               <span>{tripDraft.trip.startDate} → {tripDraft.trip.endDate}</span>
@@ -822,12 +821,13 @@ export function Settings({
               {tripDraft.warnings.map((warning, index) => <span key={`${warning}-${index}`}>Warning: {warning}</span>)}
             </div>
             <div className="action-row wrap">
-              <button className="primary" type="button" onClick={() => applyTripDraft(tripDraft)}>套用到 React</button>
-              <button className="secondary" type="button" disabled={!!busy} onClick={() => {
-                if (!requireNotionMirror('建立 Notion Trip')) return;
+              <button className="primary" type="button" disabled={!!busy || !!blockedReason} onClick={() => applyTripDraft(tripDraft)}>確認並套用行程</button>
+              <button className="secondary" type="button" disabled={!!busy || !!blockedReason} onClick={() => {
+                if (!isTripCurrent() || blockedReason || !requireNotionMirror('建立 Notion Trip')) return;
                 void run('建立 Notion Trip', async () => {
                 const synced = await pushTripPage(state, tripDraft.trip);
-                applyTripDraft({ ...tripDraft, trip: synced });
+                if (!isTripCurrent()) throw new Error('旅程已改變，未套用 Notion 結果。');
+                applyTripDraft(tripDraft, synced.notionPageId);
                 return `Notion trip note 已更新：${synced.name}`;
                 });
               }}>套用並同步 Notion</button>
@@ -839,9 +839,8 @@ export function Settings({
       <AccordionCard id="settings-itinerary-json" title="行程 JSON" meta={<span className="pill">{getItinerary(state).length} 日</span>}>
         <input ref={itineraryInput} hidden type="file" accept="application/json,.json" onChange={(e) => importItinerary(e.target.files?.[0])} />
         <div className="action-row wrap">
-          <button className="secondary" type="button" onClick={() => downloadJson(`${state.tripName || 'trip'}-itinerary.json`, getItinerary(state))}><Download size={18} /> 匯出行程</button>
-          <button className="secondary" type="button" onClick={() => itineraryInput.current?.click()}><Upload size={18} /> 匯入行程</button>
-          <button className="danger" type="button" onClick={() => updateState({ customItinerary: null, itineraryOverrides: {}, tripDateRange: { start: ITINERARY[0].date, end: ITINERARY[ITINERARY.length - 1].date } })}><RotateCcw size={18} /> 還原預設</button>
+          <button className="secondary" type="button" onClick={() => downloadJson(`${state.tripName || 'trip'}-itinerary.json`, bakeItineraryOverrides(state) || getItinerary(state))}><Download size={18} /> 匯出行程</button>
+          <button className="secondary" type="button" disabled={readOnlyTrip} onClick={() => itineraryInput.current?.click()}><Upload size={18} /> 匯入行程</button>
         </div>
       </AccordionCard>
 
@@ -912,7 +911,7 @@ export function Settings({
         {!brokerReady && cloudSyncAvailable && (
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '12px 16px', background: 'rgba(52, 211, 153, 0.08)', border: '1px solid rgba(52, 211, 153, 0.25)', borderRadius: '12px', color: '#047857', fontSize: '13px', fontWeight: 700, marginTop: '16px', width: '100%' }}>
             <Sparkles size={16} className="spin-once" style={{ color: '#059669', flexShrink: 0 }} />
-            <span>已登入 Supabase 帳號，AI 智能記帳已自動激活，免輸入解鎖密碼！🔓🤖</span>
+            <span>已登入旅費帳戶。使用 AI 需要 Google 登入同本機個人金鑰，測試連線可能收費。</span>
           </div>
         )}
         <div className="action-row wrap">
@@ -953,48 +952,7 @@ export function Settings({
       </AccordionCard>
 
       <AccordionCard id="settings-ai-models" eyebrow="Model routing" title="AI 模型選擇" icon={<Sparkles />}>
-        <form onSubmit={async event => {
-          event.preventDefault();
-          const form = event.currentTarget;
-          const input = form.elements.namedItem('personalKey') as HTMLInputElement;
-          const secret = input.value.trim(); input.value = '';
-          const provider = (form.elements.namedItem('provider') as HTMLSelectElement).value as AiProvider;
-          try {
-            const session = await currentAiSession();
-            if (!session || session.user.email !== userEmail) throw new Error('請先用 Google 登入。');
-            await savePersonalKey(state,session.user.id,provider,secret); setStatus('已儲存本機加密封套。');
-          } catch (error) { setStatus(redactedError(error)); }
-        }}>
-          <label>個人供應商<select name="provider"><option value="kimi">Kimi</option><option value="google">Google</option><option value="mimo">MiMo</option><option value="volcano">Volcano</option></select></label>
-          <label>個人 API key<input name="personalKey" required type="password" autoComplete="off" maxLength={2048}/></label>
-          <button type="submit" className="secondary">加密並儲存在呢部裝置</button>
-        </form>
-        <p className="muted">每項功能只會使用你揀嘅模型。如遇錯誤或超出限額，唔會改用其他供應商。</p>
-        <div className="form-grid">
-          <label>Scan model
-            <select value={state.scanModel} onChange={(e) => updateState({ scanModel: e.target.value })}>
-              {AI_MODELS.map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}
-            </select>
-          </label>
-          <label>Voice model
-            <select value={state.voiceModel} onChange={(e) => updateState({ voiceModel: e.target.value })}>
-              {AI_MODELS.map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}
-            </select>
-          </label>
-        </div>
-        <label>Email model
-          <select value={state.emailModel} onChange={(e) => updateState({ emailModel: e.target.value })}>
-            {AI_MODELS.map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}
-          </select>
-        </label>
-        <label>Trip update model
-          <select value={state.tripUpdateModel || DEFAULT_TRIP_UPDATE_MODEL_ID} onChange={(e) => updateState({ tripUpdateModel: e.target.value })}>
-            {AI_MODELS.map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}
-          </select>
-        </label>
-        <label>Google backup model
-          <input value={state.googleBackupModel || ''} onChange={(e) => updateState({ googleBackupModel: e.target.value })} />
-        </label>
+        <AiSettings state={state} updateState={updateState} session={sharingSession} setStatus={setStatus} />
       </AccordionCard>
 
       <AccordionCard id="settings-notion" title="Notion Sync" icon={<Cloud />}>

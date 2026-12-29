@@ -1,6 +1,7 @@
 import { AI_MODELS, ALLOWED_CREDENTIAL_BROKER_URLS, DEFAULT_CREDENTIAL_BROKER_URL } from './constants';
 import { loadCredentialSession, saveCredentialSession } from './storage';
-import { createPersonalAiClient, type TravelTask } from '../../../contracts/personal-ai';
+import { readAiResponse } from '../../../contracts/ai-failure';
+import { boundedAi, createPersonalAiClient, type AiRun, type AiRequest, type TravelTask } from '../../../contracts/personal-ai';
 import { getSupabaseClient, currentSupabaseAccessToken } from './supabase';
 import type { AppState } from './types';
 
@@ -146,7 +147,7 @@ async function brokerFetch<T>(
 
 export { aiSessionScope, clearAccountAiData, type AiProvider, type TravelTask } from '../../../contracts/personal-ai';
 export const {currentAiSession,personalTask,generateTripPostcard,prepareGoogleAiSession,hasPersonalKey,savePersonalKey,forgetPersonalKey} = createPersonalAiClient(
-  async () => (await getSupabaseClient()?.auth.getSession())?.data.session ?? null, brokerUrl, parseBrokerResponse,
+  async () => (await getSupabaseClient()?.auth.getSession())?.data.session ?? null, brokerUrl, response => readAiResponse(response, redactedError),
 );
 
 export async function googleReceiptOcr(
@@ -416,6 +417,7 @@ export async function brokerAiJson(
   image?: { base64: string; mime: string },
   model?: string,
   isCurrent?: (userId: string) => boolean,
+  request?: AiRequest,
 ): Promise<unknown> {
   const data = await personalTask<{ ok: boolean; data: unknown }>(state, `/${provider}/json`, provider, {
     input,
@@ -423,17 +425,18 @@ export async function brokerAiJson(
     outputLanguage: state.aiTranslationLanguage || 'yue-HK',
     image,
     model: model || (provider === 'kimi' ? 'kimi-code' : provider === 'mimo' ? 'mimo-v2.5' : provider === 'volcano' ? 'doubao-seed-2.0-lite' : state.googleBackupModel),
-  }, isCurrent);
+  }, isCurrent, request);
   return data.data;
 }
 
-export async function testAiModel(state: AppState, modelId: string): Promise<string> {
+export async function testAiModel(state: AppState, modelId: string, current?: (userId: string) => boolean, run?: AiRun, parent?: AbortSignal): Promise<string> {
   const selected = AI_MODELS.find((model) => model.id === modelId);
   if (!selected) throw new Error('AI model 不在 app allowlist');
   const separator = selected.id.indexOf('/');
   const provider = selected.id.slice(0, separator) as Exclude<CredentialProvider, 'notion' | 'weatherapi'>;
   const model = selected.id.slice(separator + 1);
-  const result = await brokerAiJson(state, provider, {task:"test"}, 'test', undefined, model);
+  const result = await boundedAi(signal => brokerAiJson(state, provider, { task: 'test' }, 'test', undefined, model,
+    current, { signal, run }), 25_000, selected.name, parent);
   if (!result || typeof result !== 'object' || (result as { ok?: unknown }).ok !== true) {
     throw new Error('Model 未有返回有效測試結果');
   }

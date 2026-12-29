@@ -1351,7 +1351,9 @@ test('Trip update AI opens a day-by-day confirmation modal and applies a long Je
     }));
     localStorage.setItem('boss-japan-tracker', JSON.stringify({
       lastTab: 'settings',
-      tripUpdateModel: 'kimi/kimi-code',
+      // This fixture mocks OpenRouter explicitly. Hidden legacy selections must
+      // not silently send a traveller's paragraph to a different provider.
+      tripUpdateModel: 'openrouter/deepseek/deepseek-v4.1-flash-1214',
       activeTripId: 'trip_current',
       tripName: 'Current Trip',
       tripDateRange: { start: '2026-06-13', end: '2026-06-20' },

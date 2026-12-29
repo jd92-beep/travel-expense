@@ -1,3 +1,5 @@
+import { normalizeSpotTime } from '../../../../contracts/itinerary-input';
+export { normalizeSpotTime };
 import { newTripId } from '../../../../contracts/trip-draft';
 import { currencyOfTrip } from '../../../../contracts/trip-currency';
 export { switchTrip } from '../../../../contracts/trip-selection';
@@ -90,22 +92,6 @@ function normalizeItineraryDate(rawDate: unknown, fallbackYear: number): string 
     return `${parsed.getFullYear()}-${pad2(parsed.getMonth() + 1)}-${pad2(parsed.getDate())}`;
   }
   return raw;
-}
-
-// Weak trip-update models emit "9時30分", "９：３０", "9:30:00", "9.30am" — Timeline sorting and
-// the rail clock need clean 24-hour half-width HH:MM (minutesForTime treats junk as Infinity).
-export function normalizeSpotTime(value: unknown): string {
-  const raw = String(value ?? '')
-    .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
-    .replace(/：/g, ':')
-    .trim();
-  if (!raw) return '';
-  const m = raw.match(/^(?:上午|下午|晚上)?\s*([0-3]?\d|4[0-7])\s*[:時.]\s*([0-5]\d)(?::[0-5]\d|分)?\s*(?:am|pm)?$/i);
-  if (!m) return '';
-  let hour = Number(m[1]);
-  if (/pm|下午|晚上/i.test(raw) && hour < 12) hour += 12;
-  if (/am|上午/i.test(raw) && hour === 12) hour = 0;
-  return `${String(hour).padStart(2, '0')}:${m[2]}`;
 }
 
 export function normalizeItinerary(itinerary: ItineraryDay[], tripId: string, fallbackCurrency = 'JPY'): ItineraryDay[] {

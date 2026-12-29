@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { aiSessionScope, clearAccountAiData, createPersonalAiClient } from '../../contracts/personal-ai.ts';
+import { aiSessionScope, boundedAi, clearAccountAiData, createPersonalAiClient } from '../../contracts/personal-ai.ts';
 
 const storage = Object.create(null);
 Object.defineProperties(storage,{
@@ -64,7 +64,7 @@ console.log('Personal AI device properties passed for six providers: ciphertext-
 
 // A delayed session proof must not repopulate a cleared device or send a
 // queued document under the next login, even for the same Google account.
-for (const mode of ['erase', 'relogin', 'trip']) {
+for (const mode of ['erase', 'relogin', 'trip', 'forget', 'abort']) {
   const identity = sessionFor('delayed-fixture-' + mode);
   session = identity;
   const scope = aiSessionScope(identity)!;
@@ -84,15 +84,77 @@ for (const mode of ['erase', 'relogin', 'trip']) {
     posted++;
     return Response.json({ ok: true });
   };
-  const pending = client().personalTask({}, '/google/json', 'google', input, id => id === identity.user.id && current);
+  const controller = new AbortController();
+  const pending = client().personalTask({}, '/google/json', 'google', input,
+    id => id === identity.user.id && current, { signal: controller.signal });
   await arrived;
   if (mode === 'erase') clearAccountAiData(identity);
   else if (mode === 'relogin') session = sessionFor(identity.user.id, 'oauth', 'second-login');
+  else if (mode === 'forget') client().forgetPersonalKey(identity, 'google');
+  else if (mode === 'abort') controller.abort();
   else current = false;
   resume();
   await assert.rejects(pending);
   assert.equal(posted, 0);
-  if (mode !== 'trip') assert.equal(storage.getItem(scope.prefix + 'session'), null);
+  if (mode !== 'trip' && mode !== 'abort') assert.equal(storage.getItem(scope.prefix + 'session'), null);
   clearAccountAiData(identity);
 }
-console.log('Personal AI delayed grant: erasure, same-user re-login and trip switch suppressed.');
+console.log('Personal AI delayed grant: erasure, re-login, removed key, abort and trip switch suppressed.');
+
+for (const mode of ['new-login','changed-key','other-tab','clear']) {
+  const identity = sessionFor('same-person-' + mode);
+  session = identity;
+  const prefix = aiSessionScope(identity)!.prefix;
+  storage.setItem(prefix + 'openrouter', JSON.stringify(seal));
+  const run = {};
+  let documents = 0;
+  globalThis.fetch = async url => {
+    if (String(url).endsWith('/ai/google-session')) return Response.json({ grant: seal });
+    documents++;
+    return Response.json({ ok: true, data: {} });
+  };
+  const request = () => client().personalTask({}, '/openrouter/json', 'openrouter', input, undefined, { run });
+  await request();
+  if (mode === 'new-login') session = sessionFor(identity.user.id, 'oauth', 'next');
+  if (mode === 'changed-key') {
+    client().forgetPersonalKey(identity, 'openrouter');
+    storage.setItem(prefix + 'openrouter', JSON.stringify(seal));
+  }
+  if (mode === 'other-tab') storage.setItem(prefix + 'openrouter', JSON.stringify({ ...seal, ciphertext: 'replacement' }));
+  if (mode === 'clear') clearAccountAiData(identity);
+  await assert.rejects(request());
+  assert.equal(documents, 1);
+  clearAccountAiData(identity);
+}
+
+// A delayed seal cannot undo a newer removal.
+{
+  session = sessionFor('late-seal');
+  const identity = session;
+  const provider = 'openrouter';
+  storage.setItem(aiSessionScope(identity)!.prefix + provider, JSON.stringify(seal));
+  globalThis.fetch = async url => {
+    if (String(url).endsWith('/ai/google-session')) return Response.json({ grant: seal });
+    client().forgetPersonalKey(identity, provider);
+    return Response.json({ envelope: seal });
+  };
+  await assert.rejects(client().savePersonalKey({}, identity.user.id, provider, 'fixture-value'));
+  assert.equal(client().hasPersonalKey(identity, provider), false);
+  clearAccountAiData(identity);
+}
+
+for (const mode of ['timeout','leave','already-aborted']) {
+  const parent = new AbortController();
+  let starts = 0;
+  let aborts = 0;
+  if (mode === 'already-aborted') parent.abort();
+  const action = boundedAi(signal => new Promise<never>((_, reject) => {
+    starts++;
+    signal.addEventListener('abort', () => { aborts++; reject(new Error('terminated')); }, { once: true });
+  }), 30, 'fixture', parent.signal);
+  if (mode === 'leave') parent.abort();
+  await assert.rejects(action, mode === 'timeout' ? /timed out/ : /取消/);
+  assert.equal(starts, mode === 'already-aborted' ? 0 : 1);
+  assert.equal(starts, aborts);
+}
+console.log('Automatic attempts stay on one login and device key; deadlines and user cancellation abort work.');

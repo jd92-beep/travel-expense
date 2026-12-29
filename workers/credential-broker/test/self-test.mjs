@@ -1084,6 +1084,12 @@ async function run() {
       const failureBodies = [
         [200, 'not JSON', 502], [200, '{"error":{"code":-1}}', 502], [200, '{"error":{"code":429}}', 429],
         [429, 'too many requests', 429], [503, 'unavailable', 503],
+        [502, 'daily_limit', 429], [500, '{"error":{"code":429}}', 429],
+        [503, '{"error":{"details":[{"reason":"RESOURCE_EXHAUSTED"}]}}', 429],
+        [200, '{"choices":[{"error":{"code":429}}]}', 429],
+        [503, '{"error":{"code":402,"message":"payment required"}}', 503],
+        [503, '{"error":{"message":"upstream timed out"}}', 503],
+        [200, '{"choices":[{"finish_reason":"content_filter","message":{"content":""}}]}', 422],
       ];
       for (const [status, text, expected] of failureBodies) {
         globalThis.fetch = async (url,init) => String(url).includes('supabase.co') ? fixtureFetch(url,init) : new Response(text,{status});
@@ -1091,6 +1097,62 @@ async function run() {
           body: { model: 'deepseek/deepseek-v4.1-flash-1214', kind:'trip', input:{task:'extract',source:'Visit Seoul station'} } });
         assert.equal(result.response.status, expected);
         assert.equal(result.data.ok, false);
+        assert.equal(result.data.maySwitch, text === 'unavailable' ? true : undefined);
+      }
+      const runTask = (provider, model, kind = 'test') => personalFetch(env, '/' + provider + '/json', {
+        method: 'POST', session, body: { model, kind, input: kind === 'test'
+          ? { task: 'test' } : { task: 'receipts', source: 'Train fare JPY 500' } },
+      });
+      // A health response need not be JSON. It cannot switch providers,
+      // make a second PAYG attempt, or carry a traveller's document.
+      for (const [provider, model] of [
+        ['kimi', 'kimi-code'], ['mimo', 'mimo-v2.5'], ['volcano', 'doubao-seed-2.0-lite'],
+        ['google', 'gemma-4-31b-it'], ['openrouter', 'meta/muse-spark-1.3-contributor'],
+        ['opencode', 'space-bunny-free'],
+      ]) {
+        const probes = [];
+        globalThis.fetch = async (url, init) => {
+          if (String(url).includes('supabase.co')) return fixtureFetch(url, init);
+          probes.push(JSON.parse(init.body));
+          return Response.json(provider === 'google'
+            ? { candidates: [{ content: { parts: [{ text: 'OK' }] } }] }
+            : { choices: [{ message: { content: 'OK' } }] });
+        };
+        const probe = await runTask(provider, model);
+        assert.equal(probe.response.status, 200, provider);
+        assert.deepEqual(probe.data.data, { ok: true });
+        assert.equal(probes.length, 1);
+        assert.equal(probes[0].max_tokens ?? probes[0].generationConfig?.maxOutputTokens, model.startsWith('meta/') ? 16 : 8);
+        let count = 0;
+        globalThis.fetch = async (url, init) => {
+          if (String(url).includes('supabase.co')) return fixtureFetch(url, init);
+          count++;
+          return new Response('not found', { status: 404 });
+        };
+        const notFound = await runTask(provider, model);
+        assert.equal(notFound.response.status, 404);
+        assert.equal(count, 1);
+        assert.equal(notFound.data.maySwitch, undefined);
+      }
+      const automatic = 'nvidia/nemotron-3-super-120b-a12b:free';
+      for (const [mode, expected, safe] of [
+        ['unavailable', 503, true], ['lost', 502, false], ['truncated', 502, false],
+        ['unfinished', 502, true], ['quota', 429, false],
+      ]) {
+        let sent = 0;
+        globalThis.fetch = async (url, init) => {
+          if (String(url).includes('supabase.co')) return fixtureFetch(url, init);
+          sent++;
+          if (mode === 'lost') throw new TypeError('fixture-private-payload');
+          if (mode === 'unavailable') return Response.json({ error: { message: 'fixture-private-payload' } }, { status: 503 });
+          return Response.json({ choices: [{ finish_reason: mode === 'truncated' ? 'length' : 'stop',
+            message: { content: mode === 'quota' ? '{"error":{"code":429}}' : '[{"store":"fixture-private-payload","total":42}' } }] });
+        };
+        const result = await runTask('openrouter', automatic, 'email');
+        assert.equal(result.response.status, expected, mode);
+        assert.equal(result.data.maySwitch === true, safe, mode);
+        assert.equal(sent, 1);
+        assert.ok(!JSON.stringify(result.data).includes('fixture-private-payload'));
       }
     } finally {
       globalThis.fetch = fixtureFetch;

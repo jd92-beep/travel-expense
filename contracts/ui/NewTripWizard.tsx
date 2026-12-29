@@ -8,9 +8,10 @@ export type NewTrip = Dates & {
   name: string; destinationSummary: string; currency: string; budget: number; details: string;
 };
 interface Planner<T> {
+  aiNotice?: string;
   local: (place: string) => Idea[];
   search: (place: string, signal: AbortSignal) => Promise<Idea[]>;
-  plan: (input: NewTrip, ideas: Idea[]) => Promise<{ trip: T; notice?: string } | { error: string }>;
+  plan: (input: NewTrip, ideas: Idea[], current: () => boolean) => Promise<{ trip: T; notice?: string } | { error: string }>;
 }
 type WizardProps<T> = {
   currencies: readonly string[];
@@ -108,7 +109,7 @@ export function NewTripWizard<T>({ initialCurrency, currencies, icon, onDismiss,
     setError('');
     setBusy(true);
     try {
-      const result = plan && planner ? await planner.plan(input, ideas) : { trip: manual(input) };
+      const result = plan && planner ? await planner.plan(input, ideas, () => run === generation.current) : { trip: manual(input) };
       if (run !== generation.current) return;
       if ('error' in result) { setError(result.error); return; }
       onCreate(result.trip, result.notice);
@@ -182,7 +183,7 @@ export function NewTripWizard<T>({ initialCurrency, currencies, icon, onDismiss,
         {planner && <fieldset disabled={busy} aria-busy={busy}>
           <div className="tf-summary">
             <strong>想先排好行程？</strong>
-            <p id={id}>AI 會用旅程資料、預算、備註同景點建議安排每日行程。請勿貼上私人證件或付款資料。</p>
+            <p id={id}>AI 會用旅程資料、預算、備註同景點建議安排每日行程。請勿貼上私人證件或付款資料。{planner.aiNotice}</p>
             <button type="button" disabled={!valid || busy} aria-describedby={id} onClick={() => finish(true)}>
               {busy ? 'AI 正在安排行程…' : '用 AI 排行程並建立'}
             </button>

@@ -17,15 +17,16 @@ interface GuideProps<T> {
   existing: boolean;
   authenticated: boolean;
   weights?: boolean;
+  aiNotice?: string;
   currencies: readonly string[];
-  analyze: (text: string) => Promise<Analysis<T>>;
+  analyze: (text: string, current: () => boolean) => Promise<Analysis<T>>;
   create: (input: NewTripInput<T>) => T;
   describe?: (trip: T) => ReactNode;
   onSave: (result: GuideResult<T>) => void;
   onDismiss: () => void;
 }
 
-export function WelcomeGuide<T extends EditableTrip>({ icon, existing, authenticated, weights = false, currencies, analyze, create, describe, onSave, onDismiss }: GuideProps<T>) {
+export function WelcomeGuide<T extends EditableTrip>({ icon, existing, authenticated, weights = false, aiNotice, currencies, analyze, create, describe, onSave, onDismiss }: GuideProps<T>) {
   const [initialExisting] = useState(existing);
   const [ai, setAi] = useState(initialExisting);
   const [text, setText] = useState('');
@@ -71,7 +72,7 @@ export function WelcomeGuide<T extends EditableTrip>({ icon, existing, authentic
     setBusy(true);
     setError('');
     try {
-      const result = await analyze(text);
+      const result = await analyze(text, () => current === generation.current);
       if (current !== generation.current) return;
       const trip = result.trip;
       const seen = new Set(trip.itinerary.map(day => day.date));
@@ -94,7 +95,7 @@ export function WelcomeGuide<T extends EditableTrip>({ icon, existing, authentic
       if (current !== generation.current) return;
       const message = String((cause as { message?: string })?.message || '');
       const limit = Number((cause as { status?: number })?.status) === 429 || /429|quota|daily limit|rate.?limit|限額|配額/i.test(message);
-      setError(limit ? 'AI 用量已達上限，未有轉用其他模型。可改用手動輸入。'
+      setError(limit ? 'AI 用量已達上限，已停止分析。可改用手動輸入。'
         : '暫時未能整理行程，原文已保留。請核對日期同地點，或改用手動輸入。');
     } finally {
       if (current === generation.current) setBusy(false);
@@ -153,7 +154,7 @@ export function WelcomeGuide<T extends EditableTrip>({ icon, existing, authentic
           <textarea rows={5} maxLength={28000} value={text} disabled={busy} onChange={e => setText(e.target.value)}
             placeholder="例如：5 月 20 日出發，名古屋 6 日，預算 10 萬日圓。" />
         </label>
-        <p>只會喺你撳「開始 AI 智能解析」後傳送原文。請先刪除證件、付款資料同預訂編號。確認後先會建立旅程。</p>
+        <p>只會喺你撳「開始 AI 智能解析」後傳送原文。請先刪除證件、付款資料同預訂編號。確認後先會建立旅程。{aiNotice}</p>
       </> : draft ? <>
         <div className="tf-summary" role="status">
           <strong>{draft.name} · {draft.destinationSummary}</strong><span>{summary}</span>

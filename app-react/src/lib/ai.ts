@@ -1,20 +1,17 @@
+import { itineraryProposal } from '../../../contracts/itinerary-proposal';
+import { itineraryContext, mergeDaySpots, cleanItinerarySource, isTripName } from '../../../contracts/itinerary-input';
+import { validateItinerary } from './domain';
+import { boundedAi } from '../../../contracts/personal-ai';
+export { isQuotaOrRateLimitError } from '../../../contracts/ai-failure';
 import { capturedMoney, extractedRows } from '../../../contracts/receipt-batch';
 import type { TravelTask } from './credentialBroker';
-import { activeTrip, normalizeItinerary, normalizeTripIntelligence, tripFromLegacyState } from '../domain/trip/normalize';
+import { activeTrip, normalizeItinerary, normalizeTripIntelligence } from '../domain/trip/normalize';
 import { resolveTripContext, tripIntelligencePromptContract } from '../domain/trip/context';
 import { brokerAiJson } from './credentialBroker';
 import { DEFAULT_GOOGLE_BACKUP_MODEL, DEFAULT_TRIP_UPDATE_MODEL_ID, DEFAULT_SCAN_VOICE_MODEL_ID, AI_MODELS } from './constants';
 import type { AppState, CategoryId, ItineraryDay, PaymentId, Receipt, TripDraft, TripExtractionReport, TripIntelligence, TripProfile } from './types';
 import { prepareScan } from '../../../contracts/receipt-image';
 import { isCurrencyCode } from './currency';
-
-function slug(value: string): string {
-  return String(value || '')
-    .toLowerCase()
-    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, '_')
-    .replace(/^_+|_+$/g, '')
-    .slice(0, 40) || 'trip';
-}
 
 function validCategory(value: unknown): CategoryId {
   const v = String(value || '').toLowerCase();
@@ -110,12 +107,6 @@ interface ModelAttempt {
   label: string;
 }
 
-export function isQuotaOrRateLimitError(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error || '');
-  return (error as { status?: number } | null)?.status === 429
-    || /(?:\b429\b|quota|daily[ _-]?limit|rate[ _-]?limit|too many requests|用量|配額|限額)/i.test(message);
-}
-
 function hasUsefulTripItinerary(draft: TripDraft): boolean {
   return Array.isArray(draft.trip.itinerary)
     && draft.trip.itinerary.some((day) => day.lodging?.name?.trim() ||
@@ -126,20 +117,6 @@ function configuredTripAttemptTimeoutMs(): number | null {
   const source = globalThis as typeof globalThis & { __TRAVEL_TRIP_ATTEMPT_TIMEOUT_MS?: unknown };
   const value = Number(source.__TRAVEL_TRIP_ATTEMPT_TIMEOUT_MS);
   return Number.isFinite(value) && value > 0 ? Math.max(100, Math.min(60_000, value)) : null;
-}
-
-async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      reject(new Error(`${label} timed out after ${Math.round(timeoutMs / 1000)}s`));
-    }, timeoutMs);
-  });
-  try {
-    return await Promise.race([promise, timeout]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
 }
 
 function asStringList(value: unknown): string[] {
@@ -537,18 +514,27 @@ async function callPreferredJson(
   isCurrent?: (id: string) => boolean,
 ) {
   const attempt = selectedModel(state, kind);
-  return withTimeout(brokerAiJson(state, attempt.provider, prompt, kind, image, attempt.model, isCurrent), kind === 'email' ? 60_000 : 45_000, attempt.label);
+  return boundedAi(signal => brokerAiJson(state, attempt.provider, prompt, kind, image, attempt.model,
+    isCurrent, { signal }), kind === 'email' ? 60_000 : 45_000, attempt.label);
+}
+
+async function probeModel(state: AppState, provider: 'google' | 'kimi', model: string) {
+  const result = await boundedAi(signal => brokerAiJson(state, provider, { task: 'test' }, 'test', undefined,
+    model, undefined, { signal }), 25_000, '連線測試');
+  if (!result || typeof result !== 'object' || (result as { ok?: unknown }).ok !== true) {
+    throw new Error('未收到有效測試結果。');
+  }
 }
 
 export async function testKimiConnection(state: AppState): Promise<string> {
-  await brokerAiJson(state,'kimi',{task:'test'},'test',undefined,'kimi-code');
-  return 'Kimi / kimi-code 連線正常';
+  await probeModel(state, 'kimi', 'kimi-code');
+  return 'Kimi 個人模型連線正常';
 }
 
 export async function testGoogleBackupConnection(state: AppState): Promise<string> {
-  const requested = String(state.googleBackupModel || DEFAULT_GOOGLE_BACKUP_MODEL).replace(/^models\//, '');
+  const requested = String(state.googleBackupModel || DEFAULT_GOOGLE_BACKUP_MODEL).replace(/^(?:models|google)\//, '');
   if (!AI_MODELS.some(model => model.id === 'google/' + requested)) throw new Error('請選擇受支援嘅 Google 模型。');
-  await brokerAiJson(state,'google',{task:'test'},'test',undefined,requested);
+  await probeModel(state, 'google', requested);
   return requested + ' 個人模型連線正常';
 }
 
@@ -608,7 +594,7 @@ export async function parseTextWithAi(text: string, state: AppState, source: str
   });
 }
 
-function normalizeTripDraft(raw: unknown, state: AppState, paragraph: string): TripDraft {
+function normalizeTripDraft(raw: unknown, state: AppState, paragraph: string, intent: 'partial' | 'full' = 'full'): TripDraft {
   const current = activeTrip(state);
   const value = raw && typeof raw === 'object'
     ? raw as Partial<TripDraft> & {
@@ -622,54 +608,10 @@ function normalizeTripDraft(raw: unknown, state: AppState, paragraph: string): T
     }
     : {};
   const tripValue: Partial<TripProfile> = value.trip || {};
-  const itineraryProvided = Array.isArray(tripValue.itinerary)
-    ? tripValue.itinerary
-    : Array.isArray(value.itinerary)
-      ? value.itinerary
-      : null;
-  const itinerary = itineraryProvided || [];
-  const startDate = String(tripValue.startDate || itinerary[0]?.date || current.startDate || state.tripDateRange.start);
-  const endDate = String(tripValue.endDate || itinerary[itinerary.length - 1]?.date || current.endDate || state.tripDateRange.end);
-  const destinationSummary = String(tripValue.destinationSummary || value.summary || itinerary.map((day: ItineraryDay) => day.region).slice(0, 6).join(' / ') || current.destinationSummary || '未設定目的地');
-  const isNewTrip = startDate !== current.startDate || endDate !== current.endDate || !destinationSummary.includes(current.destinationSummary.slice(0, 6));
-  const tripId = isNewTrip
-    ? `trip_${startDate.replace(/-/g, '')}_${slug(destinationSummary)}`
-    : current.id;
-  const currencies = Array.from(new Set([
-    'HKD',
-    ...(Array.isArray(tripValue.currencies) ? tripValue.currencies : []),
-    state.tripCurrency || current.currencies?.[1] || 'JPY',
-  ].map(String).filter(Boolean)));
-  const normalizedItinerary = normalizeItinerary(itinerary, tripId, currencies.find((code) => code !== 'HKD') || state.tripCurrency || 'JPY');
-  const primaryCurrency = currencies.find((code) => code !== 'HKD') || state.tripCurrency || 'JPY';
-  const intelligence = normalizeTripIntelligence(
-    tripValue.intelligence || value.intelligence,
-    destinationSummary,
-    primaryCurrency,
-    normalizedItinerary[0]?.timezone || current.timezones?.[0] || 'Asia/Hong_Kong',
+  const { trip, isNewTrip, ignored } = itineraryProposal<ItineraryDay, TripProfile, TripIntelligence>(
+    current, state, tripValue, value.itinerary, value.intelligence, intent, paragraph,
+    validateItinerary, normalizeItinerary, normalizeTripIntelligence, isCurrencyCode,
   );
-  const trip: TripProfile = {
-    ...current,
-    ...tripValue,
-    id: tripId,
-    name: String(tripValue.name || (isNewTrip ? destinationSummary : current.name) || '新旅程').slice(0, 80),
-    destinationSummary,
-    startDate,
-    endDate,
-    // Explicitly coerce budget — LLM may return string/undefined/null; preserve current budget if AI doesn't provide one
-    budget: Math.max(0, Number(tripValue.budget ?? current.budget) || 0),
-    homeCurrency: String(tripValue.homeCurrency || current.homeCurrency || 'HKD'),
-    currencies,
-    timezones: Array.from(new Set(normalizedItinerary.map((day) => day.timezone || 'Asia/Hong_Kong'))),
-    intelligence: { ...intelligence, source: tripValue.intelligence || value.intelligence ? 'ai' : intelligence.source },
-    version: isNewTrip ? 1 : current.version + 1,
-    active: true,
-    archived: false,
-    itinerary: normalizedItinerary,
-    sourceId: `trip_${tripId}`,
-    createdAt: isNewTrip ? Date.now() : current.createdAt,
-    updatedAt: Date.now(),
-  };
   const extractionReport = buildTripExtractionReport(value.extractionReport, trip);
   const organizedItinerary = stringifyOrganizedItinerary(
     value.organizedItinerary || value.canonicalItinerary || value.canonicalTrip || value.organizedTrip,
@@ -679,6 +621,7 @@ function normalizeTripDraft(raw: unknown, state: AppState, paragraph: string): T
     trip,
     summary: String(value.summary || `已分析 ${paragraph.slice(0, 80)}`),
     warnings: [
+      ...(ignored ? ['已略過 ' + ignored + ' 項空白或無關地點。'] : []),
       ...(Array.isArray(value.warnings) ? value.warnings.map(String) : []),
       ...extractionReport.warnings,
     ].filter(Boolean),
@@ -691,43 +634,33 @@ function normalizeTripDraft(raw: unknown, state: AppState, paragraph: string): T
 }
 
 
-function mergeTripDrafts(llmDraft: TripDraft, localDraft: TripDraft | null): TripDraft {
-  if (!localDraft) return llmDraft;
-  const llmDays = llmDraft.trip.itinerary;
-  const localDays = localDraft.trip.itinerary;
-  if (llmDays.length >= localDays.length) return llmDraft;
-
-  const mergedDays: ItineraryDay[] = [];
-  const maxDays = Math.max(llmDays.length, localDays.length);
-  for (let i = 0; i < maxDays; i++) {
-    const llmDay = llmDays[i];
-    const localDay = localDays[i];
-    if (llmDay && localDay) {
-      const llmSpotNames = new Set((llmDay.spots || []).map(s => s.name));
-      const extraSpots = (localDay.spots || []).filter(s => !llmSpotNames.has(s.name));
-      mergedDays.push({
-        ...llmDay,
-        note: llmDay.note || localDay.note,
-        spots: [
-          ...(llmDay.spots || []).map(s => ({ ...s, timeEnd: s.timeEnd || localDay.spots?.find(ls => ls.name === s.name)?.timeEnd })),
-          ...extraSpots,
-        ],
-      });
-    } else {
-      mergedDays.push(llmDay || localDay!);
-    }
+// A sparse answer must not erase a booking or move it to a different date.
+function mergeTripDrafts(draft: TripDraft, current: TripProfile): TripDraft {
+  const byDate = new Map(current.itinerary.map(day => [day.date, day]));
+  for (const day of draft.trip.itinerary) {
+    const saved = byDate.get(day.date);
+    if (!saved) { byDate.set(day.date, day); continue; }
+    byDate.set(day.date, {
+      ...saved, region: day.region || saved.region, city: day.city || saved.city,
+      country: day.country || saved.country, highlight: day.highlight || saved.highlight,
+      lodging: day.lodging?.name ? day.lodging : saved.lodging,
+      note: day.note || saved.note, spots: mergeDaySpots(day.spots, saved.spots),
+    });
   }
-
+  const itinerary = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date))
+    .map((day, index) => ({ ...day, day: index + 1 }));
   return {
-    ...llmDraft,
-    trip: { ...llmDraft.trip, itinerary: mergedDays },
-    warnings: [...llmDraft.warnings, ...(localDraft.warnings || [])].filter(Boolean),
+    ...draft,
+    trip: {
+      ...draft.trip, itinerary,
+      startDate: [current.startDate, itinerary[0].date].filter(Boolean).sort()[0],
+      endDate: [current.endDate, itinerary.at(-1)!.date].filter(Boolean).sort().at(-1)!,
+    },
+    warnings: [...draft.warnings, '已保留原有日期及未提及嘅行程，請確認。'],
   };
 }
 
-// The welcome flow is a new ledger. Never include an existing trip in the
-// provider input or quietly substitute a local draft for an explicit model.
-export function parseNewTripParagraph(paragraph: string, state: AppState): Promise<TripDraft> {
+export function parseNewTripParagraph(paragraph: string, state: AppState, isCurrent?: (id: string) => boolean): Promise<TripDraft> {
   const id = 'trip_' + crypto.randomUUID();
   const now = Date.now();
   const currency = resolveTripContext(paragraph.slice(0, 28_000)).primaryCurrency;
@@ -739,56 +672,45 @@ export function parseNewTripParagraph(paragraph: string, state: AppState): Promi
   return parseTripParagraph(paragraph, {
     ...state, trips: [empty], activeTripId: id, tripName: '', tripDateRange: { start: '', end: '' },
     tripCurrency: currency, budget: 0, customItinerary: [], itineraryOverrides: {},
-  }, true);
+  }, true, isCurrent);
 }
 
-export async function parseTripParagraph(paragraph: string, state: AppState, forNewTrip = false): Promise<TripDraft> {
+export async function parseTripParagraph(paragraph: string, state: AppState, forNewTrip = false, isCurrent?: (id: string) => boolean): Promise<TripDraft> {
   const current = activeTrip(state);
-  const currentTrip = {
-    id: current.id,
-    name: current.name,
-    startDate: current.startDate,
-    endDate: current.endDate,
-    destinationSummary: current.destinationSummary,
-    itinerary: current.itinerary,
-  };
-  const fastLocalDraft = localTripDraftFromParagraph(paragraph, state);
-  try {
-    // One selected provider, one structured extraction. Do not transfer the
-    // traveller's source material to other providers on a failure.
-    const attempt = selectedModel(state, 'trip');
-    const organizedItinerary = paragraph.slice(0, 28_000);
-    const input: TravelTask = { task: 'extract', source: organizedItinerary, trip: currentTrip, intent: 'full' };
-    const parsed = await withTimeout(
-      brokerAiJson(state, attempt.provider, input, 'trip', undefined, attempt.model),
-      configuredTripAttemptTimeoutMs() || (fastLocalDraft ? 15_000 : 30_000),
-      attempt.label,
-    );
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('AI 行程格式無效。');
-    const record = parsed as Record<string, unknown>;
-    const draft = normalizeTripDraft({
-      ...record,
-      organizedItinerary: record.organizedItinerary || organizedItinerary,
-    }, state, organizedItinerary);
-    if (!hasUsefulTripItinerary(draft)) throw new Error('已選模型未能抽取行程地點。');
-    return forNewTrip ? draft : mergeTripDrafts(draft, fastLocalDraft);
-  } catch (error) {
-    if (forNewTrip || isQuotaOrRateLimitError(error)) throw error;
-    const message = error instanceof Error ? error.message : String(error);
-    if (fastLocalDraft && hasUsefulTripItinerary(fastLocalDraft)) {
-      return { ...fastLocalDraft, warnings: [message, ...fastLocalDraft.warnings] };
-    }
-    const fallback = tripFromLegacyState({
-      ...state,
-      tripName: current.name,
-      tripDateRange: { start: current.startDate, end: current.endDate },
-      customItinerary: current.itinerary,
-    });
-    return {
-      trip: { ...fallback, itinerary: [], version: current.version + 1, updatedAt: Date.now() },
-      summary: 'AI 暫時未能完整分析，已保留現有旅程供手動修改。',
-      warnings: [error instanceof Error ? error.message : String(error)],
-      changes: ['沒有自動套用新資料。'],
-    };
-  }
+  if (paragraph.length > 28_000) throw new Error('每次可分析 28,000 字。請按日期分段貼上。');
+  const source = cleanItinerarySource(paragraph);
+  paragraph = source.text;
+  if (!/[\p{L}\p{N}]/u.test(paragraph)) throw new Error('請貼上日期同地點或住宿。');
+  const text = normalizeTripInputText(paragraph);
+  const dates = new Set(collectLocalDayHeaders(text, inferTripYear(text, state)).map(day => day.date));
+  const saved = forNewTrip ? [] : current.itinerary.filter(day => day.spots?.length || day.lodging?.name);
+  const partial = saved.some(day => !dates.has(day.date));
+  const currentTrip = itineraryContext(current, partial);
+  let fastLocalDraft: TripDraft | null = null;
+  try { fastLocalDraft = localTripDraftFromParagraph(paragraph, state); }
+  catch { /* The local parser is only a hint for the short deadline. */ }
+  // One selected provider, one structured extraction. Do not transfer the
+  // traveller's source material to other providers on a failure.
+  const attempt = selectedModel(state, 'trip');
+  const organizedItinerary = paragraph.slice(0, 28_000);
+  const input: TravelTask = { task: 'extract', source: organizedItinerary, trip: currentTrip, intent: partial ? 'partial' : 'full' };
+  const parsed = await boundedAi(
+    signal => brokerAiJson(state, attempt.provider, input, 'trip', undefined, attempt.model, isCurrent, { signal }),
+    configuredTripAttemptTimeoutMs() || (fastLocalDraft ? 15_000 : 30_000),
+    attempt.label,
+  );
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('AI 行程格式無效。');
+  const record = parsed as Record<string, unknown>;
+  const extracted = (record.trip as Partial<TripProfile> | undefined)?.itinerary ?? record.itinerary;
+  const planned = new Set(Array.isArray(extracted) ? extracted.filter(day =>
+    isTripName(day?.lodging?.name) || (Array.isArray(day?.spots) && day.spots.some((spot: { name?: unknown }) => isTripName(spot?.name))))
+    .map(day => day.date) : []);
+  const merge = partial || saved.some(day => !planned.has(day.date));
+  const draft = normalizeTripDraft({
+    ...record,
+    organizedItinerary: record.organizedItinerary || organizedItinerary,
+  }, state, organizedItinerary, merge ? 'partial' : 'full');
+  if (!hasUsefulTripItinerary(draft)) throw new Error('已選模型未能抽取行程地點。');
+  if (source.ignored) draft.warnings.push('已略過 ' + source.ignored + ' 項無關內容。');
+  return merge ? mergeTripDrafts(draft, current) : draft;
 }

@@ -1,3 +1,9 @@
+import { mergeDaySpots, itineraryContext } from '../../../contracts/itinerary-input';
+import { itineraryProposal } from '../../../contracts/itinerary-proposal';
+import { boundedAi, type AiRun } from '../../../contracts/personal-ai';
+import { canTryNextModel, isQuotaOrRateLimitError, UnusableModelOutput } from '../../../contracts/ai-failure';
+export { isQuotaOrRateLimitError } from '../../../contracts/ai-failure';
+import { AUTOMATIC_ROUTE, isExplicitModel, routeFor } from './modelPolicy';
 import { capturedAmount, capturedMoney, extractedRows } from '../../../contracts/receipt-batch';
 import { serializeLineItems } from './receiptItems';
 import { packingSuggestions, dayQuestions } from './journeyActivities';
@@ -41,49 +47,8 @@ function extractJson(text: string): unknown {
   try {
     return JSON.parse(repairJson(cleaned));
   } catch {
-    const firstBrace = cleaned.indexOf('{');
-    const firstBracket = cleaned.indexOf('[');
-    let start = -1;
-    if (firstBrace !== -1 && firstBracket !== -1) start = Math.min(firstBrace, firstBracket);
-    else if (firstBrace !== -1) start = firstBrace;
-    else if (firstBracket !== -1) start = firstBracket;
-    if (start === -1) throw new Error('AI 回覆唔係 JSON');
-
-    let str = cleaned.slice(start);
-    let inString = false;
-    let escape = false;
-    const stack: ('}' | ']')[] = [];
-    let endIdx = -1;
-    for (let i = 0; i < str.length; i++) {
-      const char = str[i];
-      // Skip the char immediately following a backslash (handles \", \\, \n, etc.)
-      if (escape) { escape = false; continue; }
-      if (char === '\\') { escape = true; continue; }
-      if (char === '"') { inString = !inString; continue; }
-      if (!inString) {
-        if (char === '{') stack.push('}');
-        else if (char === '[') stack.push(']');
-        else if (char === '}' || char === ']') {
-          if (stack.length > 0 && stack[stack.length - 1] === char) {
-            stack.pop();
-            if (stack.length === 0) { endIdx = i; break; }
-          }
-        }
-      }
-    }
-    
-    if (endIdx !== -1) {
-      str = str.slice(0, endIdx + 1);
-    } else {
-      if (inString) throw new Error('AI 回覆 JSON 含有未關閉嘅字串');
-      while (stack.length > 0) str += stack.pop();
-    }
-    
-    try {
-      return JSON.parse(repairJson(str));
-    } catch {
-      throw new Error('AI 回覆唔係 JSON');
-    }
+    // Do not "finish" a truncated object or discard trailing records.
+    throw new Error('AI 回覆唔係完整 JSON');
   }
 }
 
@@ -101,16 +66,6 @@ function coerceTime(value: unknown): string {
 // (fences, prose, trailing commas), extract it client-side instead of failing the scan.
 export function coerceModelJson(raw: unknown): unknown {
   return typeof raw === 'string' ? extractJson(raw) : raw;
-}
-
-// Same, but never throws — trip stages have their own fallback chain, so an unparseable
-// string is passed through (stage 1 can still use it as free text).
-function coerceModelJsonSafe(raw: unknown): unknown {
-  try {
-    return coerceModelJson(raw);
-  } catch {
-    return raw;
-  }
 }
 
 function parseLineItems(raw: unknown): ReceiptLineItem[] {
@@ -347,17 +302,6 @@ interface ModelAttempt {
   label: string;
 }
 
-const TRIP_PRIMARY_TIMEOUT_MS = 15_000;
-const TRIP_FALLBACK_TIMEOUT_MS = 12_000;
-const TRIP_NO_LOCAL_TIMEOUT_MS = 30_000;
-
-export function isQuotaOrRateLimitError(error: unknown): boolean {
-  const status = Number((error as { status?: unknown } | null | undefined)?.status);
-  if (status === 429) return true;
-  const message = error instanceof Error ? error.message : String(error || '');
-  return /(?:\b429\b|quota|daily limit|rate.?limit|too many requests|resource_?exhausted|用量|配額|配额|限額|限额|限流)/i.test(message);
-}
-
 function hasTravelPlan(day: ItineraryDay): boolean {
   return isTripName(day?.lodging?.name) || (Array.isArray(day?.spots) && day.spots.some(spot => isTripName(spot?.name)));
 }
@@ -376,28 +320,6 @@ function configuredTripAttemptTimeoutMs(): number | null {
   const source = globalThis as typeof globalThis & { __TRAVEL_TRIP_ATTEMPT_TIMEOUT_MS?: unknown };
   const value = Number(source.__TRAVEL_TRIP_ATTEMPT_TIMEOUT_MS);
   return Number.isFinite(value) && value > 0 ? Math.max(100, Math.min(60_000, value)) : null;
-}
-
-function tripAttemptTimeoutMs(attempt: ModelAttempt, index: number, hasLocalDraft: boolean): number {
-  const override = configuredTripAttemptTimeoutMs();
-  if (override) return override;
-  if (!hasLocalDraft) return TRIP_NO_LOCAL_TIMEOUT_MS;
-  if (index === 0) return attempt.provider === 'mimo' ? 7_000 : TRIP_PRIMARY_TIMEOUT_MS;
-  return TRIP_FALLBACK_TIMEOUT_MS;
-}
-
-async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      reject(new Error(`${label} timed out after ${Math.round(timeoutMs / 1000)}s`));
-    }, timeoutMs);
-  });
-  try {
-    return await Promise.race([promise, timeout]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
 }
 
 function asStringList(value: unknown): string[] {
@@ -786,16 +708,6 @@ function stringifyOrganizedItinerary(value: unknown, fallbackTrip?: Pick<TripPro
   return lines.join('\n').slice(0, 12000);
 }
 
-function organizedItineraryFromModel(value: unknown, fallbackTrip?: Pick<TripProfile, 'name' | 'itinerary'>): string {
-  const record = value && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : {};
-  return stringifyOrganizedItinerary(
-    record.organizedItinerary || record.canonicalItinerary || record.canonicalTrip || record.organizedTrip || value,
-    fallbackTrip,
-  );
-}
-
 function sortSpotsByTime(spots: ItineraryDay['spots']): ItineraryDay['spots'] {
   const rank = (time: string) => {
     const t = String(time || '').trim();
@@ -1060,22 +972,31 @@ function selectedModelAttempt(chosenModelId: string): ModelAttempt {
 }
 
 export function modelAttemptsForKind(state: AppState, kind: 'scan' | 'voice' | 'email' | 'trip'): ModelAttempt[] {
-  const chosen = kind === 'scan' ? state.scanModel : kind === 'voice' ? state.voiceModel : kind === 'email' ? state.emailModel : state.tripUpdateModel;
-  if (chosen && chosen !== 'auto') {
-    const id = resolveCatalogAiModelId(chosen);
+  const chosen = { scan: state.scanModel, voice: state.voiceModel, email: state.emailModel, trip: state.tripUpdateModel }[kind];
+  const task = kind === 'trip' ? 'trip-update' : kind;
+  const ids = chosen === AUTOMATIC_ROUTE ? routeFor(task)
+    : [isExplicitModel(chosen) ? chosen! : DEFAULT_AI_MODEL_ID];
+  return ids.map(selected => {
+    const id = resolveCatalogAiModelId(selected);
     const record = AI_MODELS.find(model => model.id === id);
-    if (!record?.tasks.includes(kind === 'trip' ? 'trip-update' : kind)) throw new Error('所選模型唔支援呢個功能，請重新選擇。');
-    return [selectedModelAttempt(chosen)];
-  }
-  return [selectedModelAttempt(DEFAULT_AI_MODEL_ID)];
+    if (!record?.tasks.includes(task)) throw new Error('所選模型唔支援呢個功能，請重新選擇。');
+    return selectedModelAttempt(record.id);
+  });
 }
 
-async function callModelAttemptJson(
-  state: AppState, attempt: ModelAttempt, prompt: TravelTask,
-  kind: 'scan' | 'voice' | 'email' | 'trip', image?: { base64: string; mime: string },
-  isCurrent?: (id: string) => boolean,
+// One bounded structured call per model. Tying the deadline to the transport
+// also prevents a late login proof from sending input after the UI timed out.
+async function modelJson(
+  state: AppState, attempt: ModelAttempt, prompt: TravelTask, kind: 'scan' | 'voice' | 'email' | 'trip',
+  timeoutMs: number, run: AiRun, isCurrent?: (id: string) => boolean, image?: { base64: string; mime: string },
 ) {
-  return brokerAiJson(state, attempt.provider, prompt, kind, image, attempt.model, isCurrent);
+  const raw = await boundedAi(signal => brokerAiJson(state, attempt.provider, prompt, kind, image,
+    attempt.model, isCurrent, { run, signal }), timeoutMs, attempt.label);
+  try {
+    return coerceModelJson(raw);
+  } catch {
+    throw new UnusableModelOutput('AI 回覆唔係 JSON');
+  }
 }
 
 export async function callPreferredJson(
@@ -1086,39 +1007,42 @@ export async function callPreferredJson(
   isCurrent?: (id: string) => boolean,
 ) {
   const attempts = modelAttemptsForKind(state, kind);
-  // Without a per-attempt timeout a hung broker fetch leaves Scan/Settings busy forever
-  // (the finally in callers only runs after the fetch settles). Trip path has its own
-  // staged timeouts inside parseTripParagraph.
-  const attemptTimeoutMs = kind === 'trip' ? 90_000 : kind === 'email' ? 60_000 : 45_000;
-  let last: unknown;
-  for (const attempt of attempts) {
+  const timeoutMs = kind === 'trip' ? 90_000 : kind === 'email' ? 60_000 : 45_000;
+  const run: AiRun = {};
+  for (const [index, attempt] of attempts.entries()) {
     try {
-      const result = coerceModelJson(await withTimeout(
-        callModelAttemptJson(state, attempt, prompt, kind, image, isCurrent), attemptTimeoutMs, attempt.label,
-      ));
+      const result = await modelJson(state, attempt, prompt, kind, timeoutMs, run, isCurrent, image);
       const rows = kind === 'scan' ? [result] : kind === 'trip' ? null : Array.isArray(result) ? result : [result];
-      if (rows && (!rows.length || rows.some(row => !row || typeof row !== 'object' || Array.isArray(row) || (!('total' in row) && !String((row as Receipt).store || '').trim())))) throw new Error('Model returned no valid receipt records');
+      if (rows && (!rows.length || rows.some(row => !row || typeof row !== 'object' || Array.isArray(row)
+        || (!('total' in row) && !String((row as Receipt).store || '').trim())))) {
+        throw new UnusableModelOutput('Model returned no valid receipt records');
+      }
       return result;
     } catch (error) {
-      last = error;
-      if (isQuotaOrRateLimitError(error)) {
-        throw error instanceof Error ? error : new Error(String(error));
-      }
+      if (index + 1 >= attempts.length || !canTryNextModel(error)) throw error;
     }
   }
-  throw last instanceof Error ? last : new Error(String(last));
+  throw new Error('請先選擇可用模型。');
 }
 
+async function probeModel(state: AppState, provider: 'google' | 'kimi', model: string) {
+  const result = await boundedAi(signal => brokerAiJson(state, provider, { task: 'test' }, 'test', undefined,
+    model, undefined, { signal }), 25_000, '連線測試');
+  if (!result || typeof result !== 'object' || (result as { ok?: unknown }).ok !== true) {
+    throw new Error('未收到有效測試結果。');
+  }
+}
 
 export async function testKimiConnection(state: AppState): Promise<string> {
-  await brokerAiJson(state,'kimi',{task:'test'},'test',undefined,'kimi-code');
+  await probeModel(state, 'kimi', 'kimi-code');
   return 'Kimi 個人模型連線正常';
 }
 
 export async function testGoogleBackupConnection(state: AppState): Promise<string> {
-  const model = String(state.googleBackupModel || DEFAULT_GOOGLE_BACKUP_MODEL).replace(/^models\//,'');
-  await brokerAiJson(state,'google',{task:'test'},'test',undefined,model);
-  return model + ' 個人模型連線正常';
+  const requested = String(state.googleBackupModel || DEFAULT_GOOGLE_BACKUP_MODEL).replace(/^(?:models|google)\//, '');
+  if (!AI_MODELS.some(model => model.id === 'google/' + requested)) throw new Error('請選擇受支援嘅 Google 模型。');
+  await probeModel(state, 'google', requested);
+  return requested + ' 個人模型連線正常';
 }
 
 export async function scanReceiptImage(file: File, state: AppState, onPreview: (thumb: string) => void, isCurrentTrip: (id?: string) => boolean): Promise<Receipt> {
@@ -1194,71 +1118,10 @@ function normalizeTripDraft(raw: unknown, state: AppState, paragraph: string, in
     }
     : {};
   const tripValue: Partial<TripProfile> = value.trip || {};
-  const itineraryProvided = Array.isArray(tripValue.itinerary)
-    ? tripValue.itinerary
-    : Array.isArray(value.itinerary)
-      ? value.itinerary
-      : null;
-  // Filter before normalizeItinerary can turn an empty model placeholder into "Spot 1".
-  // Apply the same field allowlist and calendar checks as the JSON importer.
-  let ignored = 0;
-  const candidates = (itineraryProvided || []).map(day => {
-    const spots = Array.isArray(day?.spots) ? day.spots.filter(spot => isTripName(spot?.name)) : [];
-    const lodging = isTripName(day?.lodging?.name) ? day.lodging : undefined;
-    if (Array.isArray(day?.spots)) ignored += day.spots.length - spots.length;
-    if (day?.lodging?.name && !lodging) ignored++;
-    return { ...day, lodging, spots };
-  });
-  const result = candidates.length ? validateItinerary(candidates) : { ok: true as const, itinerary: [] };
-  if (!result.ok) throw new Error(result.error);
-  const itinerary = result.itinerary;
-  const startDate = String(tripValue.startDate || itinerary[0]?.date || current.startDate || state.tripDateRange.start);
-  const endDate = String(tripValue.endDate || itinerary.at(-1)?.date || current.endDate || state.tripDateRange.end);
-  if (itinerary.length && (!isTripDate(startDate) || !isTripDate(endDate) || startDate > endDate)) {
-    throw new Error('行程日期無效，請核對開始同結束日期。');
-  }
-  if (intent === 'full' && itinerary.some(day => day.date < startDate || day.date > endDate)) {
-    throw new Error('有日程超出旅程日期範圍，請核對日期。');
-  }
-  const destinationSummary = String(tripValue.destinationSummary || current.destinationSummary || itinerary.map(day => day.region).slice(0, 6).join(' / ') || '未設定目的地');
-  const isNewTrip = !current.id || (intent === 'full' && (startDate !== current.startDate || endDate !== current.endDate || !destinationSummary.includes(current.destinationSummary.slice(0, 6))));
-  const tripId = isNewTrip ? 'trip_' + crypto.randomUUID() : current.id;
-  const currencies = Array.from(new Set([
-    'HKD',
-    ...(Array.isArray(tripValue.currencies) ? tripValue.currencies : []),
-    ...itinerary.map(day => day.currency).filter(Boolean),
-    state.tripCurrency || current.currencies?.[1] || 'JPY',
-  ].filter(Boolean).map(code => String(code).trim().toUpperCase()).filter(isCurrencyCode)));
-  const normalizedItinerary = normalizeItinerary(itinerary, tripId, currencies.find((code) => code !== 'HKD') || state.tripCurrency || 'JPY');
-  const primaryCurrency = currencies.find((code) => code !== 'HKD') || state.tripCurrency || 'JPY';
-  const intelligence = normalizeTripIntelligence(
-    tripValue.intelligence || value.intelligence,
-    destinationSummary,
-    primaryCurrency,
-    normalizedItinerary[0]?.timezone || current.timezones?.[0] || 'Asia/Hong_Kong',
+  const { trip, isNewTrip, ignored } = itineraryProposal<ItineraryDay, TripProfile, TripIntelligence>(
+    current, state, tripValue, value.itinerary, value.intelligence, intent, paragraph,
+    validateItinerary, normalizeItinerary, normalizeTripIntelligence, isCurrencyCode,
   );
-  const budget = Number(tripValue.budget ?? (isNewTrip ? 0 : current.budget));
-  const trip: TripProfile = {
-    ...(isNewTrip ? {} : current),
-    id: tripId,
-    name: String(tripValue.name || (isNewTrip ? destinationSummary : current.name) || '新旅程').slice(0, 80),
-    destinationSummary,
-    startDate,
-    endDate,
-    budget: Number.isFinite(budget) ? Math.max(0, budget) : (isNewTrip ? 0 : current.budget),
-    homeCurrency: String(tripValue.homeCurrency || current.homeCurrency || 'HKD'),
-    currencies,
-    timezones: Array.from(new Set(normalizedItinerary.map((day) => day.timezone || 'Asia/Hong_Kong'))),
-    intelligence: { ...intelligence, source: tripValue.intelligence || value.intelligence ? 'ai' : intelligence.source },
-    version: isNewTrip ? 1 : current.version + 1,
-    itineraryVersion: isNewTrip ? 1 : (current.itineraryVersion ?? current.version) + 1,
-    active: true,
-    archived: false,
-    itinerary: normalizedItinerary,
-    sourceId: (!isNewTrip && current.sourceId) || `trip_${tripId}`,
-    createdAt: isNewTrip ? Date.now() : current.createdAt,
-    updatedAt: Date.now(),
-  };
   const extractionReport = buildTripExtractionReport(value.extractionReport, trip);
   const organizedItinerary = stringifyOrganizedItinerary(
     value.organizedItinerary || value.canonicalItinerary || value.canonicalTrip || value.organizedTrip,
@@ -1320,34 +1183,7 @@ function detectItineraryIntent(
 
 function isTripHardStop(error: unknown): boolean {
   // A broker rejection of non-travel content must not become a local schedule.
-  return isQuotaOrRateLimitError(error) || (error as { status?: number } | undefined)?.status === 422;
-}
-
-function mergeDaySpots(
-  preferred: ItineraryDay['spots'] | undefined,
-  fallback: ItineraryDay['spots'] | undefined,
-): ItineraryDay['spots'] {
-  const preferredSpots = preferred || [];
-  const fallbackSpots = fallback || [];
-  const key = (s: { time?: string; name?: string }) =>
-    `${String(s.time || '').trim()}|${String(s.name || '').trim().toLowerCase()}`;
-  const remaining = new Set(fallbackSpots);
-  const updated = preferredSpots.map(spot => {
-    const old = fallbackSpots.find(s => remaining.has(s) && key(s) === key(spot)
-      && (!spot.bookingRef || !s.bookingRef || s.bookingRef === spot.bookingRef));
-    if (!old) return spot;
-    remaining.delete(old);
-    // A sparse partial edit must not erase the existing booking or detach its stable ID.
-    return {
-      ...old, ...spot, id: old.id || spot.id, spotId: old.spotId || spot.spotId,
-      bookingRef: spot.bookingRef || old.bookingRef, note: spot.note || old.note,
-      address: spot.address || old.address, mapUrl: spot.mapUrl || old.mapUrl,
-      timeEnd: spot.timeEnd || old.timeEnd, endDate: spot.endDate || old.endDate,
-      timezone: spot.timezone || old.timezone, endTimezone: spot.endTimezone || old.endTimezone,
-      lat: spot.lat ?? old.lat, lon: spot.lon ?? old.lon,
-    };
-  });
-  return [...updated, ...remaining];
+  return isQuotaOrRateLimitError(error) || [401, 402, 403, 422].includes(Number((error as { status?: number } | null)?.status));
 }
 
 function mergeTripDrafts(
@@ -1462,7 +1298,7 @@ function clampPartialTripDraft(draft: TripDraft, current: TripProfile): TripDraf
 
 // Onboarding creates a trip, even when its dates/destination match an existing trip.
 // Isolate both AI context and local/failure fallbacks; keep model/auth preferences.
-export async function parseNewTripParagraph(paragraph: string, state: AppState): Promise<TripDraft> {
+export async function parseNewTripParagraph(paragraph: string, state: AppState, isCurrent?: (id: string) => boolean): Promise<TripDraft> {
   const now = Date.now();
   const id = `trip_${crypto.randomUUID()}`;
   const currency = resolveTripContext(cleanItinerarySource(paragraph.slice(0, 28_000)).text).primaryCurrency;
@@ -1493,7 +1329,7 @@ export async function parseNewTripParagraph(paragraph: string, state: AppState):
     budget: 0,
     customItinerary: [],
     itineraryOverrides: {},
-  });
+  }, isCurrent);
   return {
     ...draft,
     trip: {
@@ -1511,7 +1347,7 @@ export async function parseNewTripParagraph(paragraph: string, state: AppState):
   };
 }
 
-export async function parseTripParagraph(paragraph: string, state: AppState): Promise<TripDraft> {
+export async function parseTripParagraph(paragraph: string, state: AppState, isCurrent?: (id: string) => boolean): Promise<TripDraft> {
   if (paragraph.length > 28_000) throw new Error('每次可分析 28,000 字。請按日期分段貼上，再逐段套用。');
   const source = cleanItinerarySource(paragraph);
   paragraph = source.text;
@@ -1519,15 +1355,8 @@ export async function parseTripParagraph(paragraph: string, state: AppState): Pr
   const sourceWarnings = source.ignored ? [ignoredSourceWarning(source.ignored)] : [];
   const current = activeTrip(state);
   const { intent } = detectItineraryIntent(paragraph, current.itinerary || [], state);
-  const currentTrip = {
-    name: current.name, startDate: current.startDate, endDate: current.endDate,
-    destinationSummary: current.destinationSummary,
-    itinerary: intent === 'partial' ? current.itinerary?.slice(0,60).map(day => ({
-      date:day.date, spots:day.spots.slice(0,40).map(spot=>({name:spot.name.slice(0,100)})),
-    })) : undefined,
-  };
-  const organizePrompt: TravelTask = { task: 'organize', source: paragraph, trip: currentTrip, intent };
-  const explicitlySelected = !!state.tripUpdateModel && state.tripUpdateModel !== 'auto';
+  const currentTrip = itineraryContext(current, intent === 'partial');
+  const explicitlySelected = isExplicitModel(state.tripUpdateModel);
   let fastLocalDraft: TripDraft | null = null;
   try { fastLocalDraft = localTripDraftFromParagraph(paragraph, state); }
   catch { sourceWarnings.push('未能在本機整理所有段落，請核對擷取結果。'); }
@@ -1554,34 +1383,13 @@ export async function parseTripParagraph(paragraph: string, state: AppState): Pr
     const warnings = [...sourceWarnings];
     const attempts = modelAttemptsForKind(state, 'trip');
     let last: unknown;
-    for (const [index, attempt] of attempts.entries()) {
+    const run: AiRun = {};
+    const organizedItinerary = paragraph.slice(0, 28_000);
+    const extractionPrompt: TravelTask = { task: 'extract', source: organizedItinerary, trip: currentTrip, intent };
+    for (const attempt of attempts) {
       try {
-        const timeoutMs = explicitlySelected ? 90_000 : tripAttemptTimeoutMs(attempt, index, false);
-        const isGoogleModel = ['google', 'openrouter', 'opencode'].includes(attempt.provider);
-        let organizedItinerary: string;
-        let extractionPrompt: TravelTask;
-
-        if (isGoogleModel) {
-          organizedItinerary = paragraph.slice(0, 28000);
-          extractionPrompt = { task: 'extract', source: organizedItinerary, trip: currentTrip, intent };
-        } else {
-          const organizedRaw = await withTimeout(
-            callModelAttemptJson(state, attempt, organizePrompt, 'trip'),
-            timeoutMs,
-            `Trip organize ${attempt.label}`,
-          );
-          organizedItinerary = organizedItineraryFromModel(coerceModelJsonSafe(organizedRaw), fastLocalDraft?.trip);
-          if (!organizedItinerary || organizedItinerary.length < 20) {
-            warnings.push(`${attempt.label} returned no usable organized itinerary.`);
-            continue;
-          }
-          extractionPrompt = { task: 'extract', source: organizedItinerary, trip: currentTrip, intent };
-        }
-        const parsed = coerceModelJsonSafe(await withTimeout(
-          callModelAttemptJson(state, attempt, extractionPrompt, 'trip'),
-          timeoutMs,
-          `Trip extract ${attempt.label}`,
-        ));
+        const timeoutMs = explicitlySelected ? 90_000 : configuredTripAttemptTimeoutMs() || 30_000;
+        const parsed = await modelJson(state, attempt, extractionPrompt, 'trip', timeoutMs, run, isCurrent);
         const parsedRecord = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
           ? parsed as Record<string, unknown>
           : {};
@@ -1614,7 +1422,7 @@ export async function parseTripParagraph(paragraph: string, state: AppState): Pr
       } catch (error) {
         last = error;
         // Quota / 429 is a hard stop — do not fall through to other models or local extraction.
-        if (explicitlySelected || isTripHardStop(error)) throw error;
+        if (explicitlySelected || isTripHardStop(error) || !canTryNextModel(error)) throw error;
         warnings.push(redactedError(error));
       }
     }
@@ -1627,7 +1435,7 @@ export async function parseTripParagraph(paragraph: string, state: AppState): Pr
     throw new Error([...new Set([...warnings, ...(last ? [redactedError(last)] : []), '未能提取可用行程，請核對日期同地點。'])].join(' | '));
   } catch (error) {
     // Preserve metering hard stops — do not paper over them with a local draft.
-    if (explicitlySelected || isTripHardStop(error)) throw error;
+    if (explicitlySelected || isTripHardStop(error) || (state.tripUpdateModel === AUTOMATIC_ROUTE && !canTryNextModel(error))) throw error;
     const safeError = redactedError(error);
     const localDraft = localDraftWithWarnings([...sourceWarnings, safeError]);
     if (localDraft && hasUsefulTripItinerary(localDraft)) {

@@ -1,8 +1,4 @@
-import type { ItineraryDay, ItinerarySpot, TripDraft, TripProfile } from '../../lib/types';
-
-export function tripReviewScope(trip: TripProfile) {
-  return JSON.stringify([trip.id, trip.version, trip.itineraryVersion, trip.updatedAt, trip.sharing?.role]);
-}
+import type { ItineraryDay, ItinerarySpot, TripDraft } from '../../lib/types';
 
 export function tripDraftPreviewStats(draft: TripDraft) {
   // Always count the LIVE editable itinerary so modal header tracks add/delete/reorder.

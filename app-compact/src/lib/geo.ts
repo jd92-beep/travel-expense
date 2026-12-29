@@ -1,3 +1,6 @@
+// @ts-expect-error TS5097: also consumed by Node's strip-types test runner.
+export { coordinateNumber } from '../../../contracts/coordinate.ts';
+
 export interface GeoCoordinate {
   lat: number;
   lon: number;
@@ -98,12 +101,6 @@ export function geoDistanceKm(a: { lat: number; lon: number }, b: { lat: number;
   const dLon = ((b.lon - a.lon) * Math.PI) / 180;
   const x = Math.sin(dLat / 2) ** 2 + Math.cos((a.lat * Math.PI) / 180) * Math.cos((b.lat * Math.PI) / 180) * Math.sin(dLon / 2) ** 2;
   return R * 2 * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x));
-}
-
-export function coordinateNumber(value: unknown, limit: number): number | undefined {
-  if ((typeof value !== 'number' && typeof value !== 'string') || String(value).trim() === '') return undefined;
-  const number = Number(value);
-  return Number.isFinite(number) && Math.abs(number) <= limit ? number : undefined;
 }
 
 export function resolveGeoCoordinate(name: string, countryHint?: string): GeoCoordinate | null {

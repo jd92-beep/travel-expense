@@ -1,3 +1,4 @@
+import { validateDays } from '../../../contracts/itinerary-input';
 import { currencyOfTrip } from '../../../contracts/trip-currency';
 import { getReceiptHkdAmount, getReceiptTripAmount, perHkdForCurrency } from '../../../contracts/ledger-currency';
 export { getReceiptHkdAmount, getReceiptTripAmount } from '../../../contracts/ledger-currency';
@@ -72,34 +73,7 @@ export function getItinerary(state: AppState): ItineraryDay[] {
 }
 
 export function validateItinerary(input: unknown): { ok: true; itinerary: ItineraryDay[] } | { ok: false; error: string } {
-  if (!Array.isArray(input)) return { ok: false, error: 'JSON 必須係 itinerary array' };
-  if (input.length === 0) return { ok: false, error: 'Itinerary 不可為空' };
-  const days: ItineraryDay[] = [];
-  for (const [idx, item] of input.entries()) {
-    if (!item || typeof item !== 'object') return { ok: false, error: `Day ${idx + 1}: 格式錯誤` };
-    const d = item as Partial<ItineraryDay>;
-    if (!d.date || !/^\d{4}-\d{2}-\d{2}$/.test(String(d.date))) return { ok: false, error: `Day ${idx + 1}: date 必須係 YYYY-MM-DD` };
-    if (!Array.isArray(d.spots)) return { ok: false, error: `Day ${idx + 1}: spots 必須係 array` };
-    days.push({
-      date: String(d.date),
-      day: Number(d.day) || idx + 1,
-      region: String(d.region || `Day ${idx + 1}`),
-      highlight: d.highlight ? String(d.highlight) : '',
-      spots: d.spots.map((spot, spotIdx) => {
-        const s = spot && typeof spot === 'object' ? spot as Partial<ItinerarySpot> : {};
-        return {
-          time: String(s.time || '00:00'),
-          name: String(s.name || `Spot ${spotIdx + 1}`),
-          type: (s.type || 'other') as ItinerarySpot['type'],
-          note: s.note ? String(s.note) : '',
-          address: s.address ? String(s.address) : '',
-          timezone: s.timezone ? String(s.timezone) : '',
-          mapUrl: s.mapUrl ? String(s.mapUrl) : '',
-        };
-      }),
-    });
-  }
-  return { ok: true, itinerary: days };
+  return validateDays(input, CATEGORIES, normalizeZone);
 }
 
 export function downloadJson(filename: string, value: unknown): void {

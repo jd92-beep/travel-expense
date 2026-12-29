@@ -17,7 +17,7 @@ async function setup(page, settings = {}, respond) {
     const result = respond ? respond(body, calls.length) : { data:body.kind === 'test' ? {ok:true} : body.kind === 'trip' ? {
       trip:{name:'AI 首爾旅程', startDate:'2026-10-20',endDate:'2026-10-22',itinerary:[{date:'2026-10-20',day:1,city:'首爾',country:'韓國',currency:'KRW',timezone:'Asia/Seoul',spots:[{time:'09:30',name:'景福宮',type:'sightseeing'}]}]},summary:'已擷取',warnings:[],changes:[]
     } : body.kind === 'scan' ? {store:'Cafe Sakura（櫻花咖啡店）',total:12.34,currency:'USD',date:'2026-10-20',payment:'',category:'food',lineItems:[{desc:'Iced tea（凍茶）',amount:12.34,qty:2}]} : [{store:'Hana Hotel（花酒店）',total:24000,currency:'JPY',date:'2026-10-20',payment:'',category:'lodging',bookingRef:'HANA8',note:'2晚，未有付款證據'}] };
-    await route.fulfill({status:result.status || 200,contentType:'application/json',body:JSON.stringify(result.status ? {ok:false,error:result.error} : {ok:true,...result})});
+    await route.fulfill({status:result.status || 200,contentType:'application/json',body:JSON.stringify(result.status ? {ok:false,error:result.error,maySwitch:result.maySwitch} : {ok:true,...result})});
   });
   await page.addInitScript(settings => {
     window.__disable_supabase_configured = true;
@@ -354,4 +354,163 @@ test('failed selected photo extraction leaves a blank manual draft without guess
   await expect(page.getByLabel('日期',{exact:true})).toHaveValue('');
   await expect(page.locator('select').filter({has:page.locator('option[value="credit"]')})).toHaveValue('');
   expect(calls).toHaveLength(1);expect(calls[0].model).toBe('meta/muse-spark-1.3-contributor');
+});
+
+const AUTOMATIC = 'automatic-v1';
+const TEXT_ROUTE = ['nvidia/nemotron-3-super-120b-a12b:free','cohere/north-mini-code:free','apodex/apodex-1.1-mini:free','qwen/qwen3.7-flash'];
+const IMAGE_ROUTE = ['meta/muse-spark-1.3-contributor','xiaomi/mimo-v2.6-flash'];
+
+test('automatic text is opt-in, ends at the one paid model and never retries a successful record',async({page})=>{
+  const calls=await setup(page,{},(body,n)=>{
+    if(n===1) return { status:503, error:'model unavailable', maySwitch:true };
+    if(n===2) return { data:[] };
+    if(n===3) return { data:'not JSON' };
+    return { data:[{store:'Cafe 429',currency:'HKD',total:429,note:'Quota Street'}] };
+  });
+  const email=await library(page,{kind:'email',state:{emailModel:AUTOMATIC}});
+  expect(email.error).toBeUndefined();expect(email.result[0].total).toBe(429);
+  expect(calls.map(c=>c.model)).toEqual(TEXT_ROUTE);
+  expect(calls.every(c=>c.provider==='openrouter'&&c.kind==='email')).toBe(true);
+  const voice=await library(page,{kind:'voice',state:{voiceModel:AUTOMATIC}});
+  expect(voice.error).toBeUndefined();
+  expect(calls.slice(4).map(c=>[c.model,c.kind])).toEqual([[TEXT_ROUTE[0],'voice']]);
+});
+
+test('automatic receipt uses only the two image models with the original image',async({page})=>{
+  const calls=await setup(page,{scanModel:AUTOMATIC},(_body,n)=>n===1?{status:502,error:'model busy',maySwitch:true}:
+    {data:{store:'Image route',currency:'USD',total:17.53,date:'2026-10-20'}});
+  await page.locator('#scan-gallery-input').setInputFiles({name:'receipt.png',mimeType:'image/png',buffer:PNG});
+  await expect(page.getByLabel('店名 / 項目')).toHaveValue('Image route');
+  expect(calls.map(c=>c.model)).toEqual(IMAGE_ROUTE);
+  expect(calls[0].image).toEqual(calls[1].image);
+  expect(calls.every(c=>c.provider==='openrouter'&&c.kind==='scan')).toBe(true);
+});
+
+test('automatic trip reuses one bounded extract and stops at the first useful result',async({page})=>{
+  const calls=await setup(page,{},(_body,n)=>n===1?{data:{}}:{data:{trip:newSeoulTrip}});
+  const trip=await library(page,{kind:'trip',state:{...oldTripState,tripUpdateModel:AUTOMATIC}});
+  expect(trip.error).toBeUndefined();
+  expect(calls.map(c=>c.model)).toEqual(TEXT_ROUTE.slice(0,2));
+  expect(calls.map(c=>c.input.task)).toEqual(['extract','extract']);
+  expect(calls[0].input).toEqual(calls[1].input);
+  expect(trip.result.trip.itinerary[1].spots[0].name).toBe('OLD_SECOND_DAY');
+});
+
+test('automatic stops on nested limits, content, identity, payment, and uncertain delivery',async({page})=>{
+  const replies=[
+    {status:429,error:'stop'},
+    {status:503,error:{details:{code:'daily_limit'}},maySwitch:true},
+    {status:500,error:{code:'RESOURCE_EXHAUSTED'},maySwitch:true},
+    {data:{error:{code:429}}},
+    {status:401,error:'bad login'},
+    {status:402,error:'payment required'},
+    {status:403,error:'forbidden'},
+    {status:422,error:'invalid document'},
+    {status:504,error:'upstream timeout'},
+    {status:502,error:'authentication failed',maySwitch:true},
+    {status:502,error:'Travel task failed (502)'},
+    {status:503,error:'Rate limiter unavailable'},
+  ];
+  let reply;
+  const calls=await setup(page,{},()=>reply);
+  for(const [index,item] of replies.entries()){
+    reply=item;
+    const r=await library(page,{kind:'trip',state:{...oldTripState,tripUpdateModel:AUTOMATIC}});
+    expect(r.error).toBeTruthy();
+    expect(calls).toHaveLength(index+1);
+    if(index<4) expect(r.error).toMatch(/429/);
+  }
+  expect(calls.every(c=>c.model===TEXT_ROUTE[0])).toBe(true);
+});
+
+test('automatic deadline cancels a pending trip request rather than transferring it',async({page})=>{
+  await setup(page);
+  const models=[];
+  let release;
+  const finished=new Promise(resolve=>{release=resolve;});
+  await page.route('**/openrouter/json',async route=>{
+    models.push(route.request().postDataJSON().model);
+    await finished;
+    await route.fulfill({status:503,json:{ok:false,error:'late failure'}}).catch(()=>{});
+  });
+  await page.evaluate(()=>{window.__TRAVEL_TRIP_ATTEMPT_TIMEOUT_MS=350;});
+  const r=await library(page,{kind:'trip',state:{...oldTripState,tripUpdateModel:AUTOMATIC}});
+  release();
+  expect(r.error).toMatch(/timed out/);
+  expect(models).toEqual(TEXT_ROUTE.slice(0,1));
+});
+
+test('hidden cross-client selections never become paid defaults or unlabelled tests',async({page})=>{
+  const calls=await setup(page,{lastTab:'settings',tripUpdateModel:'kimi/kimi-code'});
+  await page.getByRole('button',{name:/AI 模型選擇/}).click();
+  const picker=page.locator('.ai-model-field').last();
+  await expect(picker).toContainText('不支援');
+  await picker.locator('.ai-model-category').click();
+  await expect(picker.getByRole('button',{name:/測試/})).toBeDisabled();
+  await expect(picker.getByRole('radio',{checked:true})).toHaveCount(0);
+  await page.getByRole('button',{name:/AI 行程更新/}).click();
+  await page.getByLabel('行程及預訂原文').fill('Day 1 2026-10-20 Seoul 12:00 Park');
+  await page.getByRole('button',{name:'用已選模型分析'}).click();
+  await expect(page.getByText(/所選模型唔支援/).first()).toBeVisible();
+  expect(calls).toHaveLength(0);
+});
+
+test('narrow model picker discloses fees, persists opt-in, probes first model only and stops bulk at quota',async({page})=>{
+  await page.setViewportSize({width:320,height:740});
+  const calls=await setup(page,{lastTab:'settings'},(_body,n)=>n<3?{status:503,error:'model unavailable'}:
+    {status:500,error:{code:'daily-limit'}});
+  const toggle=page.getByRole('button',{name:/AI 模型選擇/});
+  await toggle.click();
+  const panel=page.locator('#settings-ai-models-panel');
+  for(const i of [0,2]){
+    const field=panel.locator('.ai-model-field').nth(i);
+    await field.locator('.ai-model-category').click();
+    await expect(field.getByRole('radio',{name:/預設/})).toBeChecked();
+    await expect(field.locator('.ai-route-detail')).toContainText(i?'最後一款收費':'兩款均可能收費');
+    await field.getByRole('radio',{name:/自動轉模型/}).check();
+    await expect(field.locator('.ai-model-current')).toContainText('可收費');
+    if(i) await field.screenshot({path:'test-results/automatic-model-320.png'});
+    expect(calls).toHaveLength(i?1:0);
+    await field.getByRole('button',{name:/只測試首個模型/}).click();
+    await expect(field.locator('.ai-model-test-status')).toContainText('model unavailable');
+    expect(calls).toHaveLength(i?2:1);
+  }
+  expect(calls.map(c=>[c.kind,c.model,c.input])).toEqual([
+    ['test',IMAGE_ROUTE[0],{task:'test'}],['test',TEXT_ROUTE[0],{task:'test'}],
+  ]);
+  await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem('boss-japan-tracker')).emailModel)).toBe(AUTOMATIC);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await page.reload();
+  await expect(panel.locator('.ai-model-current').nth(2)).toContainText('免費優先');
+  await panel.getByRole('button',{name:/測試全部/}).click();
+  await expect(panel.getByRole('status').filter({hasText:/已達限額/})).toBeVisible();
+  expect(calls).toHaveLength(3);
+  expect(calls[2].kind).toBe('test');expect(calls[2].image).toBeUndefined();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
+
+test('bulk check can stop during throttle; unmounting or changing radio ignores a late outcome',async({page})=>{
+  const calls=await setup(page,{lastTab:'settings'});
+  await page.getByRole('button',{name:/AI 模型選擇/}).click();
+  const panel=page.locator('#settings-ai-models-panel');
+  const start=panel.getByRole('button',{name:/測試全部/});
+  await start.click();
+  await panel.getByRole('button',{name:/停止測試 · 1\//}).click();
+  await expect(panel.getByText(/已停止測試/)).toBeVisible();
+  expect(calls).toHaveLength(1);
+  const field=panel.locator('.ai-model-field').first();
+  await field.locator('.ai-model-category').click();
+  let release;
+  const finished=new Promise(resolve=>{release=resolve;});
+  await page.route('**/openrouter/json',async route=>{
+    await finished;
+    await route.fulfill({json:{ok:true,data:{ok:true}}}).catch(()=>{});
+  });
+  const sent=page.waitForRequest('**/openrouter/json');
+  await field.getByRole('button',{name:/測試/}).click();
+  await sent;
+  await field.getByRole('radio',{name:/自動轉模型/}).check();
+  release();
+  await expect(field.locator('.ai-model-test-status')).toBeEmpty();
+  await expect(field.getByRole('button',{name:/只測試首個模型/})).toBeEnabled();
 });

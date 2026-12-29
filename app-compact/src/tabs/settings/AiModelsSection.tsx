@@ -1,149 +1,173 @@
 import { FlaskConical, LoaderCircle, Sparkles } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { AccordionCard } from '../../components/AccordionCard';
 import { AI_MODELS } from '../../lib/constants';
-import { savePersonalKey, forgetPersonalKey, hasPersonalKey, redactedError, type AiProvider } from '../../lib/credentialBroker';
+import { aiSessionScope, savePersonalKey, forgetPersonalKey, hasPersonalKey, redactedError, testAiModel, type AiProvider } from '../../lib/credentialBroker';
 import { usePersonalAiSession } from '../../security/usePersonalAiSession';
 import type { AppState } from '../../lib/types';
 import { AI_TRANSLATION_LANGUAGES } from '../../lib/aiPrompts';
 import { type SettingsContext } from './shared';
-import { AiModelField, scanModel } from './aiModels';
+import { AiModelField, classifyModelScanError } from './aiModels';
+
+const providers = Array.from(new Set(AI_MODELS.map(model => model.providerId as AiProvider)));
+const categories = [
+  ['scan', 'scanModel', '掃描 receipt 模型'],
+  ['voice', 'voiceModel', '語音文字記帳模型'],
+  ['email', 'emailModel', 'Email 模型'],
+  ['trip-update', 'tripUpdateModel', '行程更新模型'],
+] as const;
 
 export function AiModelsSection({ ctx }: { ctx: SettingsContext }) {
-  const { state, updateState, setStatus } = ctx;
   const session = usePersonalAiSession();
-  const [provider,setProvider] = useState<AiProvider>('openrouter');
-  const [saving,setSaving] = useState(false);
-  const [,refresh] = useState(0);
-  const [modelScanProgress, setModelScanProgress] = useState<{ done: number; total: number } | null>(null);
-  const aiScanSummary = useMemo(() => {
-    const scan = state.aiModelScan;
-    if (!scan) return null;
-    const ids = Object.keys(scan.results);
-    if (!ids.length) return null;
-    const ok = ids.filter((id) => scan.results[id] === 'ok').length;
-    return {
-      ok,
-      total: ids.length,
-      hiddenCount: (state.hiddenAiModels || []).length,
-      atLabel: new Date(scan.at).toLocaleString('zh-HK', { hour12: false }),
-    };
-  }, [state.aiModelScan, state.hiddenAiModels]);
-  const aiScanPillLabel = !aiScanSummary
-    ? '掃描模型'
-    : aiScanSummary.ok === aiScanSummary.total
-      ? '全部可用'
-      : `${aiScanSummary.total - aiScanSummary.ok} 個未能連接`;
+  const scope = aiSessionScope(session);
+  // Destroy pending work, passwords and old health results on a login change.
+  return <ModelSettings key={scope ? scope.prefix + scope.sessionId : 'offline'} ctx={ctx} session={session} />;
+}
 
-  // One request per model; quota stops the scan and leaves untested models unchanged.
+function ModelSettings({ ctx, session }: { ctx: SettingsContext; session: ReturnType<typeof usePersonalAiSession> }) {
+  const { state, updateState, setStatus } = ctx;
+  const [provider, setProvider] = useState<AiProvider>('openrouter');
+  const [saving, setSaving] = useState(false);
+  const [revision, refresh] = useState(0);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const [notice, setNotice] = useState('');
+  const scan = useRef<AbortController | null>(null);
+  const mounted = useRef(true);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; scan.current?.abort(); };
+  }, []);
+  const candidateProviders = session ? providers.filter(id => hasPersonalKey(session, id)) : [];
+  const candidates = AI_MODELS.filter(model => candidateProviders.includes(model.providerId as AiProvider));
+  const hidden = Array.isArray(state.hiddenAiModels) ? state.hiddenAiModels : [];
+  const summary = state.aiModelScan;
+  const checked = AI_MODELS.filter(({ id }) => ['ok', 'failed', 'quota'].includes(summary?.results?.[id] || ''));
+  const ok = checked.filter(({ id }) => summary?.results?.[id] === 'ok').length;
+  const busy = saving || !!progress;
+  function keyChanged(message: string) {
+    if (!mounted.current) return;
+    refresh(n => n + 1);
+    setNotice('');
+    updateState({ aiModelScan: undefined });
+    setStatus(message);
+  }
+
   async function runModelScan() {
-    if (modelScanProgress) return;
-    if (!session) {
-      setStatus('掃描模型前，請用 Google 登入並儲存金鑰。');
-      return;
-    }
-    const visibleIds = AI_MODELS.map((model) => model.id);
-    const candidates = visibleIds.filter(id => hasPersonalKey(session, id.split('/')[0] as AiProvider));
-    if (!candidates.length) { setStatus('請先儲存個人供應商金鑰。'); return; }
-    setModelScanProgress({ done: 0, total: candidates.length });
+    if (!session || saving || scan.current || !candidates.length) return;
+    const controller = new AbortController();
+    scan.current = controller;
+    const { signal } = controller;
+    const current = (id: string) => !signal.aborted && session.user.id === id;
+    const run = {};
     const results: Record<string, 'ok' | 'quota' | 'failed'> = {};
+    const unsupported = new Set<string>();
+    const total = candidates.length;
+    setProgress({ done: 0, total });
+    setNotice('');
+    let reason = '';
     try {
-      for (const modelId of candidates) {
-        results[modelId] = await scanModel(state, modelId);
-        setModelScanProgress((progress) => (progress ? { done: progress.done + 1, total: progress.total } : progress));
-        if (results[modelId] === 'quota') break;
-        await new Promise(resolve => window.setTimeout(resolve, 3100));
+      for (const { id } of candidates) {
+        if (signal.aborted) break;
+        try {
+          await testAiModel(state, id, current, run, signal);
+          results[id] = 'ok';
+        } catch (error) {
+          if (signal.aborted) break;
+          const failure = classifyModelScanError(error);
+          results[id] = failure === 'quota' ? 'quota' : 'failed';
+          if (failure === 'quota') { reason = '已達限額，即時停止。'; break; }
+          if (failure === 'unsupported') unsupported.add(id);
+          else {
+            // No more paid probes after a timeout, login change or lost connection.
+            reason = '測試已暫停：' + redactedError(error);
+            break;
+          }
+        }
+        const done = Object.keys(results).length;
+        setProgress({ done, total });
+        if (done < total) await pauseBetweenTests(signal);
       }
+      if (!mounted.current) return;
+      if (signal.aborted) { setNotice('已停止測試，保留上次結果。'); return; }
+      const nextHidden = [...new Set([...hidden.filter(id => !results[id]), ...unsupported])];
+      updateState({ hiddenAiModels: nextHidden, aiModelScan: { at: Date.now(), results } });
+      const count = Object.keys(results).length;
+      setNotice((reason || '測試完成。') + (count < total ? ' 尚有 ' + (total - count) + ' 款未測。' : ''));
     } finally {
-      setModelScanProgress(null);
+      if (mounted.current) setProgress(null);
+      scan.current = null;
     }
-    const nextHidden = visibleIds.filter(id => results[id] === 'failed' || (!results[id] && state.hiddenAiModels?.includes(id)));
-    const quotaIds = candidates.filter((id) => results[id] === 'quota');
-    const restored = (state.hiddenAiModels || []).filter((id) => results[id] === 'ok');
-    updateState({
-      hiddenAiModels: nextHidden,
-      aiModelScan: { at: Date.now(), results },
-    });
-    const checked = Object.keys(results).length;
-    const available = Object.values(results).filter(result => result === 'ok').length;
-    setStatus(`模型掃描完成:${available}/${checked} 個已測模型可用`
-      + (checked < candidates.length ? `;${candidates.length - checked} 個未測試` : '')
-      + (quotaIds.length ? `;${quotaIds.length} 個額度用緊(保留喺清單)` : '')
-      + (restored.length ? `;恢復咗 ${restored.length} 個` : '')
-      + (nextHidden.length ? `;隱藏咗 ${nextHidden.length} 個` : '') + '。');
   }
 
   return (
-    <>
-    <AccordionCard
-      id="settings-ai-models"
-      eyebrow="進階"
-      title="AI 模型選擇"
-      icon={<Sparkles />}
-      defaultOpen={false}
-      meta={(
-        <span
-          role="button"
-          tabIndex={0}
-          className={`pill ai-scan-pill${modelScanProgress ? ' busy' : ''}`}
-          aria-label="掃描所有模型"
-          onClick={(event) => { event.stopPropagation(); void runModelScan(); }}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault();
-              event.stopPropagation();
-              void runModelScan();
-            }
-          }}
-        >
-          {modelScanProgress
-            ? <><LoaderCircle size={12} className="spin" /> 掃描中 {modelScanProgress.done}/{modelScanProgress.total}</>
-            : <><FlaskConical size={12} /> {aiScanPillLabel}</>}
-        </span>
-      )}
-    >
+    <AccordionCard id="settings-ai-models" eyebrow="進階" title="AI 模型選擇" icon={<Sparkles />} defaultOpen={false}
+      meta={progress ? <span className="pill"><LoaderCircle size={12} className="spin" /> {progress.done}/{progress.total}</span> : null}>
       <section aria-label="個人 AI 金鑰" className="personal-ai-settings">
         <h3>個人 AI 金鑰</h3>
-        {session ? <form key={session.user.id + provider} onSubmit={async event => {
+        {session ? <form key={provider} onSubmit={async event => {
           event.preventDefault();
-          if (saving) return;
-          const form = event.currentTarget;
-          const field = form.elements.namedItem('personalKey') as HTMLInputElement;
+          if (busy) return;
+          const field = event.currentTarget.elements.namedItem('personalKey') as HTMLInputElement;
           const secret = field.value.trim();
           if (!secret) return;
           setSaving(true);
           field.value = '';
-          try { await savePersonalKey(state,session.user.id,provider,secret); refresh(n=>n+1); setStatus('已將加密封套儲存喺呢部裝置。'); }
-          catch (error) { setStatus(redactedError(error)); }
-          finally { setSaving(false); }
+          try {
+            await savePersonalKey(state, session.user.id, provider, secret);
+            keyChanged('已將加密封套儲存喺呢部裝置。');
+          } catch (error) { if (mounted.current) setStatus(redactedError(error)); }
+          finally { if (mounted.current) setSaving(false); }
         }}>
           <p className="muted">{session.user.email} · 同一 Google 帳戶可在本機重用金鑰。</p>
-          <label>供應商<select value={provider} disabled={saving} onChange={e=>setProvider(e.target.value as AiProvider)}>
-            {['openrouter','opencode','google','kimi','mimo','volcano'].map(p=><option key={p} value={p}>{p}</option>)}
+          <label>供應商<select value={provider} disabled={busy} onChange={e => setProvider(e.target.value as AiProvider)}>
+            {providers.map(p => <option key={p} value={p}>{AI_MODELS.find(m => m.providerId === p)?.providerName}</option>)}
           </select></label>
-          <label>{hasPersonalKey(session,provider) ? '已儲存 · 更換金鑰' : 'API key'}<input name="personalKey" type="password" autoComplete="off" maxLength={2048} required disabled={saving} /></label>
-          <div className="action-row wrap"><button className="primary" disabled={saving}>{saving ? '加密中…' : '加密並儲存'}</button>
-            {hasPersonalKey(session,provider) && <button type="button" className="secondary" disabled={saving} onClick={()=>{forgetPersonalKey(session,provider); refresh(n=>n+1);}}>移除本機金鑰</button>}</div>
+          <label>{hasPersonalKey(session, provider) ? '已儲存 · 更換金鑰' : 'API key'}<input name="personalKey" type="password" autoComplete="off" maxLength={2048} required disabled={busy} /></label>
+          <div className="action-row wrap"><button className="primary" disabled={busy}>{saving ? '加密中…' : '加密並儲存'}</button>
+            {hasPersonalKey(session, provider) && <button type="button" className="secondary" disabled={busy} onClick={() => {
+              try {
+                forgetPersonalKey(session, provider);
+                keyChanged('已移除呢部裝置上嘅金鑰。');
+              } catch { setStatus('未能移除本機金鑰，請檢查瀏覽器儲存設定。'); }
+            }}>移除本機金鑰</button>}</div>
         </form> : <p className="muted">請用 Google 登入，再加入供應商金鑰。</p>}
       </section>
-      {aiScanSummary && (
-        <p className="muted">
-          上次掃描:{aiScanSummary.atLabel} · {aiScanSummary.ok}/{aiScanSummary.total} 個連接到
-          {aiScanSummary.hiddenCount ? ` · ${aiScanSummary.hiddenCount} 個暫時隱藏，重新掃描可恢復` : ''}
-        </p>
-      )}
       <label>AI 翻譯語言
         <select value={state.aiTranslationLanguage || 'yue-HK'} onChange={e => updateState({ aiTranslationLanguage: e.target.value as AppState['aiTranslationLanguage'] })}>
           {AI_TRANSLATION_LANGUAGES.map(language => <option key={language.id} value={language.id}>{language.name}</option>)}
         </select>
       </label>
+      <p className="muted">預設或指定模型只試一次。只有揀「自動轉模型」先會轉用其他模型。揀選唔會發出請求，按測試可能收費。</p>
       <div className="ai-model-grid">
-        <AiModelField task="scan" label="掃描 receipt 模型" value={state.scanModel} state={state} hiddenModels={state.hiddenAiModels || []} scanResults={state.aiModelScan?.results} onChange={(scanModel) => updateState({ scanModel })} />
-        <AiModelField task="voice" label="語音文字記帳模型" value={state.voiceModel} state={state} hiddenModels={state.hiddenAiModels || []} scanResults={state.aiModelScan?.results} onChange={(voiceModel) => updateState({ voiceModel })} />
-        <AiModelField task="email" label="Email 模型" value={state.emailModel} state={state} hiddenModels={state.hiddenAiModels || []} scanResults={state.aiModelScan?.results} onChange={(emailModel) => updateState({ emailModel })} />
-        <AiModelField task="trip-update" label="行程更新模型" value={state.tripUpdateModel || 'auto'} state={state} hiddenModels={state.hiddenAiModels || []} scanResults={state.aiModelScan?.results} onChange={(tripUpdateModel) => updateState({ tripUpdateModel })} />
+        {categories.map(([task, field, label]) => <AiModelField key={field + revision} task={task} label={label}
+          value={state[field] || 'auto'} state={state} hiddenModels={hidden} scanResults={summary?.results} disabled={busy}
+          onChange={model => updateState({ [field]: model })} />)}
       </div>
+      <section className="ai-health" aria-label="批量測試">
+        <h3>模型連線測試</h3>
+        <p className="muted">逐款發出一次短測試，唔會傳送單據或行程。每款最多 8 個輸出 token，Muse Spark 需要 16 個。可能收費，達限額即停。</p>
+        {progress ? <button type="button" className="secondary" onClick={() => scan.current?.abort()}>停止測試 · {progress.done}/{progress.total}</button>
+          : <button type="button" className="secondary" onClick={() => void runModelScan()} disabled={busy || !candidates.length}>
+            <FlaskConical size={16} />{candidates.length ? '測試全部 ' + candidates.length + ' 款（可收費）' : '請先加入金鑰'}</button>}
+        <div role="status">
+          {notice && <p>{notice}</p>}
+          {summary && !!checked.length && <p className="muted">上次測試：{ok}/{checked.length} 款可用
+            {Number.isFinite(summary.at) && ' · ' + new Date(summary.at).toLocaleString('zh-HK', { hour12: false })}</p>}
+          {!!hidden.length && <p className="muted">{hidden.length} 款已隱藏，重新測試可恢復。</p>}
+        </div>
+      </section>
     </AccordionCard>
-    </>
   );
+}
+
+function pauseBetweenTests(signal: AbortSignal) {
+  return new Promise<void>(resolve => {
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = window.setTimeout(done, 3100);
+    signal.addEventListener('abort', done, { once: true });
+  });
 }

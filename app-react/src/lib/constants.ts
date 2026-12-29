@@ -4,7 +4,7 @@ import type { AppState, ItineraryDay, ThemePreference, TripThemeKey } from './ty
 // App build version — single source of truth, shown in the Settings build label.
 // RULE: bump this on every code change (patch for fixes, minor for features) and
 // keep package.json "version" in sync. See HANDOVER.md "Build Versioning Rule".
-export const APP_VERSION = '0.2.26';
+export const APP_VERSION = '0.2.27';
 
 export const MAX_SYNC_RETRY_ATTEMPTS = 3;
 export const STORAGE_KEY = 'boss-japan-tracker';
@@ -52,22 +52,25 @@ export function normalizeThemePreference(value: unknown): ThemePreference {
 
 export function normalizeAiModelSettings<T extends Partial<Pick<AppState, 'scanModel' | 'voiceModel' | 'emailModel' | 'tripUpdateModel' | 'googleBackupModel'>>>(settings: T): T {
   const next = { ...settings };
-  if (!next.googleBackupModel || STALE_GOOGLE_BACKUP_MODELS.has(String(next.googleBackupModel))) {
-    next.googleBackupModel = DEFAULT_GOOGLE_BACKUP_MODEL;
+  if (next.googleBackupModel != null) {
+    const model = String(next.googleBackupModel).replace(/^(?:models|google)\//, '');
+    next.googleBackupModel = !model || STALE_GOOGLE_BACKUP_MODELS.has(model) ? DEFAULT_GOOGLE_BACKUP_MODEL : model;
   }
-  if (!next.scanModel || LEGACY_SCAN_VOICE_DEFAULTS.has(String(next.scanModel))) {
-    next.scanModel = DEFAULT_SCAN_VOICE_MODEL_ID;
-  }
-  if (!next.voiceModel || LEGACY_SCAN_VOICE_DEFAULTS.has(String(next.voiceModel))) {
-    next.voiceModel = DEFAULT_SCAN_VOICE_MODEL_ID;
-  }
-  if (!next.emailModel || LEGACY_EMAIL_TRIP_DEFAULTS.has(String(next.emailModel))) {
-    next.emailModel = DEFAULT_TRIP_UPDATE_MODEL_ID;
-  }
-  if (!next.tripUpdateModel || LEGACY_EMAIL_TRIP_DEFAULTS.has(String(next.tripUpdateModel))) {
-    next.tripUpdateModel = DEFAULT_TRIP_UPDATE_MODEL_ID;
+  for (const key of ['scanModel', 'voiceModel', 'emailModel', 'tripUpdateModel'] as const) {
+    if (next[key] == null) continue;
+    const choice = String(next[key]).trim();
+    const scan = key === 'scanModel' || key === 'voiceModel';
+    const legacy = scan ? LEGACY_SCAN_VOICE_DEFAULTS : LEGACY_EMAIL_TRIP_DEFAULTS;
+    next[key] = !choice || legacy.has(choice) ? (scan ? DEFAULT_SCAN_VOICE_MODEL_ID : DEFAULT_TRIP_UPDATE_MODEL_ID) : choice;
   }
   return next;
+}
+
+// Retired defaults migrate on load. Never offer those aliases as if they
+// were durable choices: the next reload would silently select another provider.
+export function modelsFor(field: 'scanModel' | 'voiceModel' | 'emailModel' | 'tripUpdateModel') {
+  const retired = field === 'scanModel' || field === 'voiceModel' ? LEGACY_SCAN_VOICE_DEFAULTS : LEGACY_EMAIL_TRIP_DEFAULTS;
+  return AI_MODELS.filter(model => !retired.has(model.id));
 }
 
 export const CATEGORIES = [

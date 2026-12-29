@@ -1,4 +1,5 @@
-import { createPersonalAiClient, type TravelTask } from '../../../contracts/personal-ai';
+import { readAiResponse } from '../../../contracts/ai-failure';
+import { createPersonalAiClient, type AiRequest, type TravelTask } from '../../../contracts/personal-ai';
 import { ALLOWED_CREDENTIAL_BROKER_URLS, DEFAULT_CREDENTIAL_BROKER_URL } from './constants';
 import { loadCredentialSession, saveCredentialSession } from './storage';
 import { getSupabaseClient, currentSupabaseAccessToken } from './supabase';
@@ -126,7 +127,7 @@ async function brokerFetch<T>(
 
 export { aiSessionScope, clearAccountAiData, type AiProvider, type TravelTask } from '../../../contracts/personal-ai';
 export const {currentAiSession,personalTask,generateTripPostcard,prepareGoogleAiSession,hasPersonalKey,savePersonalKey,forgetPersonalKey} = createPersonalAiClient(
-  async () => (await getSupabaseClient()?.auth.getSession())?.data.session ?? null, brokerUrl, parseBrokerResponse,
+  async () => (await getSupabaseClient()?.auth.getSession())?.data.session ?? null, brokerUrl, response => readAiResponse(response, redactedError),
 );
 
 async function brokerNotionFetch<T>(
@@ -321,13 +322,14 @@ export async function brokerAiJson(
   image?: { base64: string; mime: string },
   model?: string,
   isCurrent?: (userId: string) => boolean,
+  request?: AiRequest,
 ): Promise<unknown> {
   const data = await personalTask<{ ok: boolean; data: unknown }>(state, `/${provider}/json`, provider, {
     input,
     kind,
     image,
     model: model || (provider === 'kimi' ? 'kimi-code' : provider === 'mimo' ? 'mimo-v2.5' : state.googleBackupModel),
-  }, isCurrent);
+  }, isCurrent, request);
   return data.data;
 }
 
