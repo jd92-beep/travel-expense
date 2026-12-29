@@ -1,7 +1,6 @@
 // The Notion backup snapshot has one property that matters more than the rest:
-// it must never report success after writing a partial snapshot. richTextChunks
-// caps at 80 chunks of 1800 chars and silently drops everything past that, so a
-// payload that overflows has to be refused, not trimmed.
+// it must never report success after writing a partial snapshot. The shared
+// document writer also checks the UTF-8 byte size and provider wrapper.
 import assert from 'node:assert/strict';
 import { createServer } from 'vite';
 
@@ -15,7 +14,7 @@ const server = await createServer({
 try {
   const notion: typeof import('../src/lib/notion.ts') = await server.ssrLoadModule('/src/lib/notion.ts');
 
-  // The ceiling is the one richTextChunks actually enforces.
+  // The portable backup contract retains its original ceiling.
   assert.equal(notion.NOTION_BACKUP_MAX_CHARS, 80 * 1800);
   assert.equal(notion.BACKUP_META_SOURCE_ID, '__meta_backup__');
 

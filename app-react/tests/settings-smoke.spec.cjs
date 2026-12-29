@@ -60,7 +60,7 @@ test('Settings expandable cards, safe broker actions, backup, restore, and trust
   }));
   await page.route('https://travel-expense-credential-broker.ftjdfr.workers.dev/notion/request', async (route) => {
     const payload = route.request().postDataJSON();
-    const data = String(payload.path || '').endsWith('/query')
+    const data = String(payload.path || '').endsWith('/query') || (payload.method === 'GET' && payload.path.startsWith('/blocks/'))
       ? { results: [], has_more: false }
       : { id: 'settings-test', properties: {} };
     await route.fulfill({

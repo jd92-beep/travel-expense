@@ -16,6 +16,13 @@ const pages = new Map<string, string>();
 const requests: { path: string; method: string; body?: unknown }[] = [];
 const oldBlocks = new Map<string, string>();
 let latest = '';
+function documentPage() {
+  return { id: pages.get(latest), parent: { database_id: state.notionDb }, properties: {
+    SourceID: { rich_text: [{ plain_text: latest }] }, TripID: { rich_text: [{ plain_text: trip.id }] },
+    'Object Type': { select: { name: 'settings' } },
+  } };
+}
+const snapshot = { activeTripId: trip.id, trips: [trip], receipts: [] };
 let refuseCodeWrite = false;
 let refusePageLookup = false;
 let blockId = '';
@@ -37,14 +44,24 @@ globalThis.fetch = async (input, init) => {
       } })), has_more: false });
     }
     if (refusePageLookup) return Response.json({ ok: false, error: 'Fixture temporary failure' }, { status: 503 });
-    latest = body.filter.rich_text.equals;
-    return reply({ results: pages.has(latest) ? [{ id: pages.get(latest) }] : [] });
+    const [source, scoped] = body.filter.and;
+    assert.deepEqual(scoped, { property: 'TripID', rich_text: { equals: trip.id } });
+    latest = source.rich_text.equals;
+    assert.equal(latest.endsWith(':' + trip.id), true);
+    return reply({ results: pages.has(latest) ? [documentPage()] : [], has_more: false });
   }
-  if (path === '/pages') { pages.set(latest, latest); return reply({ id: latest }); }
-  if (path === '/pages/' + latest) return reply({ id: latest });
   blockId = 'code-' + latest;
-  if (method === 'GET') return reply({ results: oldBlocks.has(blockId) ? [{ id: blockId, type: 'code' }] : [] });
-  if (method === 'DELETE' && path === '/blocks/' + blockId) { oldBlocks.delete(blockId); return reply({}); }
+  if (path === '/pages') {
+    assert.equal(body.properties.SourceID.rich_text[0].text.content, latest);
+    assert.equal(body.properties.TripID.rich_text[0].text.content, trip.id);
+    pages.set(latest, 'doc-' + pages.size);
+    oldBlocks.set(blockId, body.children[0].code.rich_text.map((p: any) => p.text.content).join(''));
+    return reply(documentPage());
+  }
+  if (path === '/pages/' + pages.get(latest)) return reply(documentPage());
+  if (method === 'GET') return reply({ results: oldBlocks.has(blockId)
+    ? [{ id: 'block-' + pages.get(latest), type: 'code', code: { rich_text: [{ plain_text: oldBlocks.get(blockId) }] } }] : [] });
+  assert.notEqual(method, 'DELETE');
   if (method === 'PATCH' && path.startsWith('/blocks/')) {
     if (refuseCodeWrite) return Response.json({ ok: false, error: 'Fixture temporary failure' }, { status: 503 });
     const code = body.code || body.children[0].code;
@@ -60,7 +77,7 @@ try {
   for (const len of [1, 1_800, 2_000, 2_001, 12_337, 72_000]) {
     const note = '旅'.repeat(len);
     const id = 'r' + len;
-    const portable = { receipts: [{ id, store: 'Example', total: len, note, photoThumb: 'fixture' } as Receipt] };
+    const portable = { ...snapshot, receipts: [{ id, tripId: trip.id, store: 'Example', total: len, note, photoThumb: 'fixture' } as Receipt] };
     const saved = await pushBackupSnapshot(state, portable);
     const archived = JSON.parse(oldBlocks.get(blockId)!);
     assert.equal(saved.photosOmitted, 1);
@@ -73,15 +90,15 @@ try {
   }
 
   // A failed replacement leaves the previous backup available for a retry.
-  const oldBackup = oldBlocks.get('code-__meta_backup__');
+  const oldBackup = oldBlocks.get('code-__meta_backup__:' + trip.id);
   refuseCodeWrite = true;
-  await assert.rejects(() => pushBackupSnapshot(state, { receipts: [] }), /503|temporary failure/);
-  assert.equal(oldBlocks.get('code-__meta_backup__'), oldBackup, 'A failed update must keep the last complete backup');
+  await assert.rejects(() => pushBackupSnapshot(state, snapshot), /503|temporary failure/);
+  assert.equal(oldBlocks.get('code-__meta_backup__:' + trip.id), oldBackup, 'A failed update must keep the last complete backup');
   refuseCodeWrite = false;
 
   refusePageLookup = true;
-  await assert.rejects(() => pushBackupSnapshot(state, { receipts: [] }), /503|temporary failure/);
-  assert.equal(oldBlocks.get('code-__meta_backup__'), oldBackup);
+  await assert.rejects(() => pushBackupSnapshot(state, snapshot), /503|temporary failure/);
+  assert.equal(oldBlocks.get('code-__meta_backup__:' + trip.id), oldBackup);
   const signedPhoto = 'https://fixture.invalid/storage/v1/object/sign/receipt-photos/photo.jpg?token=synthetic';
   const receipt: Receipt = { id: 'receipt', sourceId: 'source', tripId: trip.id, store: 'Cafe', total: 12,
     date: trip.startDate, category: 'food', payment: 'cash', photoUrl: signedPhoto };
@@ -91,16 +108,16 @@ try {
   assert.equal(requests.filter(r => r.path === '/pages').length, 0, 'A failed lookup cannot authorize a duplicate page');
   refusePageLookup = false;
   requests.length = 0;
-  const existing = await pushReceipt(state, { ...receipt, notionPageId: latest });
+  const existing = await pushReceipt(state, { ...receipt, notionPageId: pages.get(latest) });
   assert.equal(existing.photoUrl, signedPhoto, 'The preview remains available on this device');
   assert.equal(requests.filter(r => r.method === 'PATCH' && r.path.startsWith('/pages/')).length, 1);
   assert.ok(!requests.some(r => r.path.startsWith('/blocks/')));
   assert.ok(!JSON.stringify(requests).includes('token=synthetic'), 'Notion must never receive a signed Supabase URL');
   const longName = '旅'.repeat(148_000);
   await pushSettingsMeta({ ...state, trips: [{ ...trip, name: longName }] });
-  assert.equal(JSON.parse(oldBlocks.get('code-__meta_settings__')!).trips[0].name.length, longName.length);
+  assert.equal(JSON.parse(oldBlocks.get('code-__meta_settings__:' + trip.id)!).trips[0].name.length, longName.length);
   await assert.rejects(() => pushSettingsMeta({ ...state, trips: [{ ...trip, name: '旅'.repeat(190_000) }] }), /limit exceeded/);
-  assert.equal(JSON.parse(oldBlocks.get('code-__meta_settings__')!).trips[0].name, longName);
+  assert.equal(JSON.parse(oldBlocks.get('code-__meta_settings__:' + trip.id)!).trips[0].name, longName);
   for (const foreign of [undefined, '', 'default', 'trip_default', 'dummy', 'another-trip']) {
     receiptTrips = [foreign, trip.id, foreign];
     const other = { ...trip, id: 'another-trip', active: false };

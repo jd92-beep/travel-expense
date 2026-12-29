@@ -351,7 +351,7 @@ export function Settings({
         applyTripDraft={applyTripDraft}
         requireNotionMirror={requireNotionMirror}
       />
-      <DataSection ctx={ctx} session={sharingSession} syncState={syncState} storageScope={storageScope} brokerReady={brokerReady} notionMirrorReady={notionMirrorReady} onReset={onReset} />
+      <DataSection ctx={ctx} openConnections={() => openSettingsPanel('settings-credentials')} session={sharingSession} syncState={syncState} storageScope={storageScope} brokerReady={brokerReady} notionMirrorReady={notionMirrorReady} onReset={onReset} />
       <AccountSection
         ctx={ctx}
         updatePassword={updatePassword}

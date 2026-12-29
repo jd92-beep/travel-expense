@@ -1,6 +1,7 @@
 // Load each real client adapter with an isolated Vite cache and no .env. Replace
 // fetch before importing the adapters: only the in-memory responders below run.
 import assert from 'node:assert/strict';
+import { mirrorDocumentScenarios } from './mirror-document-smoke.mjs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -197,7 +198,8 @@ for (const client of clients) {
     assert.equal(archived.archived, true);
     assert.equal(patches, 2);
     assert.ok(compare);
-    console.log(client + ': archive CAS, receipt RPC and personal mirror adapters passed; no live connections');
+    await mirrorDocumentScenarios(await load('lib/notion'), state, broker);
+    console.log(client + ': archive CAS, receipt RPC, scoped documents and personal mirror adapters passed; no live connections');
   } finally {
     await server?.close();
     globalThis.fetch = originalFetch;

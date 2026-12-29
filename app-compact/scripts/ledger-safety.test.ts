@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { selectAllPaged, selectScopedPages } from '../../contracts/ledger-pages';
-import { mirrorPages, mergeMirrorRows, personalMirrorTrip } from '../../contracts/ledger-mirror';
+import { connectedDatabase, mirrorPages, mergeMirrorRows, personalMirrorTrip } from '../../contracts/ledger-mirror';
 import { resolveTripIdentities } from '../../contracts/trip-identity';
 import { mergeLedgerReceipts } from '../../contracts/ledger-merge';
 import { pruneRevokedTrips } from '../../contracts/ledger-access';
@@ -78,6 +78,12 @@ assert.deepEqual(result.state.exchangeLotsByTripId, {});
 assert.deepEqual(result.state.notionDeletedSourceIds, []);
 
 const scoped = { personalNotionConnected: true, trips: [trip], activeTripId: trip.id };
+const legacyPersonal = { ...scoped, notionDb: 'SH-ARED' };
+const legacySelection = { ...trip, notionDb: 'personal-db' };
+assert.equal(connectedDatabase(legacyPersonal, legacySelection, 'shared'), 'personal-db');
+assert.equal(connectedDatabase({ ...legacyPersonal, notionDb: 'preferred' }, legacySelection, 'shared'), 'preferred');
+assert.equal(connectedDatabase(legacyPersonal, { ...legacySelection, notionDb: 'shared' }, 'shared'), '');
+assert.equal(connectedDatabase(legacyPersonal, { ...legacySelection, id: 'elsewhere' }, 'shared'), '');
 assert.equal(personalMirrorTrip(scoped, 'mine', 'shared'), trip.id);
 assert.equal(personalMirrorTrip(scoped, 'shared', 'shared'), '');
 assert.equal(personalMirrorTrip({ ...scoped, activeTripId: 'unknown' }, 'mine', 'shared'), '');

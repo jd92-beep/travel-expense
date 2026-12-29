@@ -143,18 +143,23 @@ async function brokerNotionFetch<T>(
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (session) headers[SESSION_HEADER] = session.credentialSession;
   if (supabaseToken) headers[SUPABASE_AUTH_HEADER] = `Bearer ${supabaseToken}`;
+  const request = new AbortController();
+  const timer = setTimeout(() => request.abort(), 30_000);
   try {
     const response = await fetch(`${brokerUrl(state)}${path}`, {
       method: body === undefined ? 'GET' : 'POST',
-      headers,
+      headers, signal: request.signal, cache: 'no-store', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    return parseBrokerResponse<T>(response);
+    return await parseBrokerResponse<T>(response);
   } catch (error) {
+    if (request.signal.aborted) throw new Error('Notion request timeout，未能確認操作結果。');
     if (error instanceof TypeError) {
       throw new Error(`Network error: ${error.message}`);
     }
     throw error;
+  } finally {
+    clearTimeout(timer);
   }
 }
 

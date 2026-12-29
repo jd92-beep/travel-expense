@@ -5,14 +5,8 @@ import { useEffect, useRef, useState } from 'react';
 import { AccordionCard } from '../../components/AccordionCard';
 import type { Session } from '@supabase/supabase-js';
 import { activeTrip, migrateAppState } from '../../domain/trip/normalize';
-import {
-  redactedError,
-} from '../../lib/credentialBroker';
 import { bakeItineraryOverrides, downloadJson, exportCsv } from '../../lib/domain';
-import {
-  pushBackupSnapshot,
-} from '../../lib/notion';
-import { notionMirrorGuardMessage } from '../../lib/notionAccess';
+import { mirrorDestination, NotionBackupPreview } from './NotionBackupPreview';
 import type { SyncEngineState } from '../../lib/types';
 import { clearCredentialSession } from '../../lib/storage';
 import { exportFilename, portableTripBackup } from '../../lib/tripExport';
@@ -23,7 +17,7 @@ import { applyBackup, BackupError, readBackupFile, stillTargets, type BackupImpo
 import { buildTripSharePreview, buildDiagnosticsPreview, formatMoney, type TripSharePreview, type DiagnosticsPreview } from './reports';
 import { ExportDownloads } from './ExportDownloads';
 
-export function DataSection({ ctx, session, syncState, storageScope, brokerReady, notionMirrorReady, onReset }: { ctx: SettingsContext; session: Session | null; syncState?: SyncEngineState; storageScope: string; brokerReady: boolean; notionMirrorReady: boolean; onReset: () => Promise<void> }) {
+export function DataSection({ ctx, session, syncState, storageScope, brokerReady, notionMirrorReady, openConnections, onReset }: { openConnections: () => void; ctx: SettingsContext; session: Session | null; syncState?: SyncEngineState; storageScope: string; brokerReady: boolean; notionMirrorReady: boolean; onReset: () => Promise<void> }) {
   const { state, setState, updateState, busy, setBusy, setStatus, copyText, persons, currentTrip, cloudSyncAvailable, userEmail, reviewOpen } = ctx;
   const [showClearLocalPreview, setShowClearLocalPreview] = useState(false);
   const [backupPreview, setBackupPreview] = useState<BackupImportPreview | null>(null);
@@ -45,26 +39,9 @@ export function DataSection({ ctx, session, syncState, storageScope, brokerReady
     return portableTripBackup(state, currentTrip);
   }
 
-  async function backupToNotion() {
-    const guard = notionMirrorGuardMessage(state, cloudSyncAvailable, userEmail);
-    if (guard) {
-      setStatus(`備份到 Notion 失敗：${guard}`);
-      return;
-    }
-    setBusy('備份到 Notion');
-    setStatus('');
-    try {
-      const result = await pushBackupSnapshot(state, safeBackupState());
-      const omitted = result.photosOmitted
-        ? `，略過 ${result.photosOmitted} 張縮圖（相片另行備份）`
-        : '';
-      setStatus(`已備份到 Notion：${result.receipts} 筆記錄${omitted}。資料連圖片請下載旅程 ZIP。`);
-    } catch (error) {
-      setStatus(`備份到 Notion 失敗：${redactedError(error)}`);
-    } finally {
-      setBusy('');
-    }
-  }
+  const destination = mirrorDestination(ctx, storageScope);
+  const [reviewDestination, setReviewDestination] = useState('');
+  useEffect(() => { setReviewDestination(''); }, [destination]);
 
   function previewTripShareExport() {
     const preview = buildTripSharePreview(state, currentTrip, persons);
@@ -148,7 +125,7 @@ export function DataSection({ ctx, session, syncState, storageScope, brokerReady
       <div className="action-row wrap settings-data-actions">
         <button className="secondary" type="button" onClick={() => exportCsv(state)}><Download size={18} /> 匯出 CSV</button>
         <button className="secondary" type="button" onClick={exportBackup}><Download size={18} /> 匯出 Backup</button>
-        <button className="secondary" type="button" disabled={!!busy} onClick={backupToNotion}><Upload size={18} /> 備份到 Notion</button>
+        <button className="secondary" type="button" disabled={!!busy} aria-haspopup="dialog" onClick={() => { setStatus(''); setReviewDestination(destination); }}><Upload size={18} /> 備份到 Notion</button>
         <button className="secondary" type="button" onClick={() => backupInput.current?.click()}><Upload size={18} /> 匯入 Backup</button>
       </div>
       {backupPreview && (
@@ -299,6 +276,8 @@ export function DataSection({ ctx, session, syncState, storageScope, brokerReady
       </div>
     </AccordionCard>
 
+    {reviewDestination === destination && <NotionBackupPreview ctx={ctx} openConnections={openConnections}
+      onDismiss={() => setReviewDestination('')} download={exportBackup} />}
     {showClearLocalPreview && <ResetLedgerPreview state={state} tripName={currentTrip.name || state.tripName}
       scope={storageScope} email={userEmail} busy={!!busy} onDismiss={() => setShowClearLocalPreview(false)} confirm={onReset} />}
     </>

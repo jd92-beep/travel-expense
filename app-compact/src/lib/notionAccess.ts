@@ -1,3 +1,4 @@
+import { connectedDatabase, personalDatabase } from '../../../contracts/ledger-mirror';
 import { activeTrip } from '../domain/trip/normalize';
 import { DEFAULT_NOTION_DB, isBoss } from './constants';
 import { hasCredentialBrokerSession } from './credentialBroker';
@@ -5,16 +6,14 @@ import type { AppState } from './types';
 
 export function configuredNotionDatabaseId(state: AppState): string {
   const appDb = String(state.notionDb || '').trim();
-  const tripDb = activeTrip(state).notionDb;
-  if (state.personalNotionConnected === true && appDb && appDb !== DEFAULT_NOTION_DB) {
-    return appDb;
-  }
-  return String(tripDb || appDb || '').trim();
+  const trip = activeTrip(state);
+  if (state.personalNotionConnected === true) return connectedDatabase(state, trip, DEFAULT_NOTION_DB);
+  return String(trip.notionDb || appDb || '').trim();
 }
 
 export function hasUserScopedNotionDatabase(state: AppState): boolean {
   const db = configuredNotionDatabaseId(state);
-  return !!db && db !== DEFAULT_NOTION_DB;
+  return !!personalDatabase(db, DEFAULT_NOTION_DB);
 }
 
 // Accepts a raw 32-char Notion database ID or a full/partial Notion URL
@@ -47,7 +46,7 @@ export function notionMirrorGuardMessage(state: AppState, cloudSyncAvailable = f
   if (cloudSyncAvailable && state.personalNotionConnected !== true) {
     return '請先喺 Settings 連接你自己嘅 Personal Notion notebook。';
   }
-  if (!hasCredentialBrokerSession(state)) {
+  if (!cloudSyncAvailable && !hasCredentialBrokerSession(state)) {
     return 'Credential Broker session 未連線；Notion token 未送出。';
   }
   return '';

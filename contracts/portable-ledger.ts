@@ -23,6 +23,10 @@ function portableId(value: string, fallback: string, cloudId?: string) {
     ? fallback : value;
 }
 
+export function portableTripId(trip: Pick<Trip, 'id' | 'supabaseId'>) {
+  return portableId(trip.id, 'portable_trip', trip.supabaseId);
+}
+
 // The caller bakes the active trip's itinerary overrides first. A portable file
 // contains one ledger, NOT the device profile, invitation list or sync state.
 export function portableLedger(state: Ledger) {
@@ -31,7 +35,7 @@ export function portableLedger(state: Ledger) {
   if (!trip) throw new BackupError('請先選擇要備份的旅程');
   const rows = state.receipts.filter(r => r.tripId === trip.id || (trips.length === 1 && !r.tripId));
   const parsed = parseBackup({ ...state, trips: [trip], activeTripId: trip.id, receipts: rows }, trip);
-  const key = portableId(trip.id, 'portable_trip', trip.supabaseId);
+  const key = portableTripId(trip);
   const copy = { ...parsed.trips![0], id: key };
   const stores = new Set(rows.map(r => r.store));
   const translations = Object.entries(state.storeTranslations || {}).filter(([store, item]) =>

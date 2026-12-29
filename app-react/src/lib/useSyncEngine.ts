@@ -251,7 +251,18 @@ export function useSyncEngine(
         });
         if (!aliveRef.current || !hasNotionSync) return;
       }
-      if (hasNotionSync) synced = await pushTripPage(current, synced);
+      if (hasNotionSync) {
+        // Bind this explicit journal item to its own trip, not whichever
+        // notebook is open by the time the queue drains.
+        try {
+          synced = await pushTripPage({ ...current, activeTripId: item.entityId }, synced);
+        } catch (error) {
+          if (hasSupabaseSession(session) && aliveRef.current && session.user.id === supabaseSessionRef.current?.user?.id) {
+            applyTripSyncResult(item, synced);
+          }
+          throw error;
+        }
+      }
       applyTripSyncResult(item, synced);
       return;
     }

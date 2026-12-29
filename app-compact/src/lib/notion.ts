@@ -1,7 +1,11 @@
-import { readRateSettings } from '../../../contracts/rate-settings';
+import { assertMirrorSize, checkedMirrorId, mirrorText, readSettingsDocument, writeMirrorDocument, type MirrorTarget } from '../../../contracts/mirror-document';
+import { mirrorTrip, settingsSnapshot, mirrorSettings } from '../../../contracts/mirror-settings';
+import { portableLedger, portableTripId } from '../../../contracts/portable-ledger';
+import { isAwaiting } from '../../../contracts/settlement';
+import { parseBackup } from '../../../contracts/portable-data';
 import { ALLOCATION_COLUMN, mirrorAllocationProperties, mirrorMember, readMirrorAllocation } from '../../../contracts/ledger-allocation-wire';
-import { mirrorPages, personalMirrorTrip } from '../../../contracts/ledger-mirror';
-import { CATEGORIES, DEFAULT_NOTION_DB, PAYMENTS, normalizeAiModelSettings, parseThemePreference, isBoss } from './constants';
+import { mirrorPages, connectedDatabase, personalMirrorTrip, personalTripWrite } from '../../../contracts/ledger-mirror';
+import { CATEGORIES, DEFAULT_NOTION_DB, PAYMENTS, parseThemePreference, isBoss } from './constants';
 import { activeTrip, stampReceiptForTrip } from '../domain/trip/normalize';
 import { brokerNotionRequest, hasCredentialBrokerSession, brokerNotionUploadFile } from './credentialBroker';
 import { displayStore, getPersons, getReceiptHkdAmount, receiptRegion } from './domain';
@@ -9,7 +13,7 @@ import { isReceiptTombstoned } from './syncMerge';
 import { currentSupabaseUserEmail } from './supabase';
 import { isSignedStorageUrl } from './sanitizeState';
 
-import type { AppState, CategoryId, ItinerarySpot, PaymentId, Person, Receipt, TripProfile } from './types';
+import type { AppState, CategoryId, PaymentId, Receipt, TripProfile } from './types';
 
 const N = {
   // ── Receipt core fields (highest priority during schema resolution) ──
@@ -83,7 +87,7 @@ export interface ReactMappingDiagnostics {
 export function getActiveNotionDb(state: AppState): string {
   const trip = activeTrip(state);
   const appDb = String(state.notionDb || '').trim();
-  if (state.personalNotionConnected === true && appDb && appDb !== DEFAULT_NOTION_DB) return appDb;
+  if (state.personalNotionConnected === true) return connectedDatabase(state, trip, DEFAULT_NOTION_DB);
   return trip?.notionDb || appDb || DEFAULT_NOTION_DB;
 }
 
@@ -93,7 +97,7 @@ function stateForReceiptNotion(state: AppState, receipt: Receipt): AppState {
     : undefined;
   if (!trip) return state;
   const appDb = String(state.notionDb || '').trim();
-  const shouldKeepPersonalAppDb = state.personalNotionConnected === true && appDb && appDb !== DEFAULT_NOTION_DB;
+  const shouldKeepPersonalAppDb = state.personalNotionConnected === true;
   return {
     ...state,
     activeTripId: trip.id,
@@ -246,12 +250,6 @@ function aliasEntries(props: Record<string, any>, key: keyof typeof N, schema?: 
     .map((name) => ({ name, prop: unwrapProp(props[name]) }));
 }
 
-function richTextChunks(value: string, maxChunks = 80) {
-  const text = String(value || '');
-  const chunks = text.match(/[\s\S]{1,1800}/g) || [''];
-  return chunks.slice(0, maxChunks).map((content) => ({ text: { content } }));
-}
-
 const CRITICAL_NOTION_FIELDS: (keyof typeof N)[] = ['store', 'amount', 'date', 'cat', 'pay'];
 
 // Notion rejects a PATCH that references a property the database doesn't have, which would fail the
@@ -349,6 +347,7 @@ async function findPageBySourceId(state: AppState, schema: SchemaMap, sourceId: 
   const aliases = existingAliases.length ? existingAliases : [propName(schema, 'sourceId')];
   const tripIdProp = propName(schema, 'tripId');
   const canFilterTrip = !!tripId && tripIdProp in knownProps;
+  let validQuery = false;
   for (const name of aliases) {
     try {
       const sourceFilter = {
@@ -364,7 +363,10 @@ async function findPageBySourceId(state: AppState, schema: SchemaMap, sourceId: 
             : sourceFilter,
         }),
       });
-      const id = response.results?.[0]?.id;
+      if (!Array.isArray(response.results)) throw new Error('Notion 查詢結果不完整');
+      validQuery = true;
+      const id = response.results[0]?.id;
+      if (response.results.length && !id) throw new Error('Notion 查詢欠缺識別碼');
       if (id) return id;
     } catch (err) {
       // Mixed-schema databases can be missing one alias family entirely.
@@ -372,10 +374,12 @@ async function findPageBySourceId(state: AppState, schema: SchemaMap, sourceId: 
       if (!/property|schema|unknown|does not exist/i.test(String((err as Error)?.message || ''))) throw err;
     }
   }
+  if (!validQuery) throw new Error('Notion 欄位未能確認，未有建立新頁面。');
   return null;
 }
 
-function buildTripProps(trip: TripProfile, schema: SchemaMap) {
+function buildTripProps(input: TripProfile, schema: SchemaMap) {
+  const trip = mirrorTrip(input);
   const title = trip.name || trip.destinationSummary || trip.id;
   const props: Record<string, any> = {
     [propName(schema, 'objectType')]: { select: { name: 'trip' } },
@@ -392,10 +396,10 @@ function buildTripProps(trip: TripProfile, schema: SchemaMap) {
     [propName(schema, 'tripVersion')]: { number: trip.version || 1 },
     [propName(schema, 'updatedAt')]: { date: { start: new Date(trip.updatedAt || Date.now()).toISOString() } },
     [propName(schema, 'active')]: { checkbox: !!trip.active && !trip.archived },
-    [propName(schema, 'tripJson')]: { rich_text: richTextChunks(JSON.stringify(trip)) },
+    [propName(schema, 'tripJson')]: { rich_text: mirrorText(JSON.stringify(trip), true) },
   };
   if (schema.tripIntelligence) {
-    props[schema.tripIntelligence] = { rich_text: richTextChunks(JSON.stringify(trip.intelligence || null)) };
+    props[schema.tripIntelligence] = { rich_text: mirrorText(JSON.stringify(trip.intelligence || null), true) };
   }
   return keepKnownProps(props, schema);
 }
@@ -656,7 +660,7 @@ function receiptSkipReason(props: Record<string, any>, schema: SchemaMap) {
   const objectType = readSelectProp(props, 'objectType', schema, { allowLoose: false }) || '';
   const cleanTitle = storeTitle.replace(/^⏳\s+/, '').trim();
   const rawItems = readRichTextProp(props, 'items', schema, { allowLoose: false });
-  if (sourceId === '__meta_settings__' || storeTitle === '__meta_settings__' || sourceId === BACKUP_META_SOURCE_ID || storeTitle === BACKUP_META_SOURCE_ID || storeTitle.includes('App Settings（請勿刪除）') || objectType === 'settings') return 'settings/meta row';
+  if (/^__meta_(settings|backup)__(:|$)/.test(sourceId) || storeTitle === '__meta_settings__' || storeTitle === '__meta_backup__' || storeTitle.includes('App Settings（請勿刪除）') || objectType === 'settings') return 'settings/meta row';
   if (objectType === 'trip') return 'trip row';
   if (cleanTitle.startsWith('🗓 行程更新：') || /\[行程更新\]/.test(rawItems) || /_iu_\d+$/.test(sourceId)) return 'itinerary update row';
   return null;
@@ -875,14 +879,14 @@ function tripFromPage(page: any, schema: SchemaMap): TripProfile | null {
     if (shapeOk) {
       // A notebook editor is not an account administrator. Never hydrate an
       // access grant or a cloud/database pointer from editable trip JSON.
-      const { sharing: _sharing, supabaseId: _cloud, notionDb: _db, ...safeTrip } = parsed;
+      const safeTrip = mirrorTrip(parsed);
       return {
         ...safeTrip,
         notionPageId: page.id,
-        sourceId: sourceId || parsed.sourceId || `trip_${parsed.id}`,
+        sourceId: sourceId || safeTrip.sourceId || `trip_${parsed.id}`,
         active: !!readProp(props, 'active', schema)?.checkbox,
-        version: readNumberProp(props, 'tripVersion', schema) || parsed.version || 1,
-        updatedAt: page.last_edited_time ? new Date(page.last_edited_time).getTime() : parsed.updatedAt,
+        version: readNumberProp(props, 'tripVersion', schema) || safeTrip.version || 1,
+        updatedAt: page.last_edited_time ? new Date(page.last_edited_time).getTime() : safeTrip.updatedAt,
       };
     }
   } catch {
@@ -904,7 +908,9 @@ function tripFromPage(page: any, schema: SchemaMap): TripProfile | null {
       intelligence: (() => {
         try {
           const raw = readAllText(readProp(props, 'tripIntelligence', schema), 'rich_text');
-          return raw ? JSON.parse(raw) : undefined;
+          return raw ? mirrorTrip<NonNullable<TripProfile['intelligence']>['themeKey']>({
+            id, name: 'Trip', itinerary: [], intelligence: JSON.parse(raw),
+          }).intelligence : undefined;
         } catch {
           return undefined;
         }
@@ -1225,9 +1231,14 @@ export async function pushReceipt(state: AppState, receipt: Receipt): Promise<Re
 
 export async function pushTripPage(state: AppState, trip: TripProfile): Promise<TripProfile> {
   const activeDb = getActiveNotionDb(state);
+  const scope = personalTripWrite(state, activeDb, DEFAULT_NOTION_DB, trip.id);
   if (!activeDb) return trip;
 
-  let currentTrip = { ...trip };
+  const currentTrip = { ...trip };
+  if (scope) {
+    currentTrip.notionDb = activeDb;
+    currentTrip.notionPageId = undefined;
+  }
 
   // 如果該旅程沒有 Notion Database ID，則自動在 parent page 下面克隆創建一個
   if (!currentTrip.notionDb) {
@@ -1274,12 +1285,14 @@ export async function pushTripPage(state: AppState, trip: TripProfile): Promise<
   const tripDb = currentTrip.notionDb || activeDb;
   const tempState = {
     ...state,
+    activeTripId: currentTrip.id,
     notionDb: tripDb,
     trips: state.trips?.map((t) => t.id === currentTrip.id ? currentTrip : t)
   };
 
   const schema = await ensureWritableSchema(tempState);
   const properties = buildTripProps(currentTrip, schema);
+  assertMirrorSize({ parent: { database_id: tripDb }, properties });
   const sourceId = currentTrip.sourceId || `trip_${currentTrip.id}`;
   let pageId: string | null | undefined = currentTrip.notionPageId;
 
@@ -1293,7 +1306,7 @@ export async function pushTripPage(state: AppState, trip: TripProfile): Promise<
     }
   }
 
-  if (!pageId) pageId = await findPageBySourceId(tempState, schema, sourceId);
+  if (!pageId) pageId = await findPageBySourceId(tempState, schema, sourceId, scope);
 
   if (pageId) {
     await notionFetch(tempState, `/pages/${pageId}`, { method: 'PATCH', body: JSON.stringify({ properties }) });
@@ -1305,113 +1318,73 @@ export async function pushTripPage(state: AppState, trip: TripProfile): Promise<
     body: JSON.stringify({ parent: { database_id: tripDb }, properties }),
   });
 
-  return { ...currentTrip, notionPageId: page.id };
+  return { ...currentTrip, notionPageId: checkedMirrorId(page?.id) };
 }
 
-// Older clients read the bounded note property. Current clients read the full JSON code block.
-async function replaceSettingsBlocks(state: AppState, pageId: string, json: string): Promise<void> {
-  const existing = await notionFetch<{ results?: Array<{ id: string; type?: string }> }>(
-    state, `/blocks/${pageId}/children?page_size=100`, { method: 'GET' },
-  );
-  const current = existing.results?.find(block => block.type === 'code');
-  // The note property is a bounded legacy preview. The canonical block must be complete.
-  const code = { language: 'json', rich_text: richTextChunks(json, Infinity) };
-  // Keep the last readable snapshot if the provider rejects this write or the device goes offline.
-  if (current) {
-    await notionFetch(state, `/blocks/${current.id}`, { method: 'PATCH', body: JSON.stringify({ code }) });
-  } else {
-    await notionFetch(state, `/blocks/${pageId}/children`, {
-      method: 'PATCH', body: JSON.stringify({ children: [{ object: 'block', type: 'code', code }] }),
-    });
-  }
+function mirrorScope(state: AppState) {
+  const db = getActiveNotionDb(state);
+  const scope = personalMirrorTrip(state, db, DEFAULT_NOTION_DB);
+  if (scope === '') throw new Error('Notion 未能確認現有旅程或個人資料庫，請先檢查連線。');
+  return scope;
 }
 
-async function readSettingsBlocks(state: AppState, pageId: string): Promise<string> {
-  try {
-    const res = await notionFetch<{ results?: Array<{ type?: string; code?: { rich_text?: any[] } }> }>(
-      state,
-      `/blocks/${pageId}/children?page_size=100`,
-      { method: 'GET' },
-    );
-    const codeBlock = (res.results || []).find((block) => block.type === 'code' && block.code?.rich_text?.length);
-    if (!codeBlock?.code) return '';
-    return readAllText(codeBlock.code, 'rich_text');
-  } catch (err) {
-    console.warn('[notion] readSettingsBlocks failed:', err);
-    return '';
-  }
+function documentTarget(state: AppState, schema: SchemaMap, scope?: string): MirrorTarget {
+  return {
+    db: getActiveNotionDb(state), scope,
+    columns: {
+      source: propName(schema, 'sourceId'), trip: propName(schema, 'tripId'),
+      kind: propName(schema, 'objectType'), store: propName(schema, 'store'),
+      note: propName(schema, 'note'), updated: propName(schema, 'updatedAt'),
+    },
+    request: (path, init) => notionFetch(state, path, init),
+    legacyPage: source => findPageBySourceId(state, schema, source),
+    legacyNote: props => readAllText(readProp(props, 'note', schema), 'rich_text'),
+  };
 }
 
 export async function pushSettingsMeta(state: AppState): Promise<void> {
-  const activeDb = getActiveNotionDb(state);
-  if (!activeDb) return;
-  const schema = await ensureWritableSchema(state);
-  const payload = {
-    budget: state.budget,
-    ...readRateSettings(state),
-    tripCurrency: state.tripCurrency,
-    autoSync: state.autoSync,
-    activeTripId: state.activeTripId,
-    trips: (state.trips || []).map((trip) => ({
-      ...trip,
-      sourceId: trip.sourceId || `trip_${trip.id}`,
-    })),
-    persons: state.persons,
-    shareRatios: state.shareRatios,
-    itineraryOverrides: state.itineraryOverrides || {},
-    settingsUpdatedAt: state.settingsUpdatedAt || Date.now(),
-    scanModel: state.scanModel,
-    voiceModel: state.voiceModel,
-    emailModel: state.emailModel,
-    tripUpdateModel: state.tripUpdateModel,
-    aiTranslationLanguage: state.aiTranslationLanguage,
-    googleBackupModel: state.googleBackupModel,
-    themePreference: state.themePreference,
-  };
-  const properties = {
-    [propName(schema, 'objectType')]: { select: { name: 'settings' } },
-    [propName(schema, 'store')]: { title: [{ text: { content: '__meta_settings__' } }] },
-    [propName(schema, 'sourceId')]: { rich_text: [{ text: { content: '__meta_settings__' } }] },
-    [propName(schema, 'note')]: { rich_text: richTextChunks(JSON.stringify(payload)) },
-    [propName(schema, 'updatedAt')]: { date: { start: new Date().toISOString() } },
-  };
-  const fullJson = JSON.stringify(payload);
-  const pageId = await findPageBySourceId(state, schema, '__meta_settings__');
-  if (pageId) {
-    await notionFetch(state, `/pages/${pageId}`, { method: 'PATCH', body: JSON.stringify({ properties }) });
-    await replaceSettingsBlocks(state, pageId, fullJson);
-    return;
-  }
-  const created = await notionFetch<{ id?: string }>(state, '/pages', {
-    method: 'POST',
-    body: JSON.stringify({ parent: { database_id: activeDb }, properties }),
-  });
-  if (created?.id) await replaceSettingsBlocks(state, created.id, fullJson);
+  const scope = mirrorScope(state);
+  const json = JSON.stringify(settingsSnapshot(state, scope));
+  const target = documentTarget(state, await ensureWritableSchema(state), scope);
+  await writeMirrorDocument(target, json);
 }
 
-// Backup snapshots live in one dedicated row, the same shape pushSettingsMeta uses.
-// objectType stays 'settings' on purpose: every existing reader — this client and
-// app-react — already skips that objectType, so an older client can never mistake a
-// backup row for a receipt.
-export const BACKUP_META_SOURCE_ID = '__meta_backup__';
+export async function pullSettingsMeta(state: AppState): Promise<Partial<AppState> | null> {
+  const scope = personalMirrorTrip(state, getActiveNotionDb(state), DEFAULT_NOTION_DB);
+  if (scope === '') return null;
+  const target = documentTarget(state, await ensureSchema(state), scope);
+  const doc = await readSettingsDocument(target);
+  if (!doc) return null;
+  try {
+    return {
+      ...mirrorSettings<NonNullable<TripProfile['intelligence']>['themeKey']>(doc.data, scope, doc.timestamp),
+      ...(!scope && { themePreference: parseThemePreference(doc.data.themePreference) }),
+    };
+  } catch {
+    // Damaged, foreign or incompatible notebook settings are not device state.
+    return null;
+  }
+}
 
-// Preserve the existing portable backup ceiling and report excessively large snapshots before writing.
+export { BACKUP_META_SOURCE_ID } from '../../../contracts/mirror-document';
+
+// Preserve the original portable backup ceiling, including the wrapper.
 export const NOTION_BACKUP_MAX_CHARS = 80 * 1800;
 
-/**
- * The Notion copy of a backup, minus photo thumbnails.
- *
- * photoThumb is a ~30KB base64 JPEG per receipt, so two photographed receipts alone
- * would breach the ceiling above. Photos have their own mirror path (native Notion
- * file upload in pushReceipt, plus Supabase storage); the snapshot carries the
- * structured records a restore actually rebuilds from.
- */
+// All backups, even if called outside Settings, go through the same portable
+// allowlist. Filter before deriving translations so private shops stay local.
 export function buildNotionBackupPayload(portable: Partial<AppState>): Partial<AppState> {
-  const receipts = (portable.receipts || []).map((receipt) => {
-    const { photoThumb: _photoThumb, ...rest } = receipt as Receipt & { photoThumb?: string };
-    return rest as Receipt;
-  });
-  return { ...portable, receipts };
+  const receipts = (portable.receipts || []).filter(r => r.visibility !== 'private' && !isAwaiting(r) && !r.deletedAt);
+  if (!portable.trips?.length) {
+    // Read-only support for pre-trip, receipt-only backup previews.
+    return { receipts: receipts.length
+      ? parseBackup({ receipts }, { id: 'legacy', name: '', startDate: '' }).receipts as Receipt[]
+      : [] };
+  }
+  const trip = portable.trips[0];
+  if (portable.trips.length !== 1 || trip.id !== portable.activeTripId
+    || receipts.some(r => r.tripId !== trip.id)) throw new Error('只可備份現有旅程');
+  return portableLedger({ ...portable, receipts } as AppState) as Partial<AppState>;
 }
 
 export interface NotionBackupResult {
@@ -1421,147 +1394,28 @@ export interface NotionBackupResult {
   photosOmitted: number;
 }
 
-/** Upsert the backup snapshot row. Throws rather than writing a truncated snapshot. */
 export async function pushBackupSnapshot(
   state: AppState,
   portable: Partial<AppState>,
 ): Promise<NotionBackupResult> {
-  const activeDb = getActiveNotionDb(state);
-  if (!activeDb) throw new Error('未設定 Notion database，無法備份到 Notion');
-
+  const scope = mirrorScope(state);
   const payload = buildNotionBackupPayload(portable);
-  const photosOmitted = (portable.receipts || []).filter((r) => !!(r as { photoThumb?: string }).photoThumb).length;
+  const photosOmitted = (portable.receipts || []).filter(r => r.visibility !== 'private' && !isAwaiting(r) && !r.deletedAt && r.photoThumb).length;
   const json = JSON.stringify({
-    kind: 'travel-expense-backup',
-    savedAt: new Date().toISOString(),
-    payload,
+    kind: 'travel-expense-backup', tripId: scope,
+    savedAt: new Date().toISOString(), payload,
   });
-
   if (json.length > NOTION_BACKUP_MAX_CHARS) {
-    throw new Error(
-      `備份太大：${json.length.toLocaleString()} 字元，超過 Notion 上限 ${NOTION_BACKUP_MAX_CHARS.toLocaleString()}。`
-      + ' 請改用「匯出 Backup」下載完整 JSON。',
-    );
+    throw new Error('備份太大，未有寫入。請改用「匯出 Backup」下載完整 JSON。');
   }
-
-  const schema = await ensureWritableSchema(state);
-  const properties = {
-    [propName(schema, 'objectType')]: { select: { name: 'settings' } },
-    [propName(schema, 'store')]: { title: [{ text: { content: BACKUP_META_SOURCE_ID } }] },
-    [propName(schema, 'sourceId')]: { rich_text: [{ text: { content: BACKUP_META_SOURCE_ID } }] },
-    [propName(schema, 'note')]: {
-      rich_text: [{ text: { content: `backup ${new Date().toISOString()} · ${payload.receipts?.length || 0} receipts` } }],
-    },
-    [propName(schema, 'updatedAt')]: { date: { start: new Date().toISOString() } },
-  };
-
-  let pageId = await findPageBySourceId(state, schema, BACKUP_META_SOURCE_ID);
-  if (pageId) {
-    await notionFetch(state, `/pages/${pageId}`, { method: 'PATCH', body: JSON.stringify({ properties }) });
-  } else {
-    const created = await notionFetch<{ id?: string }>(state, '/pages', {
-      method: 'POST',
-      body: JSON.stringify({ parent: { database_id: activeDb }, properties }),
-    });
-    if (!created?.id) throw new Error('Notion 冇回傳 backup page id');
-    pageId = created.id;
+  const trip = state.trips?.find(t => t.id === state.activeTripId && !t.archived);
+  if (!trip || !payload.activeTripId || payload.activeTripId !== portableTripId(trip)) {
+    throw new Error('只可備份現有旅程，請重新預覽。');
   }
-  await replaceSettingsBlocks(state, pageId, json);
-  return { pageId, chars: json.length, receipts: payload.receipts?.length || 0, photosOmitted };
-}
-
-/** settings-meta JSON is untrusted mirror data — same trust level as tripJson in tripFromPage. */
-function sanitizeSettingsTrips(raw: unknown): TripProfile[] | undefined {
-  if (!Array.isArray(raw)) return undefined;
-  const trips = raw.filter((item): item is TripProfile => {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
-    const t = item as Record<string, unknown>;
-    return typeof t.id === 'string' && !!t.id
-      && typeof t.name === 'string'
-      && typeof t.startDate === 'string'
-      && typeof t.endDate === 'string'
-      && Array.isArray(t.itinerary);
-  });
-  return trips.length ? trips : undefined;
-}
-
-function sanitizeSettingsPersons(raw: unknown): Person[] | undefined {
-  if (!Array.isArray(raw)) return undefined;
-  const persons = raw
-    .filter((item): item is Record<string, unknown> => !!item && typeof item === 'object' && !Array.isArray(item))
-    .filter((item) => typeof item.id === 'string' && !!item.id && typeof item.name === 'string')
-    .map((item) => ({
-      id: item.id as string,
-      name: item.name as string,
-      emoji: typeof item.emoji === 'string' ? item.emoji : '👤',
-      color: typeof item.color === 'string' ? item.color : '#888888',
-    }));
-  return persons.length ? persons : undefined;
-}
-
-function sanitizeSettingsShareRatios(raw: unknown): Record<string, number> | undefined {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
-  const out: Record<string, number> = {};
-  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-    const n = Number(value);
-    if (Number.isFinite(n)) out[key] = n;
-  }
-  return Object.keys(out).length ? out : undefined;
-}
-
-function sanitizeSettingsItineraryOverrides(raw: unknown): Record<string, Partial<ItinerarySpot> | null> {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
-  const out: Record<string, Partial<ItinerarySpot> | null> = {};
-  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-    if (value === null) out[key] = null;
-    else if (value && typeof value === 'object' && !Array.isArray(value)) {
-      out[key] = value as Partial<ItinerarySpot>;
-    }
-  }
-  return out;
-}
-
-export async function pullSettingsMeta(state: AppState): Promise<Partial<AppState> | null> {
-  const activeDb = getActiveNotionDb(state);
-  if (!activeDb) return null;
-  const schema = await ensureSchema(state);
-  const pageId = await findPageBySourceId(state, schema, '__meta_settings__');
-  if (!pageId) return null;
-  try {
-    const page = await notionFetch<{ properties?: Record<string, any> }>(state, `/pages/${pageId}`, { method: 'GET' });
-    const props = page.properties || {};
-    // Prefer the full-fidelity code block; fall back to the legacy `note`
-    // property (which Notion may have truncated at ~2000 chars).
-    const blockJson = await readSettingsBlocks(state, pageId);
-    const rawNote = blockJson && blockJson.trim().startsWith('{')
-      ? blockJson
-      : readAllText(readProp(props, 'note', schema), 'rich_text');
-    if (rawNote && rawNote.trim().startsWith('{')) {
-      const payload = JSON.parse(rawNote);
-      return normalizeAiModelSettings({
-        budget: payload.budget,
-        ...readRateSettings(payload),
-        tripCurrency: payload.tripCurrency,
-        autoSync: payload.autoSync,
-        activeTripId: payload.activeTripId,
-        trips: sanitizeSettingsTrips(payload.trips),
-        persons: sanitizeSettingsPersons(payload.persons),
-        shareRatios: sanitizeSettingsShareRatios(payload.shareRatios),
-        itineraryOverrides: sanitizeSettingsItineraryOverrides(payload.itineraryOverrides),
-        settingsUpdatedAt: payload.settingsUpdatedAt || payload.updatedAt || Date.now(),
-        scanModel: payload.scanModel,
-        voiceModel: payload.voiceModel,
-        emailModel: payload.emailModel,
-        tripUpdateModel: payload.tripUpdateModel,
-        aiTranslationLanguage: payload.aiTranslationLanguage,
-        googleBackupModel: payload.googleBackupModel,
-        themePreference: parseThemePreference(payload.themePreference),
-      });
-    }
-  } catch (err) {
-    console.warn('[notion] pullSettingsMeta failed:', err);
-  }
-  return null;
+  const target = documentTarget(state, await ensureWritableSchema(state), scope);
+  const count = payload.receipts?.length || 0;
+  const pageId = await writeMirrorDocument(target, json, 'backup ' + new Date().toISOString() + ' · ' + count + ' receipts');
+  return { pageId, chars: json.length, receipts: count, photosOmitted };
 }
 
 export async function archiveReceipt(state: AppState, receipt: Receipt) {

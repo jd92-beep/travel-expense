@@ -6,10 +6,38 @@ type Scope = {
   trips?: Array<{ id: string; archived?: boolean }>;
 };
 
+export function personalDatabase(value: unknown, sharedDefault: string): string {
+  const db = typeof value === 'string' ? value.trim() : '';
+  const canonical = (id: string) => id.replace(/-/g, '').toLowerCase();
+  return canonical(db) === canonical(sharedDefault) ? '' : db;
+}
+
+// Older connected ledgers stored the personal database on the selected
+// trip, leaving the app-level field set to the shared template. Never choose
+// the template or an unrelated journey just because it appears first.
+export function connectedDatabase(
+  state: Scope & { notionDb?: string }, selected: { id: string; notionDb?: string }, sharedDefault: string,
+): string {
+  return personalDatabase(state.notionDb, sharedDefault)
+    || (state.personalNotionConnected === true && selected.id === state.activeTripId
+      ? personalDatabase(selected.notionDb, sharedDefault) : '');
+}
+
+// An explicit queued archive may update the archived trip's own row. The
+// ordinary read/backup scope below never permits an archived selection.
+export function personalTripWrite(state: Scope, databaseId: string, sharedDefault: string, id: string): string | undefined {
+  if (!state.personalNotionConnected) return undefined;
+  if (id !== state.activeTripId || !id || id === 'default' || id === 'trip_default'
+    || !personalDatabase(databaseId, sharedDefault) || !state.trips?.some(trip => trip.id === id)) {
+    throw new Error('只可同步現有旅程到已連接嘅個人 Notion。');
+  }
+  return id;
+}
+
 export function personalMirrorTrip(state: Scope, databaseId: string, sharedDefault: string): string | undefined {
   if (!state.personalNotionConnected) return undefined;
   const id = state.activeTripId;
-  if (!databaseId.trim() || databaseId === sharedDefault || !id || id === 'default' || id === 'trip_default'
+  if (!personalDatabase(databaseId, sharedDefault) || !id || id === 'default' || id === 'trip_default'
     || !state.trips?.some(trip => trip.id === id && !trip.archived)) return '';
   return id;
 }

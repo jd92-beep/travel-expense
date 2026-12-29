@@ -1,3 +1,4 @@
+import { connectedDatabase, personalDatabase } from '../../../contracts/ledger-mirror';
 import { readRateSettings } from '../../../contracts/rate-settings';
 import { archiveConflict, checkArchiveChange, tripWriteConditions } from '../../../contracts/trip-lifecycle';
 import { deleteConfirmedAccount, ExitIssue } from '../../../contracts/account-exit';
@@ -259,13 +260,11 @@ function jsonObject(value: unknown): Record<string, unknown> {
 }
 
 function userScopedNotionDatabaseId(value: unknown): string | null {
-  const db = String(value || '').trim();
-  return db && db !== DEFAULT_NOTION_DB ? db : null;
+  return personalDatabase(value, DEFAULT_NOTION_DB) || null;
 }
 
 function profileNotionDatabaseId(state: AppState): string | null {
-  return userScopedNotionDatabaseId(state.notionDb)
-    || (state.personalNotionConnected === true ? userScopedNotionDatabaseId(activeTrip(state).notionDb) : null);
+  return connectedDatabase(state, activeTrip(state), DEFAULT_NOTION_DB) || null;
 }
 
 function safeItinerary(value: unknown, tripId: string, fallbackCurrency: string): ItineraryDay[] {
