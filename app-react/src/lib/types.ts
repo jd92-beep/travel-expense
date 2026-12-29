@@ -77,6 +77,7 @@ export interface Receipt {
   currency?: string;
   hkdAmount?: number;
   exchangeRate?: number;
+  exchangeRatePinned?: boolean;
   rateSource?: string;
   date: string;
   time?: string;

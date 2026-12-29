@@ -1,3 +1,6 @@
+import { peopleForSwitch } from '../../../contracts/ledger-people';
+import { BackupError, clampFinite } from '../../../contracts/portable-data';
+import { applyBackup, readBackupFile, stillTargets, type BackupImportPreview } from '../../../contracts/portable-ledger';
 import { currentAiSession, savePersonalKey, type AiProvider } from '../lib/credentialBroker';
 import { AlertTriangle, CheckCircle2, Cloud, Copy, Download, KeyRound, LogOut, Mail, Plane, Plus, RotateCcw, Server, ShieldCheck, Sparkles, Trash2, Upload, UserMinus, Users } from 'lucide-react';
 import type { Dispatch, SetStateAction } from 'react';
@@ -24,7 +27,7 @@ import {
   type ProviderStatus,
 } from '../lib/credentialBroker';
 import { fetchLiveCurrencySnapshot, SUPPORTED_CURRENCIES } from '../lib/currency';
-import { computeSettlements, downloadJson, exportCsv, getItinerary, getPersons, isPendingReceipt, validateItinerary } from '../lib/domain';
+import { bakeItineraryOverrides, computeSettlements, downloadJson, exportCsv, getItinerary, getPersons, isPendingReceipt, validateItinerary } from '../lib/domain';
 import {
   diagnoseNotionSchema,
   diagnoseReactReceiptMapping,
@@ -40,7 +43,7 @@ import {
 import { canUseNotionMirror, configuredNotionDatabaseId, hasUserScopedNotionDatabase, notionMirrorGuardMessage } from '../lib/notionAccess';
 import { receiptSourceTombstoneKey } from '../lib/syncMerge';
 import type { AppState, Person, Receipt, SyncEngineState, SyncQueueItem, TripDraft, TripInviteSummary, TripMemberRole, TripSharingInviteDraft, TripSharingState, TripProfile } from '../lib/types';
-import { clearCredentialSession, saveState, stripPortableBackupState, stripSensitiveState } from '../lib/storage';
+import { clearCredentialSession, saveState, stripPortableBackupState } from '../lib/storage';
 import { createSupabaseTripInvite, inviteLinkForToken, removeSupabaseTripMember, revokeSupabaseTripInvite, updateSupabaseTripMemberRole, useSupabaseAuth } from '../lib/supabase';
 import { clearDeviceTrust } from '../security/deviceTrust';
 import { clearTrustedDevice } from '../security/trustedDevice';
@@ -49,44 +52,6 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../com
 import { generateMockReceipts, simulateTabSwitching } from '../lib/stressTest';
 
 const COLORS = ['#CC2929', '#FF91A4', '#2D5A8E', '#059669', '#D97706', '#7C3AED', '#0891B2', '#DB2777'];
-const MAX_SAFE_AMOUNT = 1_000_000_000;
-
-function clampFinite(value: unknown, fallback: number, min = 0, max = MAX_SAFE_AMOUNT): number {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return fallback;
-  return Math.min(max, Math.max(min, n));
-}
-
-function validateBackupSchema(payload: unknown): boolean {
-  if (!payload || typeof payload !== 'object') return false;
-  const p = payload as Record<string, unknown>;
-  
-  if (p.receipts !== undefined && !Array.isArray(p.receipts)) return false;
-  if (p.persons !== undefined) {
-    if (!Array.isArray(p.persons)) return false;
-    for (const item of p.persons) {
-      if (!item || typeof item !== 'object') return false;
-      const person = item as Record<string, unknown>;
-      if (typeof person.id !== 'string' || typeof person.name !== 'string') return false;
-    }
-  }
-  if (p.trips !== undefined) {
-    if (!Array.isArray(p.trips)) return false;
-    for (const item of p.trips) {
-      if (!item || typeof item !== 'object') return false;
-      const trip = item as Record<string, unknown>;
-      if (typeof trip.id !== 'string' || typeof trip.name !== 'string') return false;
-    }
-  }
-  if (p.shareRatios !== undefined) {
-    if (typeof p.shareRatios !== 'object' || p.shareRatios === null) return false;
-    for (const key of Object.keys(p.shareRatios)) {
-      const val = (p.shareRatios as Record<string, unknown>)[key];
-      if (val !== undefined && typeof val !== 'number') return false;
-    }
-  }
-  return true;
-}
 
 function formatSyncTime(value?: number): string {
   if (!value) return '未同步';
@@ -101,69 +66,6 @@ function syncConfidenceTone(syncState: SyncEngineState | undefined, cloudSyncAva
   if (syncState?.status === 'error' || syncState?.status === 'offline') return 'danger';
   if (!cloudSyncAvailable || (syncState?.pendingCount || 0) > 0 || syncState?.status === 'queued') return 'warning';
   return 'ok';
-}
-
-function sanitizeImportedReceipts(input: unknown, fallbackDate: string, allowedTripIds: Set<string>, fallbackTripId?: string): Receipt[] {
-  if (!Array.isArray(input)) return [];
-  return input
-    .filter((receipt): receipt is Partial<Receipt> => !!receipt && typeof receipt === 'object')
-    .filter((receipt) => typeof receipt.id === 'string' && typeof receipt.store === 'string')
-    .map((receipt) => {
-      const originalTripId = typeof receipt.tripId === 'string' ? receipt.tripId : '';
-      const tripIdIsAllowed = !!originalTripId && allowedTripIds.has(originalTripId);
-      const nextTripId = tripIdIsAllowed ? originalTripId : fallbackTripId;
-      const {
-        supabaseId: _supabaseId,
-        notionPageId: _notionPageId,
-        notionDb: _notionDb,
-        notionFileUploadId: _notionFileUploadId,
-        sourceId: _sourceId,
-        syncStatus: _syncStatus,
-        tripId: _tripId,
-        tripVersion: _tripVersion,
-        tripDayId: _tripDayId,
-        _photoSyncedToNotion,
-        _photoBodyBlockAdded,
-        ...localReceipt
-      } = receipt as Partial<Receipt> & { notionDb?: unknown };
-      const totalNum = Number(receipt.total);
-      const total = Number.isFinite(totalNum) && totalNum >= 0 ? Math.min(MAX_SAFE_AMOUNT, totalNum) : 0;
-      
-      const origNum = receipt.originalAmount !== undefined ? Number(receipt.originalAmount) : total;
-      const originalAmount = Number.isFinite(origNum) && origNum >= 0 ? Math.min(MAX_SAFE_AMOUNT, origNum) : total;
-      
-      return {
-        ...localReceipt,
-        id: String(receipt.id),
-        store: String(receipt.store),
-        total,
-        originalAmount,
-        tripId: nextTripId,
-        tripVersion: tripIdIsAllowed ? receipt.tripVersion : undefined,
-        tripDayId: tripIdIsAllowed ? receipt.tripDayId : undefined,
-        date: typeof receipt.date === 'string' && receipt.date ? receipt.date : fallbackDate,
-        createdAt: Number.isFinite(Number(receipt.createdAt)) ? Number(receipt.createdAt) : Date.now(),
-        updatedAt: Number.isFinite(Number(receipt.updatedAt)) ? Number(receipt.updatedAt) : undefined,
-      } as Receipt;
-    });
-}
-
-function sanitizeImportedTrips(input: unknown): TripProfile[] | undefined {
-  if (!Array.isArray(input)) return undefined;
-  const trips = input
-    .filter((trip): trip is Partial<TripProfile> => !!trip && typeof trip === 'object')
-    .filter((trip) => typeof trip.id === 'string' && typeof trip.name === 'string')
-    .map((trip) => {
-      const {
-        supabaseId: _supabaseId,
-        notionPageId: _notionPageId,
-        sourceId: _sourceId,
-        notionDb: _notionDb,
-        ...localTrip
-      } = trip;
-      return localTrip as TripProfile;
-    });
-  return trips.length ? trips : undefined;
 }
 
 export function Settings({
@@ -341,7 +243,18 @@ export function Settings({
   };
 
   const itineraryInput = useRef<HTMLInputElement | null>(null);
+  const [backupPreview, setBackupPreview] = useState<BackupImportPreview | null>(null);
   const backupInput = useRef<HTMLInputElement | null>(null);
+  const backupRequest = useRef(0);
+  const previewRegion = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    ++backupRequest.current;
+    setBackupPreview(null);
+    return () => { ++backupRequest.current; };
+  }, [storageScope, currentTrip.id]);
+  useEffect(() => {
+    if (backupPreview) previewRegion.current?.focus();
+  }, [backupPreview]);
   const brokerReady = hasCredentialBrokerSession(state);
   const notionMirrorReady = canUseNotionMirror(state, cloudSyncAvailable, userEmail);
   const userScopedNotionDb = hasUserScopedNotionDatabase(state);
@@ -864,12 +777,13 @@ export function Settings({
     }
     const selectedTrip = { ...trip, archived: false, active: true, updatedAt: Date.now() };
     updateState({
+      ...peopleForSwitch(state, selectedTrip.id),
       activeTripId: selectedTrip.id,
       trips: trips.map((item) => item.id === selectedTrip.id ? selectedTrip : { ...item, active: false }),
       tripName: selectedTrip.name,
       tripDateRange: { start: selectedTrip.startDate, end: selectedTrip.endDate },
       tripCurrency: selectedTrip.currencies.find((code) => code !== 'HKD') || state.tripCurrency,
-      budget: selectedTrip.budget ?? state.budget,
+      budget: selectedTrip.budget ?? 0,
       customItinerary: selectedTrip.itinerary,
     });
   }
@@ -883,11 +797,13 @@ export function Settings({
         : [...prevTrips.map((trip) => ({ ...trip, active: false })), { ...draft.trip, active: true, archived: false }];
       return migrateAppState({
         ...prev,
+        ...peopleForSwitch(prev, draft.trip.id),
         activeTripId: draft.trip.id,
         trips: tripsNext,
         tripName: draft.trip.name,
         tripDateRange: { start: draft.trip.startDate, end: draft.trip.endDate },
         tripCurrency: draft.trip.currencies.find((code) => code !== 'HKD') || prev.tripCurrency,
+        budget: draft.trip.budget ?? (draft.trip.id === prev.activeTripId ? prev.budget : 0),
         customItinerary: draft.trip.itinerary,
         syncQueue: [...(prev.syncQueue || []), {
           id: `sync_${Date.now()}_${Math.random().toString(16).slice(2)}`,
@@ -919,17 +835,19 @@ export function Settings({
       }
       const updated = prevTrips.map((item) => item.id === trip.id ? { ...item, archived: willArchive, active: false, updatedAt: Date.now() } : item);
       const nextActive = willArchive
-        ? updated.find((item) => !item.archived && item.id !== trip.id) || updated.find((item) => !item.archived)
+        ? updated.find((item) => !item.archived && item.id === prev.activeTripId) || updated.find((item) => !item.archived)
         : updated.find((item) => item.id === trip.id);
       const tripsNext = updated.map((item) => ({ ...item, active: item.id === nextActive?.id }));
       if (!nextActive) return { ...prev, trips: tripsNext };
       return {
         ...prev,
         trips: tripsNext,
+        ...peopleForSwitch(prev, nextActive.id),
         activeTripId: nextActive.id,
         tripName: nextActive.name,
         tripDateRange: { start: nextActive.startDate, end: nextActive.endDate },
         tripCurrency: nextActive.currencies.find((code) => code !== 'HKD') || prev.tripCurrency,
+        budget: nextActive.budget ?? 0,
         customItinerary: nextActive.itinerary,
       };
     });
@@ -1171,6 +1089,7 @@ export function Settings({
       return migrateAppState({
         ...prev,
         trips: [...prevTrips.map((trip) => ({ ...trip, active: false })), newTrip],
+        ...peopleForSwitch(prev, newTrip.id),
         activeTripId: newTrip.id,
         tripName: newTrip.name,
         tripDateRange: { start: newTrip.startDate, end: newTrip.endDate },
@@ -1198,11 +1117,10 @@ export function Settings({
   }
 
   function safeBackupState() {
+    const itinerary = bakeItineraryOverrides(state) || getItinerary(state);
     return stripPortableBackupState({
-      ...state,
-      activeTripId: currentTrip.id,
-      trips: [currentTrip],
-      receipts: scopedReceiptsForTrip(state, currentTrip),
+      ...state, activeTripId: currentTrip.id, trips: [{ ...currentTrip, itinerary }],
+      customItinerary: itinerary, receipts: scopedReceiptsForTrip(state, currentTrip),
     });
   }
 
@@ -1252,42 +1170,40 @@ export function Settings({
 
   async function importBackup(file?: File) {
     if (!file) return;
+    const request = ++backupRequest.current;
+    if (backupInput.current) backupInput.current.value = '';
+    setBackupPreview(null);
     try {
-      const payload = JSON.parse(await file.text()) as Partial<AppState>;
-      if (!validateBackupSchema(payload)) throw new Error('Backup JSON 格式無效或結構損壞');
-      const {
-        credentialBrokerUrl: _credentialBrokerUrl,
-        notionDb: _notionDb,
-        syncQueue: _syncQueue,
-        notionDeletedIds: _notionDeletedIds,
-        notionDeletedSourceIds: _notionDeletedSourceIds,
-        lastSyncedAt: _lastSyncedAt,
-        globalSyncStatus: _globalSyncStatus,
-        syncError: _syncError,
-        settingsPulledAt: _settingsPulledAt,
-        receipts: _receipts,
-        trips: _trips,
-        ...safePayload
-      } = stripSensitiveState(payload) as Partial<AppState> & { credentialBrokerUrl?: unknown };
-      const importedTrips = sanitizeImportedTrips(payload.trips);
-      const nextTrips = importedTrips || state.trips || [];
-      const allowedTripIds = new Set(nextTrips.map((trip) => trip.id).filter(Boolean));
-      const requestedActiveTripId = typeof payload.activeTripId === 'string' && allowedTripIds.has(payload.activeTripId)
-        ? payload.activeTripId
-        : undefined;
-      const fallbackTripId = requestedActiveTripId || currentTrip.id || nextTrips.find((trip) => !trip.archived)?.id || nextTrips[0]?.id;
-      const receipts = sanitizeImportedReceipts(payload.receipts, currentTrip.startDate || state.tripDateRange.start, allowedTripIds, fallbackTripId);
-      setState((prev) => migrateAppState({
-        ...prev,
-        ...safePayload,
-        trips: importedTrips || prev.trips,
-        receipts: receipts.length ? receipts : prev.receipts,
-      }));
-      setStatus(`已匯入 backup：${receipts.length || state.receipts.length} 筆`);
+      const preview = await readBackupFile(file, state, currentTrip, storageScope);
+      if (request !== backupRequest.current) return;
+      setBackupPreview(preview);
+      setStatus('請核對下方預覽，確認後才會加入紀錄。');
     } catch (error) {
-      setStatus(`Backup 匯入失敗：${error instanceof Error ? error.message : String(error)}`);
-    } finally {
-      if (backupInput.current) backupInput.current.value = '';
+      if (request === backupRequest.current) setStatus(error instanceof BackupError ? error.message : '未能讀取備份，請檢查檔案。');
+    }
+  }
+
+  function applyBackupPreview() {
+    if (!backupPreview) return;
+    setBackupPreview(null);
+    if (!stillTargets(backupPreview, currentTrip, state.autoSync, storageScope)) {
+      setStatus('旅程或同步設定已更改，請重新選擇備份。');
+      return;
+    }
+    setState(prev => applyBackup(prev, backupPreview, activeTrip(prev), storageScope, migrateAppState, bakeItineraryOverrides));
+    setStatus('已匯入備份：' + backupPreview.receiptCount + ' 筆，原有紀錄已保留。');
+  }
+
+  function cancelBackupPreview() {
+    setBackupPreview(null);
+    setStatus('已取消匯入，本機資料不變');
+  }
+
+  function exportBackup() {
+    try {
+      downloadJson(currentTrip.name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').slice(0, 70) + '-backup.json', safeBackupState());
+    } catch (error) {
+      setStatus(error instanceof BackupError ? error.message : '未能匯出備份，請重試。');
     }
   }
 
@@ -2167,8 +2083,37 @@ export function Settings({
         <input ref={backupInput} hidden type="file" accept="application/json,.json" onChange={(e) => importBackup(e.target.files?.[0])} />
         <div className="action-row wrap">
           <button className="secondary" type="button" onClick={() => exportCsv(state)}><Download size={18} /> 匯出 CSV（目前旅程）</button>
-          <button className="secondary" type="button" onClick={() => downloadJson(`${currentTrip.name || 'travel-expense'}-backup.json`, safeBackupState())}><Download size={18} /> 匯出 Backup JSON（目前旅程）</button>
+          <button className="secondary" type="button" onClick={exportBackup}><Download size={18} /> 匯出 Backup JSON（目前旅程）</button>
           <button className="secondary" type="button" onClick={() => backupInput.current?.click()}><Upload size={18} /> 匯入 Backup JSON</button>
+        </div>
+      {backupPreview && (
+        <div ref={previewRegion} tabIndex={-1} className="settings-restore-preview" role="region" aria-label="還原預覽">
+          <div className="settings-restore-preview-head">
+            <span><Upload size={15} /> 還原預覽</span>
+            <strong>{backupPreview.receiptCount} 筆收據</strong>
+          </div>
+          <div className="settings-restore-preview-grid">
+            <span><small>檔案</small><strong>{backupPreview.fileName}</strong></span>
+            <span><small>旅程</small><strong>{backupPreview.tripCount || '目前旅程'}</strong></span>
+            <span><small>匯入至</small><strong>{backupPreview.targetTripName}</strong></span>
+          </div>
+          <p className="restore-explanation">
+            {backupPreview.tripCount ? '建立獨立旅程副本，匯入後切換到副本。' : '舊版備份只會將收據加到目前旅程。'}
+            原有旅程及收據會保留。
+            {backupPreview.autoSync && '自動同步已開啟，新紀錄可能上載至雲端。'}
+            {backupPreview.shared && <strong>這是共享旅程，同行者將可查看新增的共享收據。</strong>}
+          </p>
+          <div className="settings-restore-preview-warnings">
+            <span><ShieldCheck size={15} /> 不匯入帳戶資料、分享權限、雲端識別碼、舊同步任務或相片。</span>
+            {backupPreview.warnings.map(warning => <span key={warning} className="restore-attention"><AlertTriangle size={15} /> {warning}</span>)}
+          </div>
+          <div className="action-row wrap">
+            <button className="primary" type="button" onClick={applyBackupPreview}><Upload size={16} /> {backupPreview.tripCount ? '匯入為新旅程' : '加入目前旅程'}</button>
+            <button className="secondary" type="button" onClick={cancelBackupPreview}>取消匯入</button>
+          </div>
+        </div>
+      )}
+        <div className="action-row wrap">
           <button className="danger" type="button" onClick={() => { clearCredentialSession(); updateState({ credentialSession: '', credentialSessionExpiresAt: 0 }); }}><KeyRound size={18} /> 清除 broker session</button>
           <button className="danger" type="button" onClick={() => { clearDeviceTrust(); void clearTrustedDevice(); setStatus('已清除此裝置信任，下次開 app 會重新鎖定。'); }}><ShieldCheck size={18} /> 清除裝置信任</button>
           <button className="danger" type="button" disabled={!!busy} onClick={async () => {

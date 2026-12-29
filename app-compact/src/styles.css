@@ -7849,3 +7849,29 @@ html.fx-balanced .history-ledger-row:active {
 
 /* Very narrow phones: stack status chips so their labels are not clipped. */
 @media (max-width: 359px) { .compact-pwa-readiness { grid-auto-flow: row; } }
+
+.settings-screen .settings-restore-preview { scroll-margin-block: 90px 120px; }
+.settings-screen .restore-explanation {
+  line-height: 1.6;
+  font-size: .9rem;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.settings-screen .restore-explanation strong { display: block; margin-top: 4px; }
+.settings-screen .settings-restore-preview .action-row button { min-height: 44px; white-space: normal; }
+@media (max-width: 430px) {
+  .settings-screen .settings-restore-preview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .settings-screen .settings-restore-preview-grid span:first-child { grid-column: 1 / -1; }
+  .settings-screen .settings-restore-preview-grid span { grid-template-columns: minmax(0,1fr); }
+  .settings-screen .settings-restore-preview .action-row button { flex: 1 1 110px; }
+}
+.settings-screen .settings-restore-preview-warnings span {
+  border-radius: 8px;
+  padding: 6px 8px;
+  line-height: 1.5;
+  font-size: .8rem;
+  color: #275643;
+  background: #edf7ef;
+}
+.settings-screen .settings-restore-preview-warnings span.restore-attention { background: #fff1d2; color: #733e04; }
+.settings-screen .settings-restore-preview-warnings svg { flex-shrink: 0; }

@@ -571,13 +571,13 @@ test('Settings expandable cards, safe broker actions, backup, restore, and trust
   expect(diagnosticsText).not.toContain('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
 
   await page.locator('#settings-data-panel input[type="file"]').setInputFiles(restorePath);
-  const restorePreview = page.getByLabel('Backup restore preview');
+  const restorePreview = page.getByLabel('還原預覽');
   await expect(restorePreview).toBeVisible();
-  await expect(restorePreview).toContainText('Restore preview');
-  await expect(restorePreview).toContainText('1 receipt');
-  await expect(restorePreview).toContainText('Secrets stripped');
-  await restorePreview.getByRole('button', { name: /Apply backup/ }).click();
-  await expect(page.getByText(/已匯入 backup/)).toBeVisible();
+  await expect(restorePreview).toContainText('還原預覽');
+  await expect(restorePreview).toContainText('1 筆收據');
+  await expect(restorePreview).toContainText('不匯入帳戶資料');
+  await restorePreview.getByRole('button', { name: /匯入為新旅程|加入目前旅程/ }).click();
+  await expect(page.getByText(/已匯入備份/)).toBeVisible();
   const storageAfterRestore = await page.evaluate(() => JSON.stringify(localStorage));
   expect(storageAfterRestore).not.toContain('evil.example');
   expect(storageAfterRestore).not.toContain('restore-session-should-not-survive');
@@ -595,11 +595,16 @@ test('Settings expandable cards, safe broker actions, backup, restore, and trust
   expect(storageAfterRestore).not.toContain('foreign_restore_trip');
   const restoredReceipt = await page.evaluate(() => {
     const state = JSON.parse(localStorage.getItem('boss-japan-tracker') || '{}');
-    return (state.receipts || []).find((receipt) => receipt.id === 'm10_restore_receipt');
+    return (state.receipts || []).find((receipt) => receipt.store === 'M10 Restore Cafe');
   });
   expect(restoredReceipt.tripId).toBe('trip_export');
   expect(restoredReceipt.tripVersion).not.toBe(99);
   expect(restoredReceipt.tripDayId).not.toBe('foreign_day');
+  expect(restoredReceipt.sourceId).toMatch(/^restore_/);
+  expect(restoredReceipt.id).toBe(restoredReceipt.sourceId);
+  expect(storageAfterRestore).not.toContain('m10_restore_receipt');
+  expect(storageAfterRestore).toContain('M10 Other Trip Cafe');
+  expect(storageAfterRestore).toContain('export_receipt');
 
   await setAccordion(page, '資料管理');
   await page.locator('#settings-data-panel').getByRole('button', { name: /清除裝置信任/ }).click();
@@ -1197,30 +1202,35 @@ test('Settings backup restore preview can be cancelled before mutating local sta
   await setAccordion(page, '資料管理');
 
   await page.locator('#settings-data-panel input[type="file"]').setInputFiles(restorePath);
-  const restorePreview = page.getByLabel('Backup restore preview');
+  const restorePreview = page.getByLabel('還原預覽');
   await expect(restorePreview).toBeVisible();
-  await expect(restorePreview).toContainText('Restore preview');
+  await expect(restorePreview).toContainText('還原預覽');
   await expect(restorePreview).toContainText('Foreign Preview Trip');
-  await expect(restorePreview).toContainText('1 receipt');
-  await expect(restorePreview).toContainText('Secrets stripped');
+  await expect(restorePreview).toContainText('1 筆收據');
+  await expect(restorePreview).toContainText('不匯入帳戶資料');
 
   let stateSnapshot = await page.evaluate(() => localStorage.getItem('boss-japan-tracker') || '');
   expect(stateSnapshot).toContain('Current Cafe');
   expect(stateSnapshot).not.toContain('Preview Restore Cafe');
   expect(stateSnapshot).not.toContain('preview-session-should-not-survive');
 
-  await restorePreview.getByRole('button', { name: /Cancel import/ }).click();
+  await restorePreview.getByRole('button', { name: /取消匯入/ }).click();
   await expect(restorePreview).toBeHidden();
   stateSnapshot = await page.evaluate(() => localStorage.getItem('boss-japan-tracker') || '');
   expect(stateSnapshot).not.toContain('Preview Restore Cafe');
 
   await page.locator('#settings-data-panel input[type="file"]').setInputFiles(restorePath);
-  await expect(page.getByLabel('Backup restore preview')).toBeVisible();
-  await page.getByLabel('Backup restore preview').getByRole('button', { name: /Apply backup/ }).click();
-  await expect(page.getByText(/已匯入 backup：1 筆/)).toBeVisible();
+  await expect(page.getByLabel('還原預覽')).toBeVisible();
+  await page.getByLabel('還原預覽').getByRole('button', { name: /匯入為新旅程|加入目前旅程/ }).click();
+  await expect(page.getByText(/已匯入備份：1 筆/)).toBeVisible();
 
   stateSnapshot = await page.evaluate(() => localStorage.getItem('boss-japan-tracker') || '');
   expect(stateSnapshot).toContain('Preview Restore Cafe');
+  const restored = JSON.parse(stateSnapshot);
+  expect(restored.trips).toHaveLength(2);
+  expect(restored.activeTripId).toMatch(/^trip_restore_/);
+  expect(restored.receipts.find(r => r.store === 'Current Cafe').tripId).toBe('trip_preview_current');
+  expect(restored.receipts.find(r => r.store === 'Preview Restore Cafe').tripId).toBe(restored.activeTripId);
   expect(stateSnapshot).not.toContain('preview-session-should-not-survive');
   expect(stateSnapshot).not.toContain('preview-page-should-not-survive');
   expect(stateSnapshot).not.toContain('11111111-1111-4111-8111-111111111111');
@@ -1832,3 +1842,5 @@ test('Desktop exchange confirmation supports fractional fixed rates and keyboard
   await page.screenshot({ path: 'test-results/exchange-rate-desktop.png', fullPage: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
+
+require('../../scripts/portable-smoke.cjs').restoreScenario(test, expect, APP_ORIGIN + '/travel-expense/compact/#settings', setAccordion);

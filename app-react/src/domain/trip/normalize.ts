@@ -1,3 +1,4 @@
+import { receiptSnapshot } from '../../../../contracts/ledger-currency';
 import { APP_SCHEMA_VERSION, DEFAULT_STATE, ITINERARY, normalizeThemePreference } from '../../lib/constants';
 import type { AppState, ItineraryDay, ItinerarySpot, Receipt, TripIntelligence, TripProfile } from '../../lib/types';
 import { normalizeTripIntelligence, normalizeZone, timezoneForDestination } from './context';
@@ -234,26 +235,6 @@ export function stampReceiptForTrip(state: AppState, receipt: Receipt, options: 
   const day = trip.itinerary?.find((item) => item.date === receipt.date);
   const region = receipt.regionSnapshot || receipt.region || day?.region || '';
   const currency = receipt.currency || receipt.originalCurrency || day?.currency || state.tripCurrency || 'JPY';
-  const rate = Math.max(
-    0.1,
-    Number(receipt.exchangeRate)
-      || Number(state.rateTable?.[currency]?.perHkd)
-      || Number(state.rate)
-      || 20.36,
-  );
-  // 增加強大嘅港幣折算自我修復 (Self-Healing) 校驗
-  let hkdAmt = Number(receipt.hkdAmount) || 0;
-  let isHkdAmountValid = false;
-  if (hkdAmt > 0 && receipt.total) {
-    const ratio = Number(receipt.total) / hkdAmt;
-    const percentDiff = Math.abs(ratio - rate) / rate;
-    if (percentDiff < 0.4) {
-      isHkdAmountValid = true;
-    }
-  }
-  if (!isHkdAmountValid || hkdAmt <= 0) {
-    hkdAmt = Math.round((Number(receipt.total) || 0) / rate);
-  }
 
   return {
     ...receipt,
@@ -263,8 +244,7 @@ export function stampReceiptForTrip(state: AppState, receipt: Receipt, options: 
     currency,
     originalCurrency: receipt.originalCurrency || currency,
     originalAmount: Number(receipt.originalAmount ?? receipt.total) || 0,
-    exchangeRate: rate,
-    hkdAmount: hkdAmt,
+    ...receiptSnapshot(state, receipt, currency),
     regionSnapshot: region,
     mapUrl: receipt.mapUrl || '',
     updatedAt: options.preserveUpdatedAt ? receipt.updatedAt : Date.now(),
@@ -288,21 +268,25 @@ export function migrateAppState(input: unknown): AppState {
         active: item.id === nextActiveId && !item.archived || (!nextActiveId && !parsed.activeTripId && idx === 0),
         notionDb: item.notionDb || (item.id === 'trip_2026_04_nagoya' ? (parsed.notionDb || DEFAULT_STATE.notionDb) : undefined),
         itinerary: normalizeItinerary(
-          item.itinerary?.length ? item.itinerary : Array.isArray(parsed.customItinerary) ? parsed.customItinerary : [],
+          item.itinerary?.length ? item.itinerary
+            : item.id === preferredActiveId && Array.isArray(parsed.customItinerary) ? parsed.customItinerary : [],
           item.id,
           parsed.tripCurrency || 'JPY',
         ),
         timezones: Array.isArray(item.timezones)
           ? Array.from(new Set(item.timezones.map(normalizeZone).filter(Boolean)))
-          : trip.timezones,
+          : [timezoneForDestination(item.destinationSummary || item.name)],
         intelligence: normalizeTripIntelligence(
           item.intelligence,
           item.destinationSummary || trip.destinationSummary,
           item.currencies?.find((currency) => currency !== 'HKD') || parsed.tripCurrency || 'JPY',
-          Array.isArray(item.timezones) ? item.timezones[0] : trip.timezones[0],
+          Array.isArray(item.timezones) ? item.timezones[0] : trip.timezones?.[0],
         ),
       }))
     : [trip];
+  const selected = trips.find(t => t.id === nextActiveId) || trips[0];
+  const sameTrip = preferredActiveId === nextActiveId;
+  const budget = Math.max(0, Number((sameTrip ? parsed.budget : undefined) ?? selected.budget) || 0);
   const isOldSchema = !parsed.schemaVersion || Number(parsed.schemaVersion) < 3;
   const statsIncludeTransportLodging = isOldSchema
     ? true
@@ -314,13 +298,14 @@ export function migrateAppState(input: unknown): AppState {
     schemaVersion: APP_SCHEMA_VERSION,
     themePreference: normalizeThemePreference(parsed.themePreference),
     activeTripId: nextActiveId,
-    trips,
-    tripName: parsed.tripName || trip.name,
+    trips: trips.map(t => t.id === nextActiveId ? { ...t, budget } : t),
+    budget,
+    tripName: (sameTrip && parsed.tripName) || selected.name,
     tripDateRange: {
-      start: parsed.tripDateRange?.start || trip.startDate,
-      end: parsed.tripDateRange?.end || trip.endDate,
+      start: selected.startDate || parsed.tripDateRange?.start || trip.startDate,
+      end: selected.endDate || parsed.tripDateRange?.end || trip.endDate,
     },
-    customItinerary: parsed.customItinerary || null,
+    customItinerary: (sameTrip ? parsed.customItinerary : selected.itinerary) || null,
     statsIncludeTransportLodging,
     syncQueue: Array.isArray(parsed.syncQueue) ? parsed.syncQueue : [],
     lastSyncedAt: Number(parsed.lastSyncedAt) || 0,

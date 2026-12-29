@@ -18,7 +18,9 @@ test('unreachable Supabase releases the reconnect screen after session refresh f
 
   await page.goto('http://localhost:8902/travel-expense/react/#dashboard');
 
-  await expect(page.getByLabel('Supabase reconnect')).toBeHidden({ timeout: 10_000 });
-  await expect(page.getByLabel('Travel Expense Supabase login')).toBeVisible();
+  // A hidden assertion also succeeds before React mounts. Wait for the actual
+  // exit state within the original deadline, then verify the spinner is gone.
+  await expect(page.getByLabel('Travel Expense Supabase login')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByLabel('Supabase reconnect')).toBeHidden();
   await expect(page.locator('.lock-error')).toContainText(/fetch|network/i);
 });

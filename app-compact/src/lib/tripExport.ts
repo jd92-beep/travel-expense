@@ -27,20 +27,9 @@ export function portableTripBackup(state: AppState, trip = activeTrip(state)): P
   const scopedState = { ...state, trips: [trip], activeTripId: trip.id };
   const itinerary = bakeItineraryOverrides(scopedState) || getItinerary(scopedState);
   const receipts = scopedReceiptsForTrip(state, trip);
-  const stores = new Set(receipts.map((receipt) => receipt.store));
-  const portable = stripPortableBackupState({
-    ...scopedState,
-    tripName: trip.name,
-    tripDateRange: { start: trip.startDate, end: trip.endDate },
-    trips: [{ ...trip, itinerary }],
-    customItinerary: itinerary,
-    itineraryOverrides: {},
-    storeTranslations: Object.fromEntries(Object.entries(state.storeTranslations || {}).filter(([store]) => stores.has(store))),
-    receipts,
+  return stripPortableBackupState({
+    ...scopedState, trips: [{ ...trip, itinerary }], customItinerary: itinerary, receipts,
   });
-  // Images are separate files in the ZIP. Restore deliberately never imports image URLs/data.
-  portable.receipts = portable.receipts?.map(({ photoThumb: _thumb, createdByEmail: _email, ...receipt }) => receipt);
-  return portable;
 }
 
 function csv(rows: unknown[][]): string {

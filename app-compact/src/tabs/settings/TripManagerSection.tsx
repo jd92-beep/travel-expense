@@ -1,3 +1,4 @@
+import { peopleForSwitch } from '../../../../contracts/ledger-people';
 import { AlertTriangle, CheckCircle2, ChevronDown, MapPin, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { AccordionCard } from '../../components/AccordionCard';
@@ -6,7 +7,7 @@ import { perHkdForCurrency, SUPPORTED_CURRENCIES } from '../../lib/currency';
 import { getItinerary } from '../../lib/domain';
 import { receiptSourceTombstoneKey } from '../../lib/syncMerge';
 import { enqueueChange } from '../../lib/changeJournal';
-import type { AppState, Person, TripDraft, TripProfile } from '../../lib/types';
+import type { AppState, TripDraft, TripProfile } from '../../lib/types';
 import { nonHomeCurrency, type SettingsContext } from './shared';
 import { clampFinite } from './backup';
 
@@ -89,14 +90,6 @@ export function TripManagerSection({ ctx, openTripDraft }: { ctx: SettingsContex
   // Mirror switchTrip when the active trip is archived/deleted: snapshot the outgoing trip's
   // people and restore the destination trip's — otherwise its companions leak onto the next trip.
   function activateTripPatch(prev: AppState, updatedTrips: TripProfile[], nextActive: TripProfile): Partial<AppState> {
-    const peopleByTripId = { ...(prev.peopleByTripId || {}) };
-    const shareRatiosByTripId = { ...(prev.shareRatiosByTripId || {}) };
-    if (prev.persons?.length) {
-      peopleByTripId[managerTripId] = prev.persons;
-      if (prev.shareRatios) shareRatiosByTripId[managerTripId] = prev.shareRatios;
-    }
-    const targetPeople = peopleByTripId[nextActive.id];
-    const targetShares = shareRatiosByTripId[nextActive.id];
     return {
       activeTripId: nextActive.id,
       tripName: nextActive.name,
@@ -104,10 +97,7 @@ export function TripManagerSection({ ctx, openTripDraft }: { ctx: SettingsContex
       tripCurrency: nonHomeCurrencyForTrip(nextActive, prev.tripCurrency),
       budget: nextActive.budget || 0,
       customItinerary: nextActive.itinerary,
-      persons: targetPeople?.length ? targetPeople : prev.persons,
-      shareRatios: targetShares || prev.shareRatios,
-      peopleByTripId,
-      shareRatiosByTripId,
+      ...peopleForSwitch(prev, nextActive.id),
       trips: updatedTrips.map((t) => ({ ...t, active: t.id === nextActive.id })),
     };
   }
@@ -339,22 +329,9 @@ export function TripManagerSection({ ctx, openTripDraft }: { ctx: SettingsContex
     });
     setState((prev) => {
       const prevTrips = prev.trips?.length ? prev.trips : [activeTrip(prev)];
-      // Mirror switchTrip: snapshot the outgoing trip's people so switching back restores
-      // them, and give the brand-new trip a clean companion list instead of inheriting.
-      const peopleByTripId = { ...(prev.peopleByTripId || {}) };
-      const shareRatiosByTripId = { ...(prev.shareRatiosByTripId || {}) };
-      const prevTripId = prev.activeTripId;
-      if (prevTripId && prevTripId !== newTrip.id && prev.persons?.length) {
-        peopleByTripId[prevTripId] = prev.persons;
-        if (prev.shareRatios) shareRatiosByTripId[prevTripId] = prev.shareRatios;
-      }
-      const freshPersons: Person[] = [{ id: 'p_boss', name: 'User 1', emoji: '👦', color: '#CC2929' }];
       return migrateAppState({
         ...prev,
-        peopleByTripId,
-        shareRatiosByTripId,
-        persons: freshPersons,
-        shareRatios: {},
+        ...peopleForSwitch(prev, newTrip.id),
         trips: [...prevTrips.map((trip) => ({ ...trip, active: false })), newTrip],
         activeTripId: newTrip.id,
         tripName: newTrip.name,

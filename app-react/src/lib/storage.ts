@@ -1,3 +1,4 @@
+import { portableLedger } from '../../../contracts/portable-ledger';
 import { stripSensitiveState } from '../../../contracts/ledger-snapshot';
 export { stripSensitiveState };
 import { ALLOWED_CREDENTIAL_BROKER_URLS, DEFAULT_CREDENTIAL_BROKER_URL, DEFAULT_NOTION_DB, DEFAULT_STATE, STORAGE_KEY, normalizeAiModelSettings } from './constants';
@@ -87,9 +88,7 @@ export function normalizeState(input: unknown): AppState {
   Object.assign(state, normalizeAiModelSettings(state));
   state.credentialSession = cleanSecretValue(state.credentialSession);
   state.credentialSessionExpiresAt = Number(state.credentialSessionExpiresAt) || 0;
-  if (!state.persons.find((p) => p.id === 'p_boss')) {
-    state.persons = [DEFAULT_STATE.persons[0], ...state.persons];
-  }
+  // Do not add a phantom participant to a restored or shared group.
   state.receipts = state.receipts.filter((r) => !(typeof r.id === 'string' && r.id.startsWith('__meta_')));
   return stripLegacyProviderSecrets(state);
 }
@@ -130,52 +129,7 @@ export function saveState(state: AppState, scope?: string): void {
 }
 
 export function stripPortableBackupState(state: AppState): Partial<AppState> {
-  const {
-    notionDb: _notionDb,
-    personalNotionConnected: _personalNotionConnected,
-    syncQueue: _syncQueue,
-    notionDeletedIds: _notionDeletedIds,
-    notionDeletedSourceIds: _notionDeletedSourceIds,
-    lastSyncedAt: _lastSyncedAt,
-    globalSyncStatus: _globalSyncStatus,
-    syncError: _syncError,
-    settingsPulledAt: _settingsPulledAt,
-    receipts: _receipts,
-    trips: _trips,
-    ...safeState
-  } = stripSensitiveState(state);
-
-  const receipts = (state.receipts || []).map((receipt) => {
-    const {
-      supabaseId: _supabaseId,
-      notionPageId: _notionPageId,
-      notionFileUploadId: _notionFileUploadId,
-      _photoSyncedToNotion,
-      _photoBodyBlockAdded,
-      sourceId: _sourceId,
-      syncStatus: _syncStatus,
-      photoUrl: _photoUrl,
-      ...localReceipt
-    } = receipt;
-    return localReceipt;
-  });
-
-  const trips = (state.trips || []).map((trip) => {
-    const {
-      supabaseId: _supabaseId,
-      notionPageId: _notionPageId,
-      notionDb: _notionDb,
-      sourceId: _sourceId,
-      ...localTrip
-    } = trip;
-    return localTrip;
-  });
-
-  return {
-    ...safeState,
-    receipts,
-    trips,
-  };
+  return portableLedger(state) as Partial<AppState>;
 }
 
 export function loadCredentials(): AppCredentials {

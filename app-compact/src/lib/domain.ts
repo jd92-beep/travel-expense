@@ -1,8 +1,9 @@
+import { getReceiptHkdAmount, getReceiptTripAmount } from '../../../contracts/ledger-currency';
+export { getReceiptHkdAmount, getReceiptTripAmount } from '../../../contracts/ledger-currency';
 import { dayAxisMinute } from './plannerLayout';
 import { itineraryMapQuery } from './journeyTools';
 import { packingSuggestions, dayQuestions } from './journeyActivities';
 import { CATEGORIES, ITINERARY, PAYMENTS } from './constants';
-import { perHkdForCurrency, receiptForeign, receiptHkd } from './currency';
 import { activeTrip, normalizeItinerary, normalizeSpotTime, normalizeZone, scopedReceiptsForTrip } from '../domain/trip/normalize';
 import { canonicalizeItineraryRange, isNagoyaCanonicalRange } from '../domain/trip/itineraryContract';
 import { isTripDate, isTripName } from '../domain/trip/itineraryInput';
@@ -212,50 +213,6 @@ export function displayStore(receipt: Receipt): string {
 
 export function isPendingReceipt(receipt: Receipt): boolean {
   return receipt.store?.startsWith('⏳ ') || false;
-}
-
-export function getReceiptHkdAmount(r: Receipt, state: AppState): number {
-  // Normalize case once: stored 'hkd'/'jpy' must not miss the identity/branch checks.
-  const cur = String(r.currency || 'JPY').toUpperCase();
-  const total = Number(r.total) || 0;
-  if (!Number.isFinite(total) || total === 0) return 0;
-  if (cur === 'HKD') {
-    return Number(r.total) || 0;
-  }
-
-  // 鎖定匯率：用户手動釘死嘅匯率永遠優先，唔做自我修復、唔用而家嘅匯率覆蓋。
-  const pinnedRate = r.exchangeRatePinned ? Number(r.exchangeRate) : 0;
-  if (pinnedRate > 0 && Number.isFinite(pinnedRate)) {
-    return receiptHkd(total, pinnedRate, r.hkdAmount);
-  }
-
-  const storedRate = Number(r.exchangeRate);
-  const hasStoredRate = Number.isFinite(storedRate) && storedRate > 0;
-  const storedHkd = typeof r.hkdAmount === 'number' && Number.isFinite(r.hkdAmount) ? r.hkdAmount : 0;
-
-  // 自我修復只信「行內數據」：退款亦保留原有負數 HKD 快照，只拿行內
-  // 自帶匯率 (r.exchangeRate) 校驗，偏差 >10% 先重算。唔好單憑今日市場匯率覆寫歷史
-  // 金額 —— 市場波動唔等於舊數據被污染。
-  if (storedHkd !== 0 && Math.sign(storedHkd) === Math.sign(total)) {
-    if (!hasStoredRate) return storedHkd;
-    const rate = storedRate;
-    const ratio = (Number(r.total) || 0) / storedHkd;
-    const percentDiff = Math.abs(ratio - rate) / rate;
-    return percentDiff < 0.10 ? storedHkd : receiptHkd(total, rate, storedHkd);
-  }
-
-  const rate = hasStoredRate ? storedRate : perHkdForCurrency(state, cur);
-  return receiptHkd(total, rate);
-}
-
-export function getReceiptTripAmount(r: Receipt, state: AppState, resolvedTripCurrency: string): number {
-  const cur = String(r.currency || 'JPY').toUpperCase();
-  const target = String(resolvedTripCurrency || 'JPY').toUpperCase();
-  if (cur === target) {
-    return Number(r.total) || 0;
-  }
-  const hkdAmt = getReceiptHkdAmount(r, state);
-  return target === 'HKD' ? hkdAmt : receiptForeign(hkdAmt, perHkdForCurrency(state, target));
 }
 
 export function getResolvedTripCurrency(state: AppState, trip: any): string {

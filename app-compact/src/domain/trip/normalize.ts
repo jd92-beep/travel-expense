@@ -1,6 +1,7 @@
+import { peopleForSwitch } from '../../../../contracts/ledger-people';
+import { receiptSnapshot } from '../../../../contracts/ledger-currency';
 import { packingSuggestions, dayQuestions } from '../../lib/journeyActivities';
 import { APP_SCHEMA_VERSION, DEFAULT_STATE, ITINERARY, normalizeThemePreference } from '../../lib/constants';
-import { perHkdForCurrency, receiptHkd } from '../../lib/currency';
 import type { AppState, CategoryId, ItineraryDay, ItinerarySpot, Receipt, TripIntelligence, TripProfile } from '../../lib/types';
 import { normalizeTripIntelligence, normalizeZone, timezoneForDestination } from './context';
 import { coordinateNumber, countryHintFor, geoDistanceKm, resolveGeoCoordinate, resolveCategory } from '../../lib/geo';
@@ -273,21 +274,6 @@ export function activeTrip(state: AppState): TripProfile {
 export function switchTrip(state: AppState, tripId: string): Partial<AppState> | null {
   const target = state.trips?.find((t) => t.id === tripId && !t.archived);
   if (!target) return null;
-  // Snapshot the outgoing active trip's people into the map so a later switch-back restores them.
-  const prevTripId = state.activeTripId;
-  const nextPeopleByTripId = { ...(state.peopleByTripId || {}) };
-  const nextShareByTripId = { ...(state.shareRatiosByTripId || {}) };
-  if (prevTripId && prevTripId !== tripId && state.persons?.length) {
-    nextPeopleByTripId[prevTripId] = state.persons;
-    if (state.shareRatios) nextShareByTripId[prevTripId] = state.shareRatios;
-  }
-  // First visit to a never-snapshotted trip should not inherit the previous trip's companions.
-  const targetPeople = nextPeopleByTripId[tripId];
-  const targetShares = nextShareByTripId[tripId];
-  const hasAnySnapshot = Object.keys(nextPeopleByTripId).length > 0;
-  const fallbackPersons = hasAnySnapshot
-    ? [{ id: 'p_boss', name: 'User 1', emoji: '👦', color: '#CC2929' }]
-    : state.persons;
   return {
     activeTripId: tripId,
     trips: (state.trips || []).map((item) => ({ ...item, active: item.id === tripId && !item.archived })),
@@ -297,10 +283,7 @@ export function switchTrip(state: AppState, tripId: string): Partial<AppState> |
     tripCurrency: target.currencies?.find((c) => c !== 'HKD') || state.tripCurrency,
     customItinerary: target.itinerary || [],
     tripDateRange: { start: target.startDate, end: target.endDate },
-    persons: targetPeople?.length ? targetPeople : fallbackPersons,
-    shareRatios: targetShares || (hasAnySnapshot ? {} : state.shareRatios),
-    peopleByTripId: nextPeopleByTripId,
-    shareRatiosByTripId: nextShareByTripId,
+    ...peopleForSwitch(state, tripId),
   };
 }
 
@@ -372,20 +355,6 @@ export function stampReceiptForTrip(state: AppState, receipt: Receipt, options: 
   const day = trip.itinerary?.find((item) => item.date === receipt.date);
   const region = receipt.regionSnapshot || receipt.region || day?.region || '';
   const currency = receipt.currency || receipt.originalCurrency || day?.currency || state.tripCurrency || 'JPY';
-  const total = Number(receipt.total) || 0;
-  const storedRate = Number(receipt.exchangeRate);
-  const storedHkd = Number(receipt.hkdAmount);
-  // A legacy row can contain both amounts without its original rate. Derive that rate
-  // from the row so changing the trip rate cannot rewrite a purchase or a refund on reload.
-  const impliedRate = total / storedHkd;
-  const hasSnapshot = Number.isFinite(impliedRate) && impliedRate > 0;
-  const isHkd = currency.toUpperCase() === 'HKD';
-  const rate = isHkd ? 1
-    : Number.isFinite(storedRate) && storedRate > 0 ? storedRate
-      : hasSnapshot ? impliedRate : perHkdForCurrency(state, currency);
-  const hkdAmount = isHkd ? total : hasSnapshot && !receipt.exchangeRatePinned
-    ? storedHkd
-    : receiptHkd(total, rate, storedHkd);
 
   return {
     ...receipt,
@@ -402,8 +371,7 @@ export function stampReceiptForTrip(state: AppState, receipt: Receipt, options: 
     currency,
     originalCurrency: receipt.originalCurrency || currency,
     originalAmount: Number(receipt.originalAmount ?? receipt.total) || 0,
-    exchangeRate: rate,
-    hkdAmount,
+    ...receiptSnapshot(state, receipt, currency),
     regionSnapshot: region,
     mapUrl: receipt.mapUrl || '',
     updatedAt: options.preserveUpdatedAt ? receipt.updatedAt : Date.now(),

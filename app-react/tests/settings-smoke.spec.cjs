@@ -1,6 +1,5 @@
 const { test, expect } = require('@playwright/test');
 const fs = require('node:fs');
-const path = require('node:path');
 
 const APP_ORIGIN = (process.env.REACT_TEST_ORIGIN || 'http://localhost:8902').replace(/\/+$/, '');
 const APP_URL = `${APP_ORIGIN}/travel-expense/react/`;
@@ -77,7 +76,7 @@ test('Settings expandable cards, safe broker actions, backup, restore, and trust
     body: 'window.DEV_SECRETS = {};',
   }));
 
-  const restorePath = path.join('/tmp', 'travel-expense-m10-restore.json');
+  const restorePath = test.info().outputPath('travel-expense-m10-restore.json');
   fs.writeFileSync(restorePath, JSON.stringify({
     tripName: 'M10 Restored',
     credentialBrokerUrl: 'https://evil.example/broker',
@@ -340,7 +339,15 @@ test('Settings expandable cards, safe broker actions, backup, restore, and trust
   expect(backupText).not.toContain('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
 
   await page.locator('#settings-data-panel input[type="file"]').setInputFiles(restorePath);
-  await expect(page.getByText(/已匯入 backup/)).toBeVisible();
+  const preview = page.getByLabel('還原預覽');
+  await expect(preview).toBeVisible();
+  await expect(preview).toContainText(backupJson.trips[0].name);
+  await preview.getByRole('button', { name: /取消匯入/ }).click();
+  await expect(preview).toBeHidden();
+  expect(await page.evaluate(() => localStorage.getItem('boss-japan-tracker'))).not.toContain('M10 Restore Cafe');
+  await page.locator('#settings-data-panel input[type="file"]').setInputFiles(restorePath);
+  await preview.getByRole('button', { name: /匯入為新旅程|加入目前旅程/ }).click();
+  await expect(page.getByText(/已匯入備份/)).toBeVisible();
   const storageAfterRestore = await page.evaluate(() => JSON.stringify(localStorage));
   expect(storageAfterRestore).not.toContain('evil.example');
   expect(storageAfterRestore).not.toContain('restore-session-should-not-survive');
@@ -358,11 +365,16 @@ test('Settings expandable cards, safe broker actions, backup, restore, and trust
   expect(storageAfterRestore).not.toContain('foreign_restore_trip');
   const restoredReceipt = await page.evaluate(() => {
     const state = JSON.parse(localStorage.getItem('boss-japan-tracker') || '{}');
-    return (state.receipts || []).find((receipt) => receipt.id === 'm10_restore_receipt');
+    return (state.receipts || []).find((receipt) => receipt.store === 'M10 Restore Cafe');
   });
   expect(restoredReceipt.tripId).toBe('trip_export');
   expect(restoredReceipt.tripVersion).not.toBe(99);
   expect(restoredReceipt.tripDayId).not.toBe('foreign_day');
+  expect(restoredReceipt.sourceId).toMatch(/^restore_/);
+  expect(restoredReceipt.id).toBe(restoredReceipt.sourceId);
+  expect(storageAfterRestore).not.toContain('m10_restore_receipt');
+  expect(storageAfterRestore).toContain('M10 Other Trip Cafe');
+  expect(storageAfterRestore).toContain('export_receipt');
 
   await setAccordion(page, 'Email');
   await page.getByRole('button', { name: /Pull pending email/ }).click();
@@ -653,3 +665,5 @@ test('Cold open does not replay exhausted writes or version conflicts, and keeps
     })).toEqual([false, ['conflict','error',1], ['exhausted','error',3], ['transient','queued',1], ['denied','failed',1]]);
   }
 });
+
+require('../../scripts/portable-smoke.cjs').restoreScenario(test, expect, APP_URL + '#settings', setAccordion);

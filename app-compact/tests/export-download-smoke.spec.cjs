@@ -107,12 +107,18 @@ test('data-only ZIP contains organized current-trip files, no image requests, an
   await expect(page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).resolves.toBe(true);
   await panel.screenshot({ path: testInfo.outputPath('export-mobile.png') });
   await page.locator('input[type=file][accept="application/json,.json"]').setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup)) });
-  await page.getByLabel('Backup restore preview').getByRole('button', { name: /Apply backup/ }).click();
+  await page.getByLabel('還原預覽').getByRole('button', { name: /匯入為新旅程|加入目前旅程/ }).click();
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('boss-japan-tracker')).activeTripId)).toMatch(/^trip_restore_/);
   const restored = await page.evaluate(() => JSON.parse(localStorage.getItem('boss-japan-tracker')));
-  expect(restored.receipts).toHaveLength(7);
-  expect(restored.receipts.find((r) => r.id === 'r1').lineItems[0].desc).toBe('咖啡');
-  expect(restored.receipts.find((r) => r.id === 'r6')).toMatchObject({ total: -200, originalAmount: -200, hkdAmount: -10 });
-  expect(restored.receipts.every((r) => !r.photoUrl && !r.photoThumb && !r.supabaseId)).toBe(true);
+  const copy = restored.receipts.filter(r => r.tripId === restored.activeTripId);
+  expect(restored.trips).toHaveLength(3);
+  expect(restored.receipts.filter(r => r.tripId === 'trip_export_zip')).toHaveLength(7);
+  expect(restored.receipts.some(r => r.tripId === 'trip_foreign')).toBe(true);
+  expect(copy).toHaveLength(7);
+  expect(copy.find(r => r.lineItems?.length).lineItems[0].desc).toBe('咖啡');
+  expect(copy.find(r => r.total === -200)).toMatchObject({ originalAmount: -200, hkdAmount: -10 });
+  expect(copy.every(r => !r.photoUrl && !r.photoThumb && !r.supabaseId && r.sourceId.startsWith('restore_'))).toBe(true);
+  expect(new Set(restored.receipts.map(r => r.id)).size).toBe(restored.receipts.length);
 });
 
 test('ZIP downloads actual receipt bytes, marks thumbnail/missing/invalid images, and report links work offline', async ({ page }, testInfo) => {

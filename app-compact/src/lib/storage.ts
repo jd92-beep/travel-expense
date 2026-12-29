@@ -1,3 +1,4 @@
+import { portableLedger } from '../../../contracts/portable-ledger';
 import { ALLOWED_CREDENTIAL_BROKER_URLS, DEFAULT_CREDENTIAL_BROKER_URL, DEFAULT_NOTION_DB, DEFAULT_STATE, STORAGE_KEY, normalizeAiModelSettings } from './constants';
 import { restoreJournal } from './changeJournal';
 import { migrateAppState } from '../domain/trip/normalize';
@@ -143,65 +144,7 @@ export function clearStoredState(scope?: string): void {
 }
 
 export function stripPortableBackupState(state: AppState): Partial<AppState> {
-  const {
-    notionDb: _notionDb,
-    personalNotionConnected: _personalNotionConnected,
-    syncQueue: _syncQueue,
-    notionDeletedIds: _notionDeletedIds,
-    notionDeletedSourceIds: _notionDeletedSourceIds,
-    receiptTombstones: _receiptTombstones,
-    deletedTripIds: _deletedTripIds,
-    lastSyncedAt: _lastSyncedAt,
-    globalSyncStatus: _globalSyncStatus,
-    syncError: _syncError,
-    settingsPulledAt: _settingsPulledAt,
-    receipts: _receipts,
-    trips: _trips,
-    peopleByTripId: _peopleByTripId,
-    shareRatiosByTripId: _shareRatiosByTripId,
-    exchangeLotsByTripId: _exchangeLotsByTripId,
-    ...safeState
-  } = stripSensitiveState(state);
-
-  const receipts = (state.receipts || []).map((receipt) => {
-    const {
-      supabaseId: _supabaseId,
-      notionPageId: _notionPageId,
-      notionFileUploadId: _notionFileUploadId,
-      _photoSyncedToNotion,
-      _photoBodyBlockAdded,
-      _photoSyncedToSupabase,
-      _photoSyncAttempts,
-      supabasePhotoPath,
-      sourceId: _sourceId,
-      syncStatus: _syncStatus,
-      photoUrl: _photoUrl,
-      ownerId: _ownerId,
-      createdByLabel: _createdByLabel,
-      ...localReceipt
-    } = receipt;
-    return localReceipt;
-  });
-
-  const trips = (state.trips || []).map((trip) => {
-    const {
-      supabaseId: _supabaseId,
-      notionPageId: _notionPageId,
-      notionDb: _notionDb,
-      sourceId: _sourceId,
-      sharing: _sharing,
-      ...localTrip
-    } = trip;
-    return localTrip;
-  });
-
-  return {
-    ...safeState,
-    receipts,
-    trips,
-    peopleByTripId: Object.fromEntries(Object.entries(state.peopleByTripId || {}).filter(([id]) => trips.some((trip) => trip.id === id))),
-    shareRatiosByTripId: Object.fromEntries(Object.entries(state.shareRatiosByTripId || {}).filter(([id]) => trips.some((trip) => trip.id === id))),
-  };
+  return portableLedger(state) as Partial<AppState>;
 }
 
 export function loadCredentials(): AppCredentials {

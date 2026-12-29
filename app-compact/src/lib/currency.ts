@@ -1,4 +1,5 @@
-import { calculatorResult } from './calculator';
+import { FALLBACK_PER_HKD, perHkdForCurrency } from '../../../contracts/ledger-currency';
+export { FALLBACK_PER_HKD, perHkdForCurrency, receiptForeign, receiptHkd } from '../../../contracts/ledger-currency';
 import type { AppState, ExchangeRateEntry } from './types';
 
 export const SUPPORTED_CURRENCIES = [
@@ -8,44 +9,6 @@ export const SUPPORTED_CURRENCIES = [
 ] as const;
 
 export type CurrencyCode = typeof SUPPORTED_CURRENCIES[number];
-
-export const FALLBACK_PER_HKD: Record<string, number> = {
-  HKD: 1,
-  JPY: 20.36,
-  KRW: 175,
-  USD: 0.128,
-  TWD: 4,
-  CNY: 0.92,
-  EUR: 0.118,
-  GBP: 0.1,
-  AUD: 0.195,
-  SGD: 0.173,
-  THB: 4.7,
-  MYR: 0.6,
-  VND: 3250,
-  CAD: 0.175,
-  NZD: 0.21,
-  CHF: 0.114,
-  PHP: 7.2,
-  // --- Phase 1 expansion: coarse offline fallbacks only (units of currency per 1 HKD).
-  // Live fetch (open.er-api, ~160 codes) always overrides these when available — these
-  // exist purely so the app never silently treats these currencies as 1:1 HKD offline.
-  CZK: 2.9,
-  DKK: 0.87,
-  NOK: 1.35,
-  SEK: 1.32,
-  PLN: 0.5,
-  HUF: 45,
-  RON: 0.58,
-  TRY: 5.2,
-  ISK: 17.5,
-  AED: 0.47,
-  SAR: 0.48,
-  ILS: 0.43,
-  INR: 11,
-  IDR: 2050,
-  EGP: 6.3,
-};
 
 // Dev-only self-check: every SUPPORTED_CURRENCIES code must have a FALLBACK_PER_HKD entry,
 // otherwise offline conversion silently treats it as 1:1 HKD (the exact bug this Phase 1
@@ -110,20 +73,6 @@ const MAX_PUBLICATION_AGE = 3 * 24 * MAX_AGE;
 const REQUEST_TIMEOUT = 8_000;
 let pendingSnapshot: Promise<CurrencySnapshot> | undefined;
 
-function jpyPerHkd(state: AppState): number {
-  const rate = Number(state.rate);
-  return Number.isFinite(rate) && rate > 0 ? rate : 20.36;
-}
-
-export function perHkdForCurrency(state: AppState, currency = 'JPY'): number {
-  const code = String(currency || 'JPY').toUpperCase();
-  if (code === 'HKD') return 1;
-  const explicit = Number(state.rateTable?.[code]?.perHkd);
-  if (Number.isFinite(explicit) && explicit > 0) return explicit;
-  if (code === 'JPY') return jpyPerHkd(state);
-  return FALLBACK_PER_HKD[code] || 1;
-}
-
 export function amountToHkd(amount: number, currency: string, state: AppState): number {
   const code = String(currency || 'JPY').toUpperCase();
   const value = Number(amount) || 0;
@@ -136,24 +85,6 @@ export function hkdToCurrency(amountHkd: number, currency: string, state: AppSta
   const value = Number(amountHkd) || 0;
   if (code === 'HKD') return value;
   return value * perHkdForCurrency(state, code);
-}
-
-// Use the keypad's exact decimal arithmetic even on half-cent boundaries. Tiny rates
-// can stringify in exponential notation, which the keypad intentionally rejects.
-function decimalOperand(value: number) {
-  const text = String(value);
-  return text.includes('e') ? value.toLocaleString('en-US', { useGrouping: false, maximumSignificantDigits: 21 }) : text;
-}
-
-export function receiptHkd(amount: number, perHkd: number, storedHkd?: number): number {
-  // Historical snapshots were rounded to whole HKD. Keep those values on reload;
-  // only a new amount/rate, a missing snapshot or a stale pin needs recalculation.
-  if (storedHkd && storedHkd === Math.round(amount / perHkd)) return storedHkd;
-  return Number(calculatorResult(`${decimalOperand(amount)}÷${decimalOperand(perHkd)}`, 2) ?? NaN);
-}
-
-export function receiptForeign(hkdAmount: number, perHkd: number): number {
-  return Number(calculatorResult(`${decimalOperand(hkdAmount)}×${decimalOperand(perHkd)}`, 2) ?? NaN);
 }
 
 export function rateTableFromSnapshot(snapshot: CurrencySnapshot): Record<string, ExchangeRateEntry> {

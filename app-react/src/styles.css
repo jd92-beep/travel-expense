@@ -4132,3 +4132,57 @@ input:checked + .washi-slider:before {
     justify-content: center;
   }
 }
+
+.settings-screen .settings-restore-preview {
+  background: var(--card-bg, #f5f9ff);
+  border: 1px solid rgba(42, 84, 116, .26);
+  border-radius: 16px;
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  overflow-wrap: anywhere;
+}
+.settings-restore-preview-head, .settings-restore-preview-warnings {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: .875rem;
+  font-weight: 700;
+}
+.settings-restore-preview-warnings { justify-content: flex-start; font-size: .8rem; }
+.settings-restore-preview-head span, .settings-restore-preview-warnings span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.settings-restore-preview-grid { display: grid; gap: 6px; }
+.settings-restore-preview-grid span { display: grid; grid-template-columns: 4em minmax(0, 1fr); align-items: baseline; }
+.settings-restore-preview-grid small { font-size: .875rem; }
+
+.settings-screen .settings-restore-preview { scroll-margin-block: 90px 120px; }
+.settings-screen .restore-explanation {
+  line-height: 1.6;
+  font-size: .9rem;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.settings-screen .restore-explanation strong { display: block; margin-top: 4px; }
+.settings-screen .settings-restore-preview .action-row button { min-height: 44px; white-space: normal; }
+@media (max-width: 430px) {
+  .settings-screen .settings-restore-preview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .settings-screen .settings-restore-preview-grid span:first-child { grid-column: 1 / -1; }
+  .settings-screen .settings-restore-preview-grid span { grid-template-columns: minmax(0,1fr); }
+  .settings-screen .settings-restore-preview .action-row button { flex: 1 0 100%; }
+}
+.settings-screen .settings-restore-preview-warnings span {
+  border-radius: 8px;
+  padding: 6px 8px;
+  line-height: 1.5;
+  font-size: .8rem;
+  color: #275643;
+  background: #edf7ef;
+}
+.settings-screen .settings-restore-preview-warnings span.restore-attention { background: #fff1d2; color: #733e04; }
+.settings-screen .settings-restore-preview-warnings svg { flex-shrink: 0; }

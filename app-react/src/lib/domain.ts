@@ -1,3 +1,5 @@
+import { getReceiptHkdAmount, getReceiptTripAmount } from '../../../contracts/ledger-currency';
+export { getReceiptHkdAmount, getReceiptTripAmount } from '../../../contracts/ledger-currency';
 import { CATEGORIES, ITINERARY, PAYMENTS } from './constants';
 import { activeTrip, normalizeItinerary, normalizeZone, scopedReceiptsForTrip } from '../domain/trip/normalize';
 import { canonicalizeItineraryRange, isNagoyaCanonicalRange } from '../domain/trip/itineraryContract';
@@ -182,51 +184,6 @@ export function getResolvedTripCurrency(state: AppState, trip: any): string {
   const intelligentCurrency = String(trip.intelligence?.primaryCurrency || '').toUpperCase();
   if (intelligentCurrency && intelligentCurrency !== 'HKD') return intelligentCurrency;
   return state.tripCurrency || 'JPY';
-}
-
-export function getReceiptHkdAmount(r: Receipt, state: AppState): number {
-  const cur = r.currency || 'JPY';
-  if (cur === 'HKD') {
-    return Number(r.total) || 0;
-  }
-  const rate = Math.max(
-    0.1,
-    Number(r.exchangeRate) ||
-    Number(state.rateTable?.[cur]?.perHkd) ||
-    (cur === 'JPY' ? Number(state.rate) : undefined) ||
-    20.36
-  );
-
-  // Self-Healing validation: check if hkdAmount is clean
-  let isHkdAmountValid = false;
-  if (typeof r.hkdAmount === 'number' && r.hkdAmount > 0) {
-    const ratio = (Number(r.total) || 0) / r.hkdAmount;
-    const percentDiff = Math.abs(ratio - rate) / rate;
-    if (percentDiff < 0.4) {
-      isHkdAmountValid = true;
-    }
-  }
-
-  if (isHkdAmountValid && typeof r.hkdAmount === 'number') {
-    return r.hkdAmount;
-  }
-
-  return Math.round((Number(r.total) || 0) / rate);
-}
-
-export function getReceiptTripAmount(r: Receipt, state: AppState, resolvedTripCurrency: string): number {
-  const cur = r.currency || 'JPY';
-  if (cur === resolvedTripCurrency) {
-    return Number(r.total) || 0;
-  }
-  const hkdAmt = getReceiptHkdAmount(r, state);
-  const activeRate = Math.max(
-    0.1,
-    Number(state.rateTable?.[resolvedTripCurrency]?.perHkd) ||
-    (resolvedTripCurrency === 'JPY' ? Number(state.rate) : undefined) ||
-    20.36
-  );
-  return Math.round(hkdAmt * activeRate);
 }
 
 export function receiptRegion(state: AppState, receipt: Receipt): string {
