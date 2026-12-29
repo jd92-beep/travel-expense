@@ -3,7 +3,6 @@ import { ChevronDown, RefreshCw, Search, X } from 'lucide-react';
 import { Reveal, Toast } from '../components/ui';
 import { activeTrip, scopedReceiptsForTrip } from '../domain/trip/normalize';
 import { hasCredentialBrokerSession } from '../lib/credentialBroker';
-import { hasDirectNotionToken } from '../lib/notion';
 import { CATEGORIES } from '../lib/constants';
 import type { AppState, CategoryId, Receipt, TripProfile } from '../lib/types';
 import { MagicCard } from '../components/ui/magic-card';
@@ -85,7 +84,7 @@ export function History({
   };
 
   async function handlePull(mode: 'manual' | 'auto' = 'manual') {
-    if (!cloudSyncAvailable && !hasCredentialBrokerSession(state) && !hasDirectNotionToken()) {
+    if (!cloudSyncAvailable && !hasCredentialBrokerSession(state)) {
       if (mode === 'manual') setStatus('未連線：請登入 Supabase 或重新解鎖 Credential Broker。');
       return;
     }
@@ -112,7 +111,7 @@ export function History({
           <div className="absolute inset-0 rounded-[24px] overflow-hidden pointer-events-none z-0">
             <ShineBorder className="opacity-70" shineColor={['#4A90E2', '#D4A843']} borderWidth={2} />
             <div className="absolute inset-0 bg-gradient-to-br from-[#1E4D6B] via-[#4A90E2] to-[#D4A843] opacity-[0.15] mix-blend-multiply" />
-            <div className="absolute inset-0 bg-[url('https://www.transparenttextures.com/patterns/cubes.png')] opacity-10" />
+            <div aria-hidden="true" style={{ backgroundImage: 'var(--canva-ledger-pattern)' }} className="absolute inset-0 pointer-events-none opacity-10" />
           </div>
           <div className="history-command-row relative z-10 flex flex-row justify-between items-center gap-2 p-4 sm:p-5 h-full w-full">
             <div className="relative min-w-0 flex-1">

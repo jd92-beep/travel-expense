@@ -291,7 +291,7 @@ export function applyItineraryEdit(state: AppState, nextItinerary: ItineraryDay[
       ...(state.syncQueue || []),
       stamp('trip', trip.id, { sourceId: nextTrip.sourceId || `trip_${trip.id}`, updatedAt: now }),
       stamp('settings', 'app-settings', { updatedAt: now }),
-    ].slice(-500),
+    ],
   };
 }
 

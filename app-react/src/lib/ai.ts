@@ -2,12 +2,9 @@ import type { TravelTask } from './credentialBroker';
 import { activeTrip, normalizeItinerary, normalizeTripIntelligence, tripFromLegacyState } from '../domain/trip/normalize';
 import { resolveTripContext, tripIntelligencePromptContract } from '../domain/trip/context';
 import { brokerAiJson } from './credentialBroker';
-import { DEFAULT_GOOGLE_BACKUP_MODEL, DEFAULT_TRIP_UPDATE_MODEL_ID, AI_MODELS } from './constants';
+import { DEFAULT_GOOGLE_BACKUP_MODEL, DEFAULT_TRIP_UPDATE_MODEL_ID, DEFAULT_SCAN_VOICE_MODEL_ID, AI_MODELS } from './constants';
 import type { AppState, CategoryId, ItineraryDay, PaymentId, Receipt, TripDraft, TripExtractionReport, TripIntelligence, TripProfile } from './types';
 import { compressPhoto, prepareForOCR } from './domain';
-
-const KIMI_API_MODEL = 'kimi-code';
-const KIMI_NON_THINKING = { type: 'disabled' } as const;
 
 function slug(value: string): string {
   return String(value || '')
@@ -122,23 +119,10 @@ interface ModelAttempt {
   label: string;
 }
 
-const TRIP_PRIMARY_TIMEOUT_MS = 15_000;
-const TRIP_FALLBACK_TIMEOUT_MS = 12_000;
-const TRIP_NO_LOCAL_TIMEOUT_MS = 30_000;
-const TRIP_FAST_LOCAL_DEADLINE_MS = 25_000;
-
-function sameModelAttempt(a: ModelAttempt, b: ModelAttempt): boolean {
-  return a.provider === b.provider && (a.model || '') === (b.model || '');
-}
-
-function isQuotaOrRateLimitError(error: unknown): boolean {
+export function isQuotaOrRateLimitError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error || '');
-  return /(?:\b429\b|quota|daily limit|rate limit|too many requests|用量|配額|限額)/i.test(message);
-}
-
-function isBrokerRouteUnavailable(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error || '');
-  return /(?:\b404\b|not found|route|endpoint|Network error)/i.test(message);
+  return (error as { status?: number } | null)?.status === 429
+    || /(?:\b429\b|quota|daily[ _-]?limit|rate[ _-]?limit|too many requests|用量|配額|限額)/i.test(message);
 }
 
 function hasUsefulTripItinerary(draft: TripDraft): boolean {
@@ -150,14 +134,6 @@ function configuredTripAttemptTimeoutMs(): number | null {
   const source = globalThis as typeof globalThis & { __TRAVEL_TRIP_ATTEMPT_TIMEOUT_MS?: unknown };
   const value = Number(source.__TRAVEL_TRIP_ATTEMPT_TIMEOUT_MS);
   return Number.isFinite(value) && value > 0 ? Math.max(100, Math.min(60_000, value)) : null;
-}
-
-function tripAttemptTimeoutMs(attempt: ModelAttempt, index: number, hasLocalDraft: boolean): number {
-  const override = configuredTripAttemptTimeoutMs();
-  if (override) return override;
-  if (!hasLocalDraft) return TRIP_NO_LOCAL_TIMEOUT_MS;
-  if (index === 0) return attempt.provider === 'mimo' ? 7_000 : TRIP_PRIMARY_TIMEOUT_MS;
-  return TRIP_FALLBACK_TIMEOUT_MS;
 }
 
 async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
@@ -400,16 +376,6 @@ function stringifyOrganizedItinerary(value: unknown, fallbackTrip?: Pick<TripPro
   return lines.join('\n').slice(0, 12000);
 }
 
-function organizedItineraryFromModel(value: unknown, fallbackTrip?: Pick<TripProfile, 'name' | 'itinerary'>): string {
-  const record = value && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : {};
-  return stringifyOrganizedItinerary(
-    record.organizedItinerary || record.canonicalItinerary || record.canonicalTrip || record.organizedTrip || value,
-    fallbackTrip,
-  );
-}
-
 function localTripDraftFromParagraph(paragraph: string, state: AppState, warnings: string[] = []): TripDraft | null {
   const text = normalizeTripInputText(paragraph);
   if (!text) return null;
@@ -558,114 +524,28 @@ function buildTripExtractionReport(raw: unknown, trip: TripProfile): TripExtract
   };
 }
 
-function selectedModelAttempt(chosenModelId: string): ModelAttempt | null {
-  if (!chosenModelId) return null;
-  const parts = chosenModelId.split('/');
-  if (parts.length === 2) {
-    const provider = parts[0] as 'kimi' | 'google' | 'mimo' | 'volcano';
-    return {
-      provider,
-      model: parts[1],
-      label: `${provider === 'kimi' ? 'Kimi' : provider === 'mimo' ? 'Mimo' : provider === 'volcano' ? 'Volcano' : 'Google'} (${parts[1]}) [Selected]`,
-    };
-  }
-  if (/kimi/i.test(chosenModelId)) {
-    return { provider: 'kimi', model: chosenModelId, label: `Kimi (${chosenModelId}) [Selected]` };
-  }
-  if (/mimo/i.test(chosenModelId)) {
-    return { provider: 'mimo', model: chosenModelId, label: `Mimo (${chosenModelId}) [Selected]` };
-  }
-  if (/volcano|doubao|minimax/i.test(chosenModelId)) {
-    return { provider: 'volcano', model: chosenModelId, label: `Volcano (${chosenModelId}) [Selected]` };
-  }
-  return { provider: 'google', model: chosenModelId, label: `Google (${chosenModelId}) [Selected]` };
-}
-
-function modelAttemptsForKind(state: AppState, kind: 'scan' | 'voice' | 'email' | 'trip'): ModelAttempt[] {
-  const chosenModelId = kind === 'scan'
-    ? state.scanModel || ''
-    : kind === 'voice'
-      ? state.voiceModel || ''
-      : kind === 'email'
-        ? state.emailModel || ''
-        : state.tripUpdateModel || 'mimo/mimo-v2.5-pro';
-  const preferredAttempt = selectedModelAttempt(chosenModelId);
-  // Contract default: email/trip → Mimo v2.5 Pro, scan/voice → Google Gemma 4 31B.
-  // Used as first fallback when user selects a different model.
-  const contractDefault: ModelAttempt = kind === 'email' || kind === 'trip'
-    ? { provider: 'mimo', model: 'mimo-v2.5-pro', label: 'Mimo v2.5 Pro (Contract Default)' }
-    : { provider: 'google', model: DEFAULT_GOOGLE_BACKUP_MODEL, label: 'Google Gemma 4 31B (Contract Default)' };
-  // User's selection is the true primary; falls back to contract default if empty.
-  const primary: ModelAttempt = preferredAttempt || contractDefault;
-  const attempts: ModelAttempt[] = [primary];
-  // Insert contract default as first fallback if user chose something different
-  if (!sameModelAttempt(primary, contractDefault)) {
-    attempts.push(contractDefault);
-  }
-
-  let baseAttempts: ModelAttempt[] = [];
-  if (kind === 'trip') {
-    baseAttempts = [
-      { provider: 'kimi', model: 'kimi-code', label: 'Kimi kimi-code (1st Fallback)' },
-      { provider: 'google', model: 'gemma-4-31b-it', label: 'Google Gemma 4 31B (2nd Fallback)' },
-      { provider: 'google', model: 'gemma-4-26b', label: 'Google Gemma 4 26B (3rd Fallback)' },
-    ];
-    for (const modelInfo of AI_MODELS) {
-      const attempt = selectedModelAttempt(modelInfo.id);
-      if (attempt) {
-        baseAttempts.push(attempt);
-      }
-    }
-  } else if (kind === 'email') {
-    baseAttempts = [
-      { provider: 'mimo', model: 'mimo-v2.5', label: 'Mimo v2.5 (1st Fallback)' },
-      { provider: 'kimi', model: KIMI_API_MODEL, label: 'Kimi kimi-code (2nd Fallback)' },
-      { provider: 'google', model: DEFAULT_GOOGLE_BACKUP_MODEL, label: 'Google Gemma 4 31B (3rd Fallback)' },
-      { provider: 'google', model: 'gemini-3.1-flash-lite', label: 'Google Gemini 3.1 Flash Lite (4th Fallback)' },
-    ];
-  } else {
-    // scan/voice
-    baseAttempts = [
-      { provider: 'mimo', model: 'mimo-v2.5', label: 'Mimo v2.5 (1st Fallback)' },
-      { provider: 'google', model: DEFAULT_GOOGLE_BACKUP_MODEL, label: 'Google Gemma 4 31B (2nd Fallback)' },
-      { provider: 'kimi', model: KIMI_API_MODEL, label: 'Kimi kimi-code (3rd Fallback)' },
-      { provider: 'google', model: 'gemma-4-26b', label: 'Google Gemma 4 26B (4th Fallback)' },
-    ];
-  }
-
-  for (const base of baseAttempts) {
-    if (!attempts.some((attempt) => sameModelAttempt(base, attempt))) attempts.push(base);
-  }
-  return attempts;
-}
-
-async function callModelAttemptJson(state: AppState, attempt: ModelAttempt, input: TravelTask, kind: 'scan' | 'voice' | 'email' | 'trip', image?: {base64:string;mime:string}) {
-  return brokerAiJson(state,attempt.provider,input,kind,image,attempt.model);
+function selectedModel(state: AppState, kind: 'scan' | 'voice' | 'email' | 'trip'): ModelAttempt {
+  const chosen = {
+    scan: state.scanModel || DEFAULT_SCAN_VOICE_MODEL_ID,
+    voice: state.voiceModel || DEFAULT_SCAN_VOICE_MODEL_ID,
+    email: state.emailModel || DEFAULT_TRIP_UPDATE_MODEL_ID,
+    trip: state.tripUpdateModel || DEFAULT_TRIP_UPDATE_MODEL_ID,
+  }[kind];
+  const known = AI_MODELS.find(entry => entry.id === chosen);
+  if (!known) throw new Error('已選模型不受支援，請到設定重新選擇。');
+  const [provider, model] = known.id.split('/');
+  return { provider: provider as ModelAttempt['provider'], model, label: known.name };
 }
 
 async function callPreferredJson(
   state: AppState,
   prompt: TravelTask,
   kind: 'scan' | 'voice' | 'email' | 'trip',
-  image?: { base64: string; mime: string }
+  image?: { base64: string; mime: string },
 ) {
-  const attempts = modelAttemptsForKind(state, kind);
-  let last: unknown;
-  for (const attempt of attempts) {
-    try {
-      console.log(`[AI Routing] 正在嘗試調用: ${attempt.label}...`);
-      return await callModelAttemptJson(state, attempt, prompt, kind, image);
-    } catch (error) {
-      console.warn(`[AI Routing] ${attempt.label} 嘗試失敗:`, error);
-      last = error;
-      if (isQuotaOrRateLimitError(error)) {
-        throw error instanceof Error ? error : new Error(String(error));
-      }
-    }
-  }
-  throw last instanceof Error ? last : new Error(String(last));
+  const attempt = selectedModel(state, kind);
+  return brokerAiJson(state, attempt.provider, prompt, kind, image, attempt.model);
 }
-
 
 export async function testKimiConnection(state: AppState): Promise<string> {
   await brokerAiJson(state,'kimi',{task:'test'},'test',undefined,'kimi-code');
@@ -674,6 +554,7 @@ export async function testKimiConnection(state: AppState): Promise<string> {
 
 export async function testGoogleBackupConnection(state: AppState): Promise<string> {
   const requested = String(state.googleBackupModel || DEFAULT_GOOGLE_BACKUP_MODEL).replace(/^models\//, '');
+  if (!AI_MODELS.some(model => model.id === 'google/' + requested)) throw new Error('請選擇受支援嘅 Google 模型。');
   await brokerAiJson(state,'google',{task:'test'},'test',undefined,requested);
   return requested + ' 個人模型連線正常';
 }
@@ -715,6 +596,7 @@ export async function parseTextWithAi(text: string, state: AppState, source: str
   try {
     parsed = await callPreferredJson(state, prompt, source.includes('voice') ? 'voice' : 'email');
   } catch (error) {
+    if (isQuotaOrRateLimitError(error)) throw error;
     return [{
       ...heuristicReceiptFromText(text, state),
       source,
@@ -871,94 +753,32 @@ export async function parseTripParagraph(paragraph: string, state: AppState): Pr
     destinationSummary: current.destinationSummary,
     itinerary: current.itinerary,
   };
-  const organizePrompt: TravelTask = {task:'organize',source:paragraph,trip:currentTrip,intent:'full'};
-  const startedAt = Date.now();
   const fastLocalDraft = localTripDraftFromParagraph(paragraph, state);
-  const hasFastLocalDraft = !!fastLocalDraft && hasUsefulTripItinerary(fastLocalDraft);
-  const localDraftWithWarnings = (extraWarnings: string[]): TripDraft | null => {
-    if (!hasFastLocalDraft || !fastLocalDraft) return null;
-    const warnings = [...extraWarnings, ...fastLocalDraft.warnings].filter(Boolean);
-    const extractionReport = fastLocalDraft.extractionReport || buildTripExtractionReport(undefined, fastLocalDraft.trip);
-    return {
-      ...fastLocalDraft,
-      warnings,
-      extractionReport: {
-        ...extractionReport,
-        warnings: [...(extractionReport.warnings || []), ...extraWarnings].filter(Boolean).slice(0, 20),
-      },
-    };
-  };
   try {
-    const warnings: string[] = [];
-    const attempts = modelAttemptsForKind(state, 'trip');
-    let last: unknown;
-    for (const [index, attempt] of attempts.entries()) {
-      if (hasFastLocalDraft && Date.now() - startedAt > TRIP_FAST_LOCAL_DEADLINE_MS) {
-        warnings.push('AI provider analysis exceeded the fast response window; local itinerary extraction is ready for confirmation.');
-        const draft = localDraftWithWarnings(warnings);
-        if (draft) return draft;
-      }
-      try {
-        const timeoutMs = tripAttemptTimeoutMs(attempt, index, hasFastLocalDraft);
-        const isGoogleModel = attempt.provider === 'google';
-        let organizedItinerary: string;
-        let extractionPrompt: TravelTask;
-
-        if (isGoogleModel) {
-          console.log(`[AI Routing] Google model — using single-stage extraction: ${attempt.label}...`);
-          organizedItinerary = paragraph.slice(0, 28000);
-          extractionPrompt = {task:'extract',source:organizedItinerary,trip:currentTrip,intent:'full'};
-        } else {
-          console.log(`[AI Routing] 正在嘗試行程重整: ${attempt.label}...`);
-          const organizedRaw = await withTimeout(
-            callModelAttemptJson(state, attempt, organizePrompt, 'trip'),
-            timeoutMs,
-            `Trip organize ${attempt.label}`,
-          );
-          organizedItinerary = organizedItineraryFromModel(organizedRaw, fastLocalDraft?.trip);
-          if (!organizedItinerary || organizedItinerary.length < 20) {
-            warnings.push(`${attempt.label} returned no usable organized itinerary.`);
-            console.warn(`[AI Routing] ${attempt.label} returned no usable organized itinerary; trying next trip model.`);
-            continue;
-          }
-          console.log(`[AI Routing] 正在由重整行程抽取 app data: ${attempt.label}...`);
-          extractionPrompt = {task:'extract',source:organizedItinerary,trip:currentTrip,intent:'full'};
-        }
-        const parsed = await withTimeout(
-          callModelAttemptJson(state, attempt, extractionPrompt, 'trip'),
-          timeoutMs,
-          `Trip extract ${attempt.label}`,
-        );
-        const parsedRecord = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-          ? parsed as Record<string, unknown>
-          : {};
-        const draft = normalizeTripDraft({
-          ...parsedRecord,
-          organizedItinerary: parsedRecord.organizedItinerary || organizedItinerary,
-        }, state, organizedItinerary);
-        if (hasUsefulTripItinerary(draft)) {
-          const merged = mergeTripDrafts(draft, fastLocalDraft);
-          return {
-            ...merged,
-            warnings: [...warnings, ...merged.warnings].filter(Boolean),
-          };
-        }
-        warnings.push(`${attempt.label} returned no usable itinerary spots.`);
-        console.warn(`[AI Routing] ${attempt.label} returned no usable itinerary spots; trying next trip model.`);
-      } catch (error) {
-        last = error;
-        warnings.push(error instanceof Error ? error.message : String(error));
-        const routeLabel = isBrokerRouteUnavailable(error) ? 'backend unavailable' : 'attempt failed';
-        console.warn(`[AI Routing] Trip update ${attempt.label} ${routeLabel}, trying next model:`, error);
-      }
-    }
-    const localDraft = localDraftWithWarnings(warnings) || localTripDraftFromParagraph(paragraph, state, warnings);
-    if (localDraft && hasUsefulTripItinerary(localDraft)) return localDraft;
-    throw new Error([...warnings, last instanceof Error ? last.message : '', 'All trip LLM attempts returned no usable itinerary spots.'].filter(Boolean).join(' | '));
+    // One selected provider, one structured extraction. Do not transfer the
+    // traveller's source material to other providers on a failure.
+    const attempt = selectedModel(state, 'trip');
+    const organizedItinerary = paragraph.slice(0, 28_000);
+    const input: TravelTask = { task: 'extract', source: organizedItinerary, trip: currentTrip, intent: 'full' };
+    const parsed = await withTimeout(
+      brokerAiJson(state, attempt.provider, input, 'trip', undefined, attempt.model),
+      configuredTripAttemptTimeoutMs() || (fastLocalDraft ? 15_000 : 30_000),
+      attempt.label,
+    );
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('AI 行程格式無效。');
+    const record = parsed as Record<string, unknown>;
+    const draft = normalizeTripDraft({
+      ...record,
+      organizedItinerary: record.organizedItinerary || organizedItinerary,
+    }, state, organizedItinerary);
+    if (!hasUsefulTripItinerary(draft)) throw new Error('已選模型未能抽取行程地點。');
+    return mergeTripDrafts(draft, fastLocalDraft);
   } catch (error) {
-    const localDraft = localDraftWithWarnings([error instanceof Error ? error.message : String(error)])
-      || localTripDraftFromParagraph(paragraph, state, [error instanceof Error ? error.message : String(error)]);
-    if (localDraft && hasUsefulTripItinerary(localDraft)) return localDraft;
+    if (isQuotaOrRateLimitError(error)) throw error;
+    const message = error instanceof Error ? error.message : String(error);
+    if (fastLocalDraft && hasUsefulTripItinerary(fastLocalDraft)) {
+      return { ...fastLocalDraft, warnings: [message, ...fastLocalDraft.warnings] };
+    }
     const fallback = tripFromLegacyState({
       ...state,
       tripName: current.name,

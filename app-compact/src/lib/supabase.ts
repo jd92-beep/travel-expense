@@ -1,3 +1,5 @@
+import { resolveTripIdentities } from '../../../contracts/trip-identity';
+import { selectAllPaged, selectScopedPages } from '../../../contracts/ledger-pages';
 import { cloudDataOrigin } from '../../../contracts/cloud-data-origin';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createClient, type Session, type SupabaseClient, type User } from '@supabase/supabase-js';
@@ -28,35 +30,6 @@ async function withTimeout<T>(promise: PromiseLike<T>, ms = 30000): Promise<T> {
       timer = setTimeout(() => reject(new Error(`Request timeout after ${ms}ms`)), ms)
     ),
   ]); } finally { clearTimeout(timer); }
-}
-
-// PostgREST/Supabase silently caps unpaginated `select('*')` (default max-rows = 1000).
-// Long-lived accounts would lose rows on pull, so every bulk pull walks pages until exhausted.
-const SUPABASE_PULL_PAGE_SIZE = 1000;
-const SUPABASE_PULL_MAX_ROWS = 20000;
-
-async function selectAllPaged<T>(
-  fetchPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message?: string } | null }>,
-  label: string,
-): Promise<T[]> {
-  const rows: T[] = [];
-  let from = 0;
-  for (;;) {
-    const { data, error } = await withTimeout(fetchPage(from, from + SUPABASE_PULL_PAGE_SIZE - 1));
-    if (error) {
-      const wrapped = error as Error & { code?: string };
-      if (!wrapped.message) wrapped.message = `${label} pull failed`;
-      throw wrapped;
-    }
-    const chunk = data || [];
-    rows.push(...chunk);
-    if (chunk.length < SUPABASE_PULL_PAGE_SIZE) break;
-    if (rows.length >= SUPABASE_PULL_MAX_ROWS) {
-      throw new Error(`${label} pull reached ${SUPABASE_PULL_MAX_ROWS} rows; refusing an incomplete authoritative snapshot`);
-    }
-    from += SUPABASE_PULL_PAGE_SIZE;
-  }
-  return rows;
 }
 
 function safeCategoryId(value: unknown): CategoryId {
@@ -286,19 +259,6 @@ function isTripAccessError(error: { code?: string; message?: string }): boolean 
   return error.code === '42501' || /row-level security|42501|permission denied/i.test(error.message || '');
 }
 
-// Optional sharing/legacy tables may be absent on older schemas — treat 42P01 as empty.
-async function selectAllPagedOptionalMissingTable<T>(
-  fetchPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message?: string; code?: string } | null }>,
-  label: string,
-): Promise<T[]> {
-  try {
-    return await selectAllPaged(fetchPage, label);
-  } catch (error) {
-    if (isMissingSharingTableError(error)) return [];
-    throw error;
-  }
-}
-
 function isMissingItineraryContractError(error: unknown): boolean {
   const item = error as { code?: string; message?: string } | null | undefined;
   return item?.code === '42703'
@@ -516,10 +476,10 @@ function sharingForTrip(
   };
 }
 
-function rowToTrip(row: SupabaseTripRow, state: AppState, sharing?: TripSharingState): TripProfile {
+function rowToTrip(row: SupabaseTripRow, state: AppState, sharing?: TripSharingState, resolvedId?: string): TripProfile {
   const metadata = jsonObject(row.app_metadata);
   const metadataLocalTripId = typeof metadata.localTripId === 'string' ? metadata.localTripId.trim() : '';
-  const appId = metadataLocalTripId || row.legacy_source_id || `supabase_${row.id}`;
+  const appId = resolvedId || metadataLocalTripId || row.legacy_source_id || `supabase_${row.id}`;
   const rehomed = row.legacy_source_id === `${appId}__u_${row.owner_id?.slice(0, 8)}`;
   const current = (state.trips || []).find((trip) => trip.id === appId || trip.supabaseId === row.id);
   const tripCurrency = row.trip_currency || current?.currencies?.find((currency) => currency !== row.home_currency) || state.tripCurrency || 'JPY';
@@ -1328,7 +1288,7 @@ export async function upsertSupabaseTrip(session: Session, state: AppState, trip
       .eq('active', true));
     if (deactivateError) throw deactivateError;
   }
-  return rowToTrip(data as SupabaseTripRow, state, trip.sharing);
+  return rowToTrip(data as SupabaseTripRow, state, trip.sharing, trip.id);
 }
 
 
@@ -1582,70 +1542,43 @@ export async function pullSupabaseData(session: Session, state: AppState): Promi
   const supabase = getSupabaseClient(session);
   if (!supabase) return { trips: [], receipts: [], tombstones: [] };
   await ensureSupabaseProfile(session);
-  // Page every bulk table: PostgREST silently truncates unpaginated selects at max-rows (1000).
   const [profileResult, tripRows] = await withTimeout(Promise.all([
     supabase.from('profiles').select('app_settings').eq('id', session.user.id).maybeSingle(),
     selectAllPaged<SupabaseTripRow>(
-      (from, to) => supabase.from('trips').select('*').order('start_date', { ascending: true }).order('id', { ascending: true }).range(from, to),
-      'trips',
+      (from, to) => supabase.from('trips').select('*', { count: 'exact' })
+        .order('start_date', { ascending: true }).order('id').range(from, to),
+      'trips', (trip) => trip.id,
     ),
   ]));
   if (profileResult.error) throw profileResult.error;
-  const tripIds = tripRows.map((row) => row.id).filter(Boolean);
-  const emptyRows = async <T,>() => [] as T[];
-  const [receiptRows, memberRowsRaw, inviteRowsRaw, backendRowsRaw, peopleRowsRaw, profilesRaw] = await withTimeout(Promise.all([
-    tripIds.length
-      ? selectAllPaged<SupabaseReceiptRow>(
-        (from, to) => supabase.from('receipts').select('*').in('trip_id', tripIds).order('record_date', { ascending: false }).order('id', { ascending: true }).range(from, to),
-        'receipts',
-      )
-      : emptyRows<SupabaseReceiptRow>(),
-    tripIds.length
-      ? selectAllPagedOptionalMissingTable<SupabaseTripMemberRow>(
-        (from, to) => supabase.from('trip_members').select('trip_id,user_id,role,status,created_at,updated_at')
-          .in('trip_id', tripIds).order('trip_id', { ascending: true }).order('user_id', { ascending: true }).range(from, to),
-        'trip_members',
-      )
-      : emptyRows<SupabaseTripMemberRow>(),
-    tripIds.length
-      ? selectAllPagedOptionalMissingTable<SupabaseTripInviteRow>(
-        (from, to) => supabase.from('trip_invites').select('id,trip_id,email_normalized,role,status,expires_at,created_at')
-          .in('trip_id', tripIds).eq('status', 'pending').order('created_at', { ascending: true }).range(from, to),
-        'trip_invites',
-      )
-      : emptyRows<SupabaseTripInviteRow>(),
-    tripIds.length
-      ? selectAllPagedOptionalMissingTable<SupabaseTripBackendLinkRow>(
-        (from, to) => supabase.from('trip_backend_links').select('trip_id,sync_mode,status,last_health_at,last_error')
-          .in('trip_id', tripIds).order('trip_id', { ascending: true }).range(from, to),
-        'trip_backend_links',
-      )
-      : emptyRows<SupabaseTripBackendLinkRow>(),
-    tripIds.length
-      ? selectAllPagedOptionalMissingTable<SupabaseAccountingPersonRow>(
-        (from, to) => supabase.from('trip_accounting_people').select('trip_id,person_id,name,emoji,color,share_ratio,archived')
-          .in('trip_id', tripIds).eq('archived', false).order('trip_id', { ascending: true }).order('person_id', { ascending: true }).range(from, to),
-        'trip_accounting_people',
-      )
-      : emptyRows<SupabaseAccountingPersonRow>(),
-    tripIds.length
-      ? selectAllPaged<{ id: string; display_name: string }>(
-        (from, to) => supabase.from('profiles').select('id,display_name')
-          .in('id', [...new Set(tripRows.flatMap((row) => [row.owner_id]))]).order('id', { ascending: true }).range(from, to),
-        'profiles',
-      )
-      : emptyRows<{ id: string; display_name: string }>(),
+  const ids = tripRows.map((row) => row.id);
+  const optional = { optionalTable: isMissingSharingTableError };
+  const [receiptRows, memberRows, inviteRows, backendRows, peopleRows, profilesRaw] = await withTimeout(Promise.all([
+    selectScopedPages<SupabaseReceiptRow>(ids, 'receipts',
+      (tripIds, from, to) => supabase.from('receipts').select('*', { count: 'exact' })
+        .in('trip_id', tripIds).order('record_date', { ascending: false }).order('id').range(from, to),
+      { identity: (receipt) => receipt.id }),
+    selectScopedPages<SupabaseTripMemberRow>(ids, 'trip_members',
+      (tripIds, from, to) => supabase.from('trip_members').select('trip_id,user_id,role,status,created_at,updated_at', { count: 'exact' })
+        .in('trip_id', tripIds).order('trip_id').order('user_id').range(from, to), optional),
+    selectScopedPages<SupabaseTripInviteRow>(ids, 'trip_invites',
+      (tripIds, from, to) => supabase.from('trip_invites').select('id,trip_id,email_normalized,role,status,expires_at,created_at', { count: 'exact' })
+        .in('trip_id', tripIds).eq('status', 'pending').order('created_at').order('id').range(from, to), optional),
+    selectScopedPages<SupabaseTripBackendLinkRow>(ids, 'trip_backend_links',
+      (tripIds, from, to) => supabase.from('trip_backend_links').select('trip_id,sync_mode,status,last_health_at,last_error', { count: 'exact' })
+        .in('trip_id', tripIds).order('trip_id').range(from, to), optional),
+    selectScopedPages<SupabaseAccountingPersonRow>(ids, 'trip_accounting_people',
+      (tripIds, from, to) => supabase.from('trip_accounting_people').select('trip_id,person_id,name,emoji,color,share_ratio,archived', { count: 'exact' })
+        .in('trip_id', tripIds).eq('archived', false).order('trip_id').order('person_id').range(from, to), optional),
+    selectScopedPages<{ id: string; display_name: string }>(tripRows.map((row) => row.owner_id), 'profiles',
+      (ownerIds, from, to) => supabase.from('profiles').select('id,display_name', { count: 'exact' })
+        .in('id', ownerIds).order('id').range(from, to)),
   ]));
-  const memberRows = memberRowsRaw as SupabaseTripMemberRow[];
-  const inviteRows = inviteRowsRaw as SupabaseTripInviteRow[];
-  const backendRows = backendRowsRaw as SupabaseTripBackendLinkRow[];
-  const allMemberUserIds = [...new Set(memberRows.map((m) => m.user_id))];
-  const memberProfilesResult = allMemberUserIds.length
-    ? await withTimeout(selectAllPaged<{ id: string; display_name: string }>(
-      (from, to) => supabase.from('profiles').select('id,display_name').in('id', allMemberUserIds).order('id', { ascending: true }).range(from, to),
-      'member_profiles',
-    ))
-    : [];
+  const memberProfilesResult = await withTimeout(selectScopedPages<{ id: string; display_name: string }>(
+    memberRows.map((member) => member.user_id), 'member_profiles',
+    (userIds, from, to) => supabase.from('profiles').select('id,display_name', { count: 'exact' })
+      .in('id', userIds).order('id').range(from, to),
+  ));
   const profileNames = new Map<string, string>();
   for (const row of profilesRaw as { id: string; display_name: string }[]) {
     if (row.display_name) profileNames.set(row.id, row.display_name);
@@ -1664,8 +1597,8 @@ export async function pullSupabaseData(session: Session, state: AppState): Promi
       }
     } catch { /* non-critical — fall back to generic member labels */ }
   }
-  const peopleRows = peopleRowsRaw as SupabaseAccountingPersonRow[];
-  const trips = tripRows.map((row) => rowToTrip(row, state, sharingForTrip(row, session.user.id, memberRows, inviteRows, backendRows, profileNames)));
+  const resolvedIds = resolveTripIdentities(tripRows, state.trips || [], session.user.id);
+  const trips = tripRows.map((row) => rowToTrip(row, state, sharingForTrip(row, session.user.id, memberRows, inviteRows, backendRows, profileNames), resolvedIds.get(row.id)));
   const tripBySupabaseId = new Map<string, TripProfile>();
   for (const trip of trips) {
     if (trip.supabaseId) tripBySupabaseId.set(trip.supabaseId, trip);
@@ -1682,7 +1615,7 @@ export async function pullSupabaseData(session: Session, state: AppState): Promi
     for (let offset = 0; offset < receiptIds.length; offset += 100) {
       const batch = receiptIds.slice(offset, offset + 100);
       const photoRows = await selectAllPaged<{ receipt_id: string; storage_path: string }>(
-        (from, to) => supabase.from('receipt_photos').select('receipt_id,storage_path')
+        (from, to) => supabase.from('receipt_photos').select('receipt_id,storage_path', { count: 'exact' })
           .in('receipt_id', batch).order('receipt_id', { ascending: true }).range(from, to),
         'receipt_photos',
       ).catch((error) => {

@@ -1,18 +1,19 @@
 {
   "name": "travel-expense-compact",
   "private": true,
-  "version": "0.46.0",
+  "version": "0.47.0",
   "type": "module",
   "engines": {
     "node": "22.x"
   },
   "scripts": {
-    "dev": "vite --host 0.0.0.0 --port 8903",
+    "dev": "vite --host 127.0.0.1 --port 8903",
     "build": "vite build",
     "build:pages": "VITE_BASE_PATH=/travel-expense/compact/ npm run build",
     "build:root": "VITE_BASE_PATH=/ npm run build",
-    "preview": "vite preview --host 0.0.0.0 --port 4175",
+    "preview": "vite preview --host 127.0.0.1 --port 4175",
     "typecheck": "tsc --noEmit",
+    "test:ledger-safety": "node scripts/run-vite-test.mjs scripts/ledger-safety.test.ts",
     "test:change-journal": "node scripts/run-vite-test.mjs scripts/change-journal.test.ts",
     "test:scoped-persistence": "node scripts/run-vite-test.mjs scripts/scoped-persistence.test.ts",
     "test:shared-trip-outbox": "node scripts/run-vite-test.mjs scripts/shared-trip-notion-outbox.test.ts",

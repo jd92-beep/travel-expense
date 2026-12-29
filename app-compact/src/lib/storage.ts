@@ -205,6 +205,8 @@ export function stripPortableBackupState(state: AppState): Partial<AppState> {
 }
 
 export function loadCredentials(): AppCredentials {
+  // Retire the old dev-only browser token without ever reading its contents.
+  try { localStorage.removeItem(DIRECT_NOTION_TOKEN_KEY); } catch { /* Storage may be disabled. */ }
   try {
     const raw = localStorage.getItem(CREDENTIALS_KEY);
     const parsed = raw ? JSON.parse(raw) : {};
@@ -229,18 +231,6 @@ export function saveCredentials(state: Partial<AppCredentials>): void {
     credentialBrokerUrl: normalizeCredentialBrokerUrl(state.credentialBrokerUrl),
   };
   safeLocalStorageSet(CREDENTIALS_KEY, JSON.stringify(credentials));
-}
-
-export function getDirectNotionToken(): string {
-  try {
-    if (import.meta.env.PROD) {
-      localStorage.removeItem(DIRECT_NOTION_TOKEN_KEY);
-      return '';
-    }
-    return cleanSecretValue(localStorage.getItem(DIRECT_NOTION_TOKEN_KEY)) || '';
-  } catch {
-    return '';
-  }
 }
 
 export function loadCredentialSession(): AppCredentials {

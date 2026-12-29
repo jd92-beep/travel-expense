@@ -1,17 +1,17 @@
 {
   "name": "travel-expense-react-fresh",
   "private": true,
-  "version": "0.2.14",
+  "version": "0.2.15",
   "type": "module",
   "engines": {
     "node": ">=22.12.0"
   },
   "scripts": {
-    "dev": "vite --host 0.0.0.0 --port 8902",
+    "dev": "vite --host 127.0.0.1 --port 8902",
     "build": "tsc -b && vite build",
     "build:pages": "VITE_BASE_PATH=/travel-expense/react/ npm run build",
     "build:root": "VITE_BASE_PATH=/ npm run build",
-    "preview": "vite preview --host 0.0.0.0 --port 4174",
+    "preview": "vite preview --host 127.0.0.1 --port 4174",
     "typecheck": "tsc --noEmit",
     "test:itinerary-merge": "node scripts/run-itinerary-sync-merge-test.mjs",
     "test:theme-preference": "node --experimental-strip-types scripts/theme-preference.test.ts",

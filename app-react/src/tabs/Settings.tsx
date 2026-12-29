@@ -6,7 +6,7 @@ import { AccordionCard } from '../components/AccordionCard';
 import { AvatarBadge } from '../components/AvatarBadge';
 import { parseTripParagraph, testGoogleBackupConnection, testKimiConnection } from '../lib/ai';
 import { activeTrip, createTripProfile, migrateAppState, scopedReceiptsForTrip } from '../domain/trip/normalize';
-import { AI_MODELS, APP_VERSION, DEFAULT_KIMI_PRIMARY_MODEL_ID, ITINERARY } from '../lib/constants';
+import { AI_MODELS, APP_VERSION, DEFAULT_TRIP_UPDATE_MODEL_ID, ITINERARY } from '../lib/constants';
 import {
   brokerHealth,
   disconnectPersonalNotionIntegration,
@@ -28,7 +28,6 @@ import { computeSettlements, downloadJson, exportCsv, getItinerary, getPersons, 
 import {
   diagnoseNotionSchema,
   diagnoseReactReceiptMapping,
-  hasDirectNotionToken,
   migrateNotionSchema,
   pullAll,
   pushSettingsMeta,
@@ -41,7 +40,7 @@ import {
 import { canUseNotionMirror, configuredNotionDatabaseId, hasUserScopedNotionDatabase, notionMirrorGuardMessage } from '../lib/notionAccess';
 import { receiptSourceTombstoneKey } from '../lib/syncMerge';
 import type { AppState, Person, Receipt, SyncEngineState, SyncQueueItem, TripDraft, TripInviteSummary, TripMemberRole, TripSharingInviteDraft, TripSharingState, TripProfile } from '../lib/types';
-import { clearCredentialSession, getDirectNotionToken, saveDirectNotionToken, saveState, stripPortableBackupState, stripSensitiveState } from '../lib/storage';
+import { clearCredentialSession, saveState, stripPortableBackupState, stripSensitiveState } from '../lib/storage';
 import { createSupabaseTripInvite, inviteLinkForToken, removeSupabaseTripMember, revokeSupabaseTripInvite, updateSupabaseTripMemberRole, useSupabaseAuth } from '../lib/supabase';
 import { clearDeviceTrust } from '../security/deviceTrust';
 import { clearTrustedDevice } from '../security/trustedDevice';
@@ -216,7 +215,7 @@ export function Settings({
   const [newPersonName, setNewPersonName] = useState('');
   const [tripParagraph, setTripParagraph] = useState('');
   const [tripDraft, setTripDraft] = useState<TripDraft | null>(null);
-  const tripUpdateModelId = state.tripUpdateModel || 'mimo/mimo-v2.5-pro';
+  const tripUpdateModelId = state.tripUpdateModel || DEFAULT_TRIP_UPDATE_MODEL_ID;
   const tripUpdateModelName = AI_MODELS.find(m => m.id === tripUpdateModelId)?.name || tripUpdateModelId;
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus | null>(null);
   const [rotationProvider, setRotationProvider] = useState<CredentialProvider>('notion');
@@ -224,7 +223,6 @@ export function Settings({
   const [rotationAdmin, setRotationAdmin] = useState('');
   const [rotationDb, setRotationDb] = useState(state.notionDb || '');
   const [brokerPassword, setBrokerPassword] = useState('');
-  const [directNotionToken, setDirectNotionToken] = useState(getDirectNotionToken);
   const [personalNotionToken, setPersonalNotionToken] = useState('');
   const [personalNotionDb, setPersonalNotionDb] = useState(state.notionDb || '');
   const [personalNotionStatus, setPersonalNotionStatus] = useState<PersonalNotionStatus | null>(null);
@@ -356,7 +354,6 @@ export function Settings({
   const safeStorageScope = storageScope.startsWith('supabase:') ? 'Supabase scoped cache' : 'Local device cache';
   const syncConfidence = syncConfidenceTone(syncState, cloudSyncAvailable);
   const syncConfidenceLabel = syncConfidence === 'ok' ? 'Ready' : syncConfidence === 'danger' ? 'Needs attention' : 'Watch';
-  const directTokenEnabled = import.meta.env.DEV;
   const buildLabel = `v${APP_VERSION} · ${import.meta.env.MODE} · React ${reactVersion}`;
 
   // Local state for Trip Manager
@@ -591,7 +588,7 @@ export function Settings({
         personalNotionConnected: connected,
         trips,
         settingsUpdatedAt: now,
-        syncQueue: [...latest.values()].slice(-500),
+        syncQueue: [...latest.values()],
       });
     });
   }
@@ -661,7 +658,7 @@ export function Settings({
   }
 
   function requireBroker(label: string, allowCloudSync = false) {
-    if (brokerReady || hasDirectNotionToken() || (allowCloudSync && cloudSyncAvailable)) return true;
+    if (brokerReady || (allowCloudSync && cloudSyncAvailable)) return true;
     setStatus(`${label} 已安全暫停：Credential Broker session 未連線；未送出任何 provider key/token。`);
     return false;
   }
@@ -905,7 +902,7 @@ export function Settings({
             sourceId: draft.trip.sourceId || `trip_${draft.trip.id}`,
             updatedAt: draft.trip.updatedAt,
           },
-        }].slice(-500),
+        }],
       });
     });
     setTripDraft(null);
@@ -1021,7 +1018,7 @@ export function Settings({
             updatedAt: nextTrip.updatedAt,
           },
         }
-      ].slice(-500);
+      ];
 
       patch.syncQueue = nextSyncQueue;
 
@@ -1037,6 +1034,11 @@ export function Settings({
   function handleDeleteManagedTrip() {
     const target = trips.find(t => t.id === managerTripId);
     if (!target) return;
+    if (target.sharing && !['owner', 'admin'].includes(target.sharing.role)) {
+      setShowDeleteConfirm(false);
+      setStatus('只有擁有者或管理員可刪除共享旅程。');
+      return;
+    }
 
     const remainingTrips = trips.filter(t => t.id !== managerTripId);
     if (remainingTrips.length === 0) {
@@ -1054,6 +1056,7 @@ export function Settings({
       const patch: Partial<AppState> = {
         trips: updatedTrips,
         receipts: remainingReceipts,
+        deletedTripIds: Array.from(new Set([...(prev.deletedTripIds || []), managerTripId])),
       };
 
       if (isActive) {
@@ -1069,7 +1072,10 @@ export function Settings({
         }
       }
 
-      const currentQueue = prev.syncQueue || [];
+      const removedIds = new Set(deletedReceipts.map(receipt => receipt.id));
+      const currentQueue = (prev.syncQueue || []).filter(item =>
+        !(item.type === 'trip' && item.entityId === managerTripId)
+        && !(item.type === 'receipt' && removedIds.has(item.entityId)));
       patch.receiptTombstones = {
         ...(prev.receiptTombstones || {}),
         ...Object.fromEntries(deletedReceipts.map((receipt) => {
@@ -1099,6 +1105,7 @@ export function Settings({
           notionPageId: r.notionPageId,
           supabaseId: r.supabaseId,
           tripId: r.tripId,
+          tripSupabaseId: target.supabaseId,
           sourceId: r.sourceId || r.id,
           tombstoneKey: receiptSourceTombstoneKey(r),
           version: r.version,
@@ -1107,22 +1114,7 @@ export function Settings({
         },
       }));
 
-      const deleteTripQueueItem = {
-        id: `sync_${Date.now()}_${Math.random().toString(16).slice(2)}`,
-        type: 'trip' as const,
-        entityId: managerTripId,
-        op: 'update' as const,
-        status: 'queued' as const,
-        attempts: 0,
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-        payload: {
-          sourceId: target.sourceId || `trip_${target.id}`,
-          updatedAt: Date.now(),
-        },
-      };
-
-      patch.syncQueue = [...currentQueue, ...deleteQueueItems, deleteTripQueueItem].slice(-500);
+      patch.syncQueue = [...currentQueue, ...deleteQueueItems];
 
       return migrateAppState({
         ...prev,
@@ -1136,7 +1128,7 @@ export function Settings({
     }
 
     setShowDeleteConfirm(false);
-    setStatus(`🎉 成功刪除旅程「${target.name}」同佢關聯嘅所有消費紀錄，同步已排隊！`);
+    setStatus(`已從本機移除「${target.name}」，相關開支已排隊同步刪除。`);
   }
 
   function createManagedTrip() {
@@ -1185,7 +1177,7 @@ export function Settings({
         tripCurrency: newTrip.currencies.find((code) => code !== 'HKD') || prev.tripCurrency,
         budget: newTrip.budget || 0,
         customItinerary: newTrip.itinerary,
-        syncQueue: [...latest.values()].slice(-500),
+        syncQueue: [...latest.values()],
       });
     });
     setManagerTripId(newTrip.id);
@@ -1705,23 +1697,14 @@ export function Settings({
             type="button"
             disabled={!tripParagraph.trim() || !!busy}
             onClick={() => run('分析行程', async () => {
-              try {
-                const draft = await parseTripParagraph(tripParagraph, state);
-                const hasSpots = draft && draft.trip && Array.isArray(draft.trip.itinerary) &&
-                  draft.trip.itinerary.some((day) => Array.isArray(day.spots) && day.spots.length > 0);
-                if (!hasSpots) {
-                  const warningMsg = (draft && draft.warnings && draft.warnings.join(' | ')) || '';
-                  throw new Error(warningMsg || 'AI 智能解析未成功提取任何日程景點，請檢查貼入嘅文字內容。');
-                }
-                setTripDraft(draft);
-                return `已產生 preview：${draft.trip.name}`;
-              } catch (err) {
-                console.error('[Settings] AI parse failed:', err);
-                const errorMsg = err instanceof Error ? err.message : String(err);
-                const debugText = `--- AI PARSING FAILED ❌ ---\nError: ${errorMsg}\n\n如果您遇到此問題，請檢查 API 金鑰設定，或者切換到手動輸入。`;
-                setTripParagraph(debugText);
-                throw err;
+              setTripDraft(null);
+              const draft = await parseTripParagraph(tripParagraph, state);
+              const hasSpots = draft?.trip?.itinerary?.some(day => day.spots?.length);
+              if (!hasSpots) {
+                throw new Error(draft?.warnings?.join(' | ') || '未能抽取日程景點，請檢查貼入嘅文字。');
               }
+              setTripDraft(draft);
+              return `已產生 preview：${draft.trip.name}`;
             })}
           >
             <Plane size={18} /> 用已選模型分析
@@ -1790,7 +1773,7 @@ export function Settings({
       </AccordionCard>
 
       <AccordionCard id="settings-credentials" eyebrow="Server-side vault" title="Credentials & Connection" icon={<KeyRound />}>
-        <p className="muted">Notion、Kimi、Google、WeatherAPI keys 只喺 Credential Broker vault 入面。React 只保存短期 session；rotation input 唔會寫入 localStorage、IndexedDB、backup 或 Notion。</p>
+        <p className="muted">個人 AI 憑證只會以加密封套儲存喺呢部裝置。Notion 連接由 Credential Broker 管理。</p>
         <label>Credential Broker URL
           <input value={isAllowedCredentialBrokerUrl(state.credentialBrokerUrl) ? state.credentialBrokerUrl || '' : ''} readOnly aria-readonly="true" />
         </label>
@@ -1798,7 +1781,6 @@ export function Settings({
           <span className={`pill ${brokerReady || cloudSyncAvailable ? 'ok' : 'hot'}`}>
             <Server size={14} /> Session: {brokerReady ? 'active' : cloudSyncAvailable ? 'active (Supabase)' : 'missing'}
           </span>
-          {directTokenEnabled && <span className={`pill ${hasDirectNotionToken() ? 'ok' : 'hot'}`}><KeyRound size={14} /> Local dev Notion: {hasDirectNotionToken() ? 'active' : 'missing'}</span>}
           <span className={`pill ${notionMirrorReady ? 'ok' : 'hot'}`}>
             <Cloud size={14} /> Notion mirror: {notionMirrorReady ? 'scoped' : userScopedNotionDb ? 'needs connect' : 'needs own DB'}
           </span>
@@ -1841,7 +1823,7 @@ export function Settings({
             Test Google
           </button>
         </div>
-        <div className="rotation-box">
+        {import.meta.env.DEV && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) && (<div className="rotation-box">
           <div className="form-grid">
             <label>Provider
               <select value={rotationProvider} onChange={(e) => setRotationProvider(e.target.value as CredentialProvider)}>
@@ -1864,7 +1846,7 @@ export function Settings({
           <button className="primary" type="button" disabled={!!busy} onClick={rotateCredential}>
             <ShieldCheck size={18} /> Rotate safely
           </button>
-        </div>
+        </div>)}
       </AccordionCard>
 
       <AccordionCard id="settings-ai-models" eyebrow="Model routing" title="AI 模型選擇" icon={<Sparkles />}>
@@ -1880,11 +1862,11 @@ export function Settings({
             await savePersonalKey(state,session.user.id,provider,secret); setStatus('已儲存本機加密封套。');
           } catch (error) { setStatus(redactedError(error)); }
         }}>
-          <label>個人供應商<select name="provider"><option value="kimi">Kimi</option><option value="google">Google</option><option value="mimo">MiMo</option></select></label>
+          <label>個人供應商<select name="provider"><option value="kimi">Kimi</option><option value="google">Google</option><option value="mimo">MiMo</option><option value="volcano">Volcano</option></select></label>
           <label>個人 API key<input name="personalKey" required type="password" autoComplete="off" maxLength={2048}/></label>
           <button type="submit" className="secondary">加密並儲存在呢部裝置</button>
         </form>
-        <p className="muted">Kimi / kimi-code 係 email、trip update primary；Google Gemma 4 31B 係 scan、voice primary。Provider keys 不會進入 React state。</p>
+        <p className="muted">每項功能只會使用你揀嘅模型。如遇錯誤或超出限額，唔會改用其他供應商。</p>
         <div className="form-grid">
           <label>Scan model
             <select value={state.scanModel} onChange={(e) => updateState({ scanModel: e.target.value })}>
@@ -1903,7 +1885,7 @@ export function Settings({
           </select>
         </label>
         <label>Trip update model
-          <select value={state.tripUpdateModel || DEFAULT_KIMI_PRIMARY_MODEL_ID} onChange={(e) => updateState({ tripUpdateModel: e.target.value })}>
+          <select value={state.tripUpdateModel || DEFAULT_TRIP_UPDATE_MODEL_ID} onChange={(e) => updateState({ tripUpdateModel: e.target.value })}>
             {AI_MODELS.map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}
           </select>
         </label>
@@ -1958,23 +1940,6 @@ export function Settings({
           <label>Database ID
             <input value={state.notionDb} onChange={(e) => updateState({ notionDb: e.target.value })} />
           </label>
-        )}
-        {directTokenEnabled && (
-          <>
-            <label>Local Notion connector secret (dev fallback)
-              <input
-                type="password"
-                value={directNotionToken}
-                onChange={(e) => {
-                  setDirectNotionToken(e.target.value);
-                  saveDirectNotionToken(e.target.value);
-                }}
-                placeholder="只供 local dev 使用"
-                autoComplete="off"
-              />
-            </label>
-            <p className="muted">呢個只係 local dev fallback。Production React app 一律經 Credential Broker，Notion token 唔會保存在 browser。</p>
-          </>
         )}
         <label className="check-row">
           <input type="checkbox" checked={state.autoSync} onChange={(e) => updateState({ autoSync: e.target.checked })} />
@@ -2404,13 +2369,13 @@ export function Settings({
 
               {/* Warning Content */}
               <p style={{ margin: '0 0 20px 0', fontSize: '15px', color: 'rgba(255, 255, 255, 0.9)', lineHeight: 1.6, textAlign: 'left' }}>
-                Boss 🫡，你確定要永久刪除旅程<strong>「{targetTrip.name}」</strong>嗎？
+                確定從本機移除旅程<strong>「{targetTrip.name}」</strong>嗎？
                 <br />
                 <span style={{ color: '#EF4444', fontWeight: 'bold', display: 'block', marginTop: '8px' }}>
                   ❌ 此操作將會連帶刪除該旅程下所有關聯嘅 {deleteCount} 筆消費紀錄！
                 </span>
                 <span style={{ color: 'rgba(255, 255, 255, 0.7)', fontSize: '13px', display: 'block', marginTop: '4px' }}>
-                  * 此物理級連鎖刪除一旦執行就無法撤銷，並會同步推送至雲端資料庫（Supabase & Notion）！
+                  開支刪除會同步至雲端，無法復原。旅程本身只從本機移除。
                 </span>
               </p>
 

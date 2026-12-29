@@ -114,7 +114,7 @@ export function Stats({ state, updateState }: { state: AppState; updateState: (p
         <ShineBorder className="opacity-70" shineColor={['#C23B5E', '#1E4D6B']} borderWidth={2} />
         <RetroGrid className="stats-retro-grid" opacity={0.22} cellSize={48} angle={64} lightLineColor="rgba(30,77,107,.24)" />
         <div className="absolute inset-0 bg-gradient-to-br from-[#C23B5E] via-[#D4A843] to-[#1E4D6B] opacity-[0.15] mix-blend-multiply pointer-events-none" />
-        <div className="absolute inset-0 bg-[url('https://www.transparenttextures.com/patterns/cubes.png')] opacity-10 pointer-events-none" />
+        <div aria-hidden="true" style={{ backgroundImage: 'var(--canva-ledger-pattern)' }} className="absolute inset-0 pointer-events-none opacity-10" />
         <div className="stats-command-inner relative z-10 h-full w-full">
           <div className="stats-command-copy flex-1 min-w-0">
             <div className="stats-command-title-row">

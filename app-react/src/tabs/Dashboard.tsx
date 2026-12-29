@@ -214,7 +214,7 @@ export function Dashboard({
         tripCurrency: newTrip.currencies.find((currency) => currency !== 'HKD') || 'JPY',
         customItinerary: newTrip.itinerary,
         tripDateRange: { start: newTrip.startDate, end: newTrip.endDate },
-        syncQueue: [...latest.values()].slice(-500)
+        syncQueue: [...latest.values()]
       };
     });
 

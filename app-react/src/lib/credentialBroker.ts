@@ -89,7 +89,8 @@ async function parseBrokerResponse<T>(response: Response): Promise<T> {
     throw new Error(redactedError(`${response.status} ${response.statusText}`));
   }
   if (!response.ok || data?.ok === false) {
-    throw new Error(redactedError(data?.error || data?.message || `${response.status} ${response.statusText}`));
+    const message = redactedError(data?.error || data?.message || `${response.status} ${response.statusText}`);
+    throw Object.assign(new Error(message), { status: response.status });
   }
   return data as T;
 }
@@ -251,6 +252,9 @@ export async function rotateProviderCredential(
   adminPassphrase: string,
   extra?: Record<string, unknown>,
 ): Promise<ProviderStatus> {
+  if (!import.meta.env.DEV || !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) {
+    throw new Error('Credential maintenance is not available in this build');
+  }
   const data = await brokerFetch<{ ok: boolean; status: ProviderStatus }>(state, '/credentials/rotate', {
     provider,
     secret,

@@ -204,8 +204,9 @@ export function scopedReceiptsForTrip(state: AppState, trip: TripProfile = activ
 
 export function stampReceiptForTrip(state: AppState, receipt: Receipt, options: { preserveUpdatedAt?: boolean } = {}): Receipt {
   const trips = Array.isArray(state.trips) && state.trips.length ? state.trips : [];
-  const explicitTrip = receipt.tripId && receipt.tripId !== 'trip_default' && receipt.tripId !== 'default'
-    ? trips.find((candidate) => candidate.id === receipt.tripId && !candidate.archived)
+  // Archived is still a valid identity. Never move those receipts into another trip.
+  const explicitTrip = receipt.tripId && (receipt.supabaseId || (receipt.tripId !== 'trip_default' && receipt.tripId !== 'default'))
+    ? trips.find((candidate) => candidate.id === receipt.tripId)
     : undefined;
   let trip: TripProfile | undefined = explicitTrip;
 

@@ -23,6 +23,10 @@ const allowedEnvNames = new Set([
   'REACT_SMOKE_BASE_URL',
   'SHELL',
   'SUPABASE_REDIRECT_SMOKE',
+  'SUPABASE_AI_SMOKE',
+  'SUPABASE_SETTINGS_SMOKE',
+  'SUPABASE_MIRROR_SMOKE',
+  'SUPABASE_TRIP_ACTIVE_SMOKE',
   'TMPDIR',
   'USER',
   'VITE_BASE_PATH',
@@ -87,7 +91,11 @@ async function probe(url) {
 }
 
 async function ensureServer() {
-  if (await probe(baseUrl)) {
+  if (!['127.0.0.1', 'localhost'].includes(new URL(baseUrl).hostname)) throw new Error('React smokes require a loopback server');
+  if (process.env.REACT_SMOKE_BASE_URL && (new URL(baseUrl).port !== '8902' || !await probe(baseUrl))) {
+    throw new Error('A supplied test server must be reachable on the same loopback port as the React tests (8902)');
+  }
+  if (process.env.REACT_SMOKE_BASE_URL) {
     console.log(`[react-smoke] using existing dev server at ${baseUrl}`);
     return null;
   }

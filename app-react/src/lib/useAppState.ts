@@ -1,8 +1,8 @@
+import { restorePendingChanges } from '../../../contracts/ledger-recovery';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { migrateAppState, stampReceiptForTrip } from '../domain/trip/normalize';
-import { DEFAULT_STATE, isBoss } from './constants';
+import { DEFAULT_STATE, isBoss, MAX_SYNC_RETRY_ATTEMPTS } from './constants';
 import { hasCredentialBrokerSession } from './credentialBroker';
-import { hasDirectNotionToken } from './notion';
 import { clearStoredCredentials, clearStoredState, hasStoredState, loadState, saveState } from './storage';
 import { clearIndexedState, loadIndexedState } from '../storage/indexedDb';
 import { clearDeviceTrust } from '../security/deviceTrust';
@@ -30,7 +30,7 @@ function enqueueSyncItem(queue: SyncQueueItem[] | undefined, item: SyncQueueItem
   return [
     ...(queue || []).filter((queued) => queued.type !== item.type || queued.entityId !== item.entityId),
     item,
-  ].slice(-500);
+  ];
 }
 
 const CLOUD_SETTINGS_KEYS = new Set<keyof AppState>([
@@ -96,15 +96,22 @@ function withoutPublicDemoTrip(state: AppState, storageScope: string, userEmail:
   };
 }
 
+function restoreQueue(state: AppState): AppState {
+  const syncQueue = restorePendingChanges(state.syncQueue, MAX_SYNC_RETRY_ATTEMPTS);
+  const failure = syncQueue.find(item => item.status === 'failed' || item.status === 'error');
+  return { ...state, syncQueue, ...(failure && !(state.syncError && ['offline', 'error'].includes(state.globalSyncStatus || ''))
+    && { globalSyncStatus: 'error', syncError: failure.error || 'Sync failed' }) };
+}
+
 function migrateScopedState(input: unknown, storageScope: string, userEmail: string | null): AppState {
   return withoutPublicDemoTrip(migrateAppState(input), storageScope, userEmail);
 }
 
 export function useAppState(syncAvailable = false, storageScope = 'local', userEmail: string | null = null) {
   const [state, setState] = useState<AppState>(() => {
-    return withoutPublicDemoTrip(loadState(storageScope), storageScope, userEmail);
+    return restoreQueue(withoutPublicDemoTrip(loadState(storageScope), storageScope, userEmail));
   });
-  const [hydratedScope, setHydratedScope] = useState(storageScope);
+  const [hydratedScope, setHydratedScope] = useState('');
   const skipNextSaveRef = useRef(false);
   const activeScopeRef = useRef(storageScope);
   const disabledPersistenceScopesRef = useRef(new Set<string>());
@@ -117,22 +124,24 @@ export function useAppState(syncAvailable = false, storageScope = 'local', userE
     }
     skipNextSaveRef.current = true;
     const hasPrimarySnapshot = hasStoredState(storageScope);
-    const filteredState = withoutPublicDemoTrip(loadState(storageScope), storageScope, userEmail);
+    const filteredState = restoreQueue(withoutPublicDemoTrip(loadState(storageScope), storageScope, userEmail));
     setState(filteredState);
-    setHydratedScope(storageScope);
     loadIndexedState(storageScope).then((indexed) => {
       if (!alive || !indexed) return;
       setState((prev) => {
-        const indexedWins = !hasPrimarySnapshot || (stateFreshness(indexed) > stateFreshness(prev));
+        // Never roll back a user edit or a completed pull while IDB was opening.
+        const changedLedger = prev.receipts !== filteredState.receipts || prev.trips !== filteredState.trips
+          || prev.syncQueue !== filteredState.syncQueue || prev.settingsUpdatedAt !== filteredState.settingsUpdatedAt;
+        const indexedWins = !changedLedger && (!hasPrimarySnapshot || stateFreshness(indexed) > stateFreshness(prev));
         if (indexedWins) {
           console.log('[useAppState] Hydrated newer state from IndexedDB');
-          return migrateScopedState({ ...prev, ...indexed }, storageScope, userEmail);
+          return restoreQueue(migrateScopedState({ ...prev, ...indexed }, storageScope, userEmail));
         }
         return prev;
       });
     }).catch(() => {
       // localStorage remains the compatibility fallback.
-    });
+    }).finally(() => { if (alive) setHydratedScope(storageScope); });
     return () => {
       alive = false;
     };
@@ -143,13 +152,13 @@ export function useAppState(syncAvailable = false, storageScope = 'local', userE
       skipNextSaveRef.current = false;
       return;
     }
-    if (disabledPersistenceScopesRef.current.has(storageScope)) return;
+    if (hydratedScope !== storageScope || disabledPersistenceScopesRef.current.has(storageScope)) return;
     try {
       saveState(migrateScopedState(state, storageScope, userEmail), storageScope);
     } catch (error) {
       console.warn('[useAppState] Persist failed:', error instanceof Error ? error.message : String(error));
     }
-  }, [state, storageScope]);
+  }, [state, storageScope, hydratedScope]);
 
   const clearPersistedScope = useCallback(async (scope = storageScope) => {
     disabledPersistenceScopesRef.current.add(scope);
@@ -161,7 +170,7 @@ export function useAppState(syncAvailable = false, storageScope = 'local', userE
     setState((prev) => {
       const now = Date.now();
       const settingsChanged = shouldQueueSettings(patch);
-      const cloudReady = prev.autoSync && settingsChanged && (syncAvailable || hasCredentialBrokerSession(prev) || hasDirectNotionToken());
+      const cloudReady = prev.autoSync && settingsChanged && (syncAvailable || hasCredentialBrokerSession(prev));
       const nextQueue = cloudReady
         ? enqueueSyncItem(prev.syncQueue, queueItem('settings', 'app-settings', 'upsert', { updatedAt: now }))
         : prev.syncQueue;
@@ -176,13 +185,13 @@ export function useAppState(syncAvailable = false, storageScope = 'local', userE
 
   const upsertReceipt = useCallback((receipt: Receipt) => {
     setState((prev) => {
-      const shouldQueue = prev.autoSync && (syncAvailable || hasCredentialBrokerSession(prev) || hasDirectNotionToken());
+      const shouldQueue = prev.autoSync && (syncAvailable || hasCredentialBrokerSession(prev));
       const stamped = stampReceiptForTrip(prev, {
         ...receipt,
         syncStatus: shouldQueue ? 'queued' : 'local',
       });
       const idx = prev.receipts.findIndex((r) => r.id === receipt.id);
-      const syncQueue = prev.autoSync && (syncAvailable || hasCredentialBrokerSession(prev) || hasDirectNotionToken())
+      const syncQueue = prev.autoSync && (syncAvailable || hasCredentialBrokerSession(prev))
         ? enqueueSyncItem(prev.syncQueue, queueItem('receipt', stamped.id, idx < 0 ? 'create' : 'update', {
             notionPageId: stamped.notionPageId,
             supabaseId: stamped.supabaseId,
@@ -225,11 +234,12 @@ export function useAppState(syncAvailable = false, storageScope = 'local', userE
           pending: true,
         },
       },
-      syncQueue: prev.autoSync && (syncAvailable || hasCredentialBrokerSession(prev) || hasDirectNotionToken())
+      syncQueue: prev.autoSync && (syncAvailable || hasCredentialBrokerSession(prev))
         ? enqueueSyncItem(prev.syncQueue, queueItem('delete-receipt', receipt.id, 'delete', {
             notionPageId: receipt.notionPageId,
             supabaseId: receipt.supabaseId,
             tripId: receipt.tripId,
+            tripSupabaseId: prev.trips?.find(trip => trip.id === receipt.tripId)?.supabaseId,
             sourceId: rawSourceId,
             tombstoneKey,
             version: receipt.version,

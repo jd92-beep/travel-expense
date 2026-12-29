@@ -2,7 +2,6 @@ import { useCallback, useLayoutEffect, useRef, useState, type SetStateAction } f
 import { migrateAppState, stampReceiptForTrip } from '../domain/trip/normalize';
 import { DEFAULT_STATE } from './constants';
 import { hasCredentialBrokerSession } from './credentialBroker';
-import { hasDirectNotionToken } from './notion';
 import { clearStoredCredentials } from './storage';
 import { clearIndexedState } from '../storage/indexedDb';
 import { hydrateScope, safeInitialState, sanitizePublicDemoState, type ReadBarrier } from './scopedPersistence';
@@ -196,7 +195,7 @@ export function useAppState(syncAvailable = false, storageScope = 'local', userE
     commitState((prev) => {
       const now = Date.now();
       const settingsChanged = shouldQueueSettings(patch);
-      const cloudReady = prev.autoSync && settingsChanged && (syncAvailable || hasCredentialBrokerSession(prev) || hasDirectNotionToken());
+      const cloudReady = prev.autoSync && settingsChanged && (syncAvailable || hasCredentialBrokerSession(prev));
       const nextQueue = cloudReady
         ? enqueueChange(prev.syncQueue, {
             type: 'settings',
@@ -216,13 +215,13 @@ export function useAppState(syncAvailable = false, storageScope = 'local', userE
 
   const upsertReceipt = useCallback((receipt: Receipt) => {
     commitState((prev) => {
-      const shouldQueue = prev.autoSync && (syncAvailable || hasCredentialBrokerSession(prev) || hasDirectNotionToken());
+      const shouldQueue = prev.autoSync && (syncAvailable || hasCredentialBrokerSession(prev));
       const stamped = stampReceiptForTrip(prev, {
         ...receipt,
         syncStatus: shouldQueue ? 'queued' : 'local',
       });
       const idx = prev.receipts.findIndex((r) => r.id === receipt.id);
-      const syncQueue = prev.autoSync && (syncAvailable || hasCredentialBrokerSession(prev) || hasDirectNotionToken())
+      const syncQueue = prev.autoSync && (syncAvailable || hasCredentialBrokerSession(prev))
         ? enqueueChange(prev.syncQueue, {
             type: 'receipt',
             entityId: stamped.id,
@@ -273,7 +272,7 @@ export function useAppState(syncAvailable = false, storageScope = 'local', userE
         },
       },
       // Keep deletes durable even when automatic delivery is disabled.
-      syncQueue: (syncAvailable || hasCredentialBrokerSession(prev) || hasDirectNotionToken()
+      syncQueue: (syncAvailable || hasCredentialBrokerSession(prev)
         || !!receipt.supabaseId || !!receipt.notionPageId || prev.syncQueue?.some((item) => item.entityId === receipt.id))
         ? enqueueChange(prev.syncQueue, {
             type: 'delete-receipt',

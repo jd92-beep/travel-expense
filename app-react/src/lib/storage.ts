@@ -1,3 +1,5 @@
+import { stripSensitiveState } from '../../../contracts/ledger-snapshot';
+export { stripSensitiveState };
 import { ALLOWED_CREDENTIAL_BROKER_URLS, DEFAULT_CREDENTIAL_BROKER_URL, DEFAULT_NOTION_DB, DEFAULT_STATE, STORAGE_KEY, normalizeAiModelSettings } from './constants';
 import { migrateAppState } from '../domain/trip/normalize';
 import { saveIndexedState } from '../storage/indexedDb';
@@ -96,7 +98,7 @@ export function loadState(scope?: string): AppState {
   try {
     const raw = localStorage.getItem(scopedStateKey(scope));
     const credentials = scope && scope !== 'local' ? {} : loadCredentials();
-    return normalizeState({ ...(raw ? JSON.parse(raw) : null), ...credentials });
+    return normalizeState({ ...(raw ? stripSensitiveState(JSON.parse(raw)) : null), ...credentials });
   } catch {
     return normalizeState({ ...DEFAULT_STATE, ...(scope && scope !== 'local' ? {} : loadCredentials()) });
   }
@@ -125,23 +127,6 @@ export function saveState(state: AppState, scope?: string): void {
   void saveIndexedState(safeState, scope).catch((error) => {
     console.warn('[storage] IndexedDB snapshot write failed:', error instanceof Error ? error.message : String(error));
   });
-}
-
-export function stripSensitiveState<T extends Partial<AppState>>(state: T): T {
-  const {
-    notionToken: _notionToken,
-    apiKey: _apiKey,
-    googleKey: _googleKey,
-    zaiKey: _zaiKey,
-    minimaxKey: _minimaxKey,
-    openrouterKey: _openrouterKey,
-    kimiKey: _kimiKey,
-    kimiProxy: _kimiProxy,
-    credentialSession: _credentialSession,
-    credentialSessionExpiresAt: _credentialSessionExpiresAt,
-    ...safeState
-  } = state as T & LegacySecretFields;
-  return safeState as T;
 }
 
 export function stripPortableBackupState(state: AppState): Partial<AppState> {
@@ -194,6 +179,8 @@ export function stripPortableBackupState(state: AppState): Partial<AppState> {
 }
 
 export function loadCredentials(): AppCredentials {
+  // Retire the old dev-only browser token without ever reading its contents.
+  try { localStorage.removeItem(DIRECT_NOTION_TOKEN_KEY); } catch { /* Storage may be disabled. */ }
   try {
     const raw = localStorage.getItem(CREDENTIALS_KEY);
     const parsed = raw ? JSON.parse(raw) : {};
@@ -218,28 +205,6 @@ export function saveCredentials(state: Partial<AppCredentials>): void {
     credentialBrokerUrl: normalizeCredentialBrokerUrl(state.credentialBrokerUrl),
   };
   safeLocalStorageSet(CREDENTIALS_KEY, JSON.stringify(credentials));
-}
-
-export function saveDirectNotionToken(token: string): void {
-  if (import.meta.env.PROD) {
-    localStorage.removeItem(DIRECT_NOTION_TOKEN_KEY);
-    return;
-  }
-  const cleaned = cleanSecretValue(token);
-  if (cleaned) localStorage.setItem(DIRECT_NOTION_TOKEN_KEY, cleaned);
-  else localStorage.removeItem(DIRECT_NOTION_TOKEN_KEY);
-}
-
-export function getDirectNotionToken(): string {
-  try {
-    if (import.meta.env.PROD) {
-      localStorage.removeItem(DIRECT_NOTION_TOKEN_KEY);
-      return '';
-    }
-    return cleanSecretValue(localStorage.getItem(DIRECT_NOTION_TOKEN_KEY)) || '';
-  } catch {
-    return '';
-  }
 }
 
 export function loadCredentialSession(): AppCredentials {

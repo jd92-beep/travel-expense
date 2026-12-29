@@ -341,7 +341,7 @@ function safeEnv(extra = {}) {
   for (const [key, value] of Object.entries(process.env)) {
     if (allowed.has(key) || key.startsWith('npm_')) env[key] = value;
   }
-  return { ...env, ...extra };
+  return { ...env, ...extra, COMPACT_SMOKE_SAFE_MODE: '1', REACT_SMOKE_SAFE_MODE: '1' };
 }
 
 function delay(ms) {
@@ -412,7 +412,8 @@ async function nextAvailableUrl(url, startPort) {
 }
 
 async function ensureServer({ name, cwd, url, port, base, expectedMarker, allowPortFallback }) {
-  if (await probe(url, expectedMarker)) {
+  if (!['localhost', '127.0.0.1'].includes(new URL(url).hostname)) throw new Error('Shared fixtures require a loopback server');
+  if (!allowPortFallback && await probe(url, expectedMarker)) {
     console.log(`[shared-contract] using existing ${name} server at ${url}`);
     return { process: null, url };
   }
@@ -641,7 +642,8 @@ function compactOnlySummary(state) {
 }
 
 async function collectNormalizedState(browser, target) {
-  const page = await browser.newPage();
+  const page = await browser.newPage({ viewport: { width: 360, height: 780 } });
+  let secretRequests = 0;
   page.on('console', (message) => {
     if (['error', 'warning'].includes(message.type())) {
       const text = message.text();
@@ -652,7 +654,11 @@ async function collectNormalizedState(browser, target) {
   });
   await page.route('**/*', async (route) => {
     const url = route.request().url();
-    if (url.startsWith(target.origin)) {
+    if (new URL(url).pathname.endsWith('/secrets.local.js')) {
+      secretRequests++;
+      return route.abort();
+    }
+    if (new URL(url).origin === target.origin) {
       await route.continue();
       return;
     }
@@ -666,6 +672,7 @@ async function collectNormalizedState(browser, target) {
     localStorage.clear();
     indexedDB.deleteDatabase('travel-expense-react');
     window.__disable_supabase_configured = true;
+    localStorage.setItem(key + ':direct-notion-token', 'synthetic-discard-only');
     localStorage.setItem('travel-expense-react:device-trust:v1', JSON.stringify({ ok: true, exp: Date.now() + 31_536_000_000 }));
     localStorage.setItem('travel-expense:supabase-auth:v1', JSON.stringify({
       access_token: 'contract-fake-access-token',
@@ -700,6 +707,34 @@ async function collectNormalizedState(browser, target) {
       return false;
     }
   }, { key: target.stateKey, initialSettingsUpdatedAt: fixture.settingsUpdatedAt }, { timeout: 15_000 });
+  // An old dev setting or injected global must never establish a mirror session.
+  const blocked = await page.evaluate(async ({ base, key }) => {
+    const { loadCredentials } = await import(base + 'src/lib/storage.ts');
+    const { canUseNotionMirror } = await import(base + 'src/lib/notionAccess.ts');
+    const { notionFetch } = await import(base + 'src/lib/notion.ts');
+    const state = JSON.parse(localStorage.getItem(key));
+    const oldKey = key + ':direct-notion-token';
+    localStorage.setItem(oldKey, 'synthetic-discard-only');
+    window.DEV_SECRETS = { notionToken: 'synthetic-discard-only' };
+    const noMirror = { ...state, credentialSession: '', credentialSessionExpiresAt: 0,
+      personalNotionConnected: false, proxy: 'https://proxy.invalid/' };
+    const fetch = window.fetch;
+    let requests = 0;
+    window.fetch = async () => { requests++; throw new Error('No network in this check'); };
+    try {
+      if (canUseNotionMirror(noMirror, false, 'fixture@example.invalid')) return false;
+      await notionFetch(noMirror, '/databases/fixture/query').then(
+        () => { throw new Error('Direct Notion access unexpectedly succeeded'); },
+        () => {},
+      );
+      loadCredentials();
+      return requests === 0 && localStorage.getItem(oldKey) === null;
+    } finally {
+      window.fetch = fetch;
+      delete window.DEV_SECRETS;
+    }
+  }, { base: new URL(target.url).pathname, key: storageKey });
+  if (!blocked || secretRequests) throw new Error(target.name + ': client attempted to use a local credential');
   const state = await page.evaluate((key) => JSON.parse(localStorage.getItem(key) || '{}'), target.stateKey);
   await page.close();
   return state;
@@ -743,7 +778,7 @@ try {
     url: reactUrl,
     port: 8914,
     base: '/travel-expense/react/',
-    expectedMarker: '<title>旅費 React Fresh</title>',
+    expectedMarker: '<title>旅費手帳 · Travel Expense</title>',
     allowPortFallback: !process.env.COMPACT_SHARED_CONTRACT_REACT_URL,
   });
   reactUrl = reactServer.url;

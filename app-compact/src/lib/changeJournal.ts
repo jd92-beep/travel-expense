@@ -1,7 +1,10 @@
+import { isVersionConflictError, isTransientSyncErrorMessage, restorePendingChanges } from '../../../contracts/ledger-recovery';
 // Node's strip-types runner needs the extension while Vite resolves this module normally.
 // @ts-expect-error TS5097: tsconfig intentionally keeps source imports extensionless.
 import { MAX_SYNC_RETRY_ATTEMPTS } from './constants.ts';
 import type { AppState, SyncQueueItem } from './types';
+
+export { isVersionConflictError, isTransientSyncErrorMessage };
 
 export type ChangeDraft = Pick<SyncQueueItem, 'type' | 'entityId' | 'op' | 'payload'>;
 
@@ -20,15 +23,8 @@ export type JournalResult = {
   error: string;
 };
 
-export const isVersionConflictError = (error?: string) => /40001|version conflict|版本衝突/i.test(error || '');
 export const canManuallyRetry = (item: SyncQueueItem) =>
   (item.status === 'failed' || item.status === 'error') && !isVersionConflictError(item.error);
-export function isTransientSyncErrorMessage(error: unknown): boolean {
-  const raw = (error instanceof Error
-    ? error.message
-    : String((error as { message?: unknown } | null)?.message || error || '')).toLowerCase();
-  return /failed to fetch|networkerror|network error|network (?:is )?unavailable|load failed|fetch failed|request timeout|timed out|timeout|connection|econn|enotfound|dns|socket|aborted|err_network|err_internet|err_connection|internet connection appears to be offline|service unavailable|\b502\b|\b503\b|\b504\b/.test(raw);
-}
 const queueKey = (item: Pick<SyncQueueItem, 'type' | 'entityId'>) =>
   `${item.type}:${item.entityId}`;
 
@@ -139,25 +135,6 @@ export function settleChange(
 }
 
 export function restoreJournal(queue: SyncQueueItem[] | undefined): JournalResult {
-  const restored = (queue || []).map((item): SyncQueueItem => {
-    if (item.status !== 'synced' && (isVersionConflictError(item.error || '') || item.attempts >= MAX_SYNC_RETRY_ATTEMPTS)) {
-      return { ...item, status: 'error', error: item.error || 'Sync retry limit reached' };
-    }
-    const failed = item.status === 'error' || item.status === 'failed';
-    // Only requeue retryable work that still has attempts left (and interrupted
-    // in-flight items). Exhausted and terminal failures stay visible across
-    // reloads — resurrecting them with a wiped error hides real breakage.
-    const retryable = failed
-      && !isVersionConflictError(item.error || '')
-      && item.attempts < MAX_SYNC_RETRY_ATTEMPTS
-      && isTransientSyncErrorMessage(item.error);
-    return item.status === 'syncing' || retryable
-      ? {
-          ...item,
-          status: 'queued',
-          error: undefined,
-        }
-      : item;
-  });
+  const restored = restorePendingChanges(queue, MAX_SYNC_RETRY_ATTEMPTS);
   return summarize(restored);
 }

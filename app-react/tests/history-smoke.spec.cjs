@@ -257,8 +257,9 @@ test('History relies on the single global boot pull instead of auto-pulling agai
 
   await page.goto(`${APP_URL}#history`);
   await expect(page.getByText('紀錄中心')).toBeVisible();
-  await expect.poll(() => notionPaths.filter((path) => path.endsWith('/query')).length, { timeout: 10000 }).toBe(3);
+  // One combined receipt/trip scan, one settings lookup.
+  await expect.poll(() => notionPaths.filter((path) => path.endsWith('/query')).length, { timeout: 10000 }).toBe(2);
   await page.waitForTimeout(1200);
-  expect(notionPaths.filter((path) => path.endsWith('/query'))).toHaveLength(3);
-  expect(notionRequests).toBeLessThanOrEqual(4);
+  expect(notionPaths.filter((path) => path.endsWith('/query'))).toHaveLength(2);
+  expect(notionRequests).toBeLessThanOrEqual(3);
 });

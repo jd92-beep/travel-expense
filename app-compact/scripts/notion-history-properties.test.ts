@@ -29,7 +29,8 @@ globalThis.fetch = async (input, init) => {
   const reply = (data: object) => Response.json({ ok: true, data });
   if (path === '/databases/' + state.notionDb) return reply({ properties: props });
   if (path.endsWith('/query')) {
-    if (!body.filter) {
+    if (!body.filter || body.filter.property === 'TripID') {
+      assert.deepEqual(body.filter, { property: 'TripID', rich_text: { equals: trip.id } });
       const rich = (t: string) => ({ type: 'rich_text', rich_text: [{ plain_text: t }] });
       return reply({ results: receiptTrips.map((id, i) => ({ id: 'page' + i, properties: {
         Store: { type: 'title', title: [{ plain_text: 'Cafe' }] }, SourceID: rich('r' + i), ...(id ? { TripID: rich(id) } : {}),
@@ -102,7 +103,8 @@ try {
   assert.equal(JSON.parse(oldBlocks.get('code-__meta_settings__')!).trips[0].name, longName);
   for (const foreign of [undefined, '', 'default', 'trip_default', 'dummy', 'another-trip']) {
     receiptTrips = [foreign, trip.id, foreign];
-    const pulled = await pullAll(state);
+    const other = { ...trip, id: 'another-trip', active: false };
+    const pulled = await pullAll({ ...state, trips: [trip, other] });
     assert.deepEqual(pulled.map(r => [r.sourceId, r.tripId]), [['r1', trip.id]]);
   }
 

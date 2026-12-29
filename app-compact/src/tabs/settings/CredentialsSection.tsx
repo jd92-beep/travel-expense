@@ -16,7 +16,6 @@ import {
   type ProviderStatus,
 } from '../../lib/credentialBroker';
 import {
-  hasDirectNotionToken,
 } from '../../lib/notion';
 import { extractNotionDatabaseId } from '../../lib/notionAccess';
 import { clearCredentialSession } from '../../lib/storage';
@@ -187,7 +186,7 @@ export function CredentialsSection({ ctx, brokerReady, personalNotionStatus, set
   }
 
   function requireBroker(label: string, allowCloudSync = false) {
-    if (brokerReady || hasDirectNotionToken() || (allowCloudSync && cloudSyncAvailable)) return true;
+    if (brokerReady || (allowCloudSync && cloudSyncAvailable)) return true;
     setStatus(`${label} 連線中斷，未傳送金鑰或憑證。`);
     return false;
   }
@@ -278,7 +277,7 @@ export function CredentialsSection({ ctx, brokerReady, personalNotionStatus, set
           Test Google
         </button>
       </div>)}
-      {showStressPanel && (<div className="rotation-box">
+      {import.meta.env.DEV && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) && showStressPanel && (<div className="rotation-box">
         <div className="form-grid">
           <label>Provider
             <select value={rotationProvider} onChange={(e) => setRotationProvider(e.target.value as CredentialProvider)}>

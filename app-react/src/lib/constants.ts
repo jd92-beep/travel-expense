@@ -4,20 +4,21 @@ import type { AppState, ItineraryDay, ThemePreference, TripThemeKey } from './ty
 // App build version — single source of truth, shown in the Settings build label.
 // RULE: bump this on every code change (patch for fixes, minor for features) and
 // keep package.json "version" in sync. See HANDOVER.md "Build Versioning Rule".
-export const APP_VERSION = '0.2.14';
+export const APP_VERSION = '0.2.15';
 
+export const MAX_SYNC_RETRY_ATTEMPTS = 3;
 export const STORAGE_KEY = 'boss-japan-tracker';
 export const DEFAULT_NOTION_DB = '3438d94d5f7c81878221fcda6d65d39d';
 export const DEFAULT_CREDENTIAL_BROKER_URL = 'https://travel-expense-credential-broker.ftjdfr.workers.dev';
 export const ALLOWED_CREDENTIAL_BROKER_URLS = [DEFAULT_CREDENTIAL_BROKER_URL] as const;
 export const APP_SCHEMA_VERSION = 4;
-export const DEFAULT_GOOGLE_BACKUP_MODEL = 'gemma-4-31b';
+export const DEFAULT_GOOGLE_BACKUP_MODEL = 'gemma-4-31b-it';
 export const DEFAULT_SCAN_VOICE_MODEL_ID = `google/${DEFAULT_GOOGLE_BACKUP_MODEL}`;
 export const DEFAULT_KIMI_PRIMARY_MODEL_ID = 'kimi/kimi-code';
 export const DEFAULT_TRIP_UPDATE_MODEL_ID = 'mimo/mimo-v2.5-pro';
 
-const STALE_GOOGLE_BACKUP_MODELS = new Set(['gemma-3-27b-it', 'gemma-4-31b-it', 'gemma-4-26b-a4b-it']);
-const LEGACY_SCAN_VOICE_DEFAULTS = new Set(['kimi/kimi-code', 'kimi-code', 'kimi/kimi-k2.6', 'kimi-k2.6']);
+const STALE_GOOGLE_BACKUP_MODELS = new Set(['gemma-3-27b-it', 'gemma-4-31b', 'gemma-4-26b-a4b-it']);
+const LEGACY_SCAN_VOICE_DEFAULTS = new Set(['google/gemma-4-31b', 'kimi/kimi-code', 'kimi-code', 'kimi/kimi-k2.6', 'kimi-k2.6']);
 const LEGACY_EMAIL_TRIP_DEFAULTS = new Set(['', 'kimi-code', 'kimi/kimi-for-coding', 'kimi-for-coding']);
 
 export const AI_MODELS = [
@@ -29,7 +30,7 @@ export const AI_MODELS = [
   { id: 'google/gemini-2.5-flash', name: 'Google Gemini 2.5 Flash' },
   { id: 'google/gemini-3.1-flash', name: 'Google Gemini 3.1 Flash' },
   { id: 'google/gemini-3.1-flash-lite', name: 'Google Gemini 3.1 Flash Lite' },
-  { id: 'google/gemma-4-31b', name: 'Google Gemma 4 31B' },
+  { id: 'google/gemma-4-31b-it', name: 'Google Gemma 4 31B' },
   { id: 'google/gemma-4-26b', name: 'Google Gemma 4 26B' },
   { id: 'mimo/mimo-v2.5', name: 'Mimo v2.5' },
   { id: 'mimo/mimo-v2.5-pro', name: 'Mimo v2.5 Pro' },
@@ -38,6 +39,7 @@ export const AI_MODELS = [
   { id: 'volcano/minimax-m3', name: 'Volcano (minimax-m3)' },
   { id: 'volcano/minimax-m2.7', name: 'Volcano (minimax-m2.7)' },
   { id: 'volcano/doubao-seed-2.0-mini', name: 'Volcano (doubao-seed-2.0-mini)' },
+  { id: 'volcano/kimi-k3', name: 'Volcano (kimi-k3)' },
 ] as const;
 
 export function parseThemePreference(value: unknown): ThemePreference | undefined {

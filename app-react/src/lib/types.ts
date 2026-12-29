@@ -292,6 +292,7 @@ export interface SyncQueueItem {
     notionPageId?: string;
     supabaseId?: string;
     tripId?: string;
+    tripSupabaseId?: string;
     sourceId?: string;
     tombstoneKey?: string;
     version?: number;
@@ -345,6 +346,7 @@ export interface AppState {
   notionDeletedSourceIds?: string[];
   receiptTombstones?: Record<string, ReceiptTombstone>;
   syncQueue?: SyncQueueItem[];
+  deletedTripIds?: string[];
   settingsUpdatedAt?: number;
   lastSyncedAt?: number;
   globalSyncStatus?: GlobalSyncStatus;

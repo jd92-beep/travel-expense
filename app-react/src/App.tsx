@@ -73,9 +73,19 @@ export function App() {
   // The stored session is only a first-paint hint while supabase-js resolves it.
   // Once auth settles, a null session means its refresh token is no longer valid.
   const effectiveSupabaseSession = supabaseAuth.session || (supabaseAuth.loading ? localSupabaseSession : null);
+  const storageScope = hasSupabaseSession(effectiveSupabaseSession) ? `supabase:${effectiveSupabaseSession.user.id}` : 'local';
+  // A change of owner must discard open editors, previews and async callbacks.
+  // Normal refreshes keep the same key and never interrupt an edit.
+  return <AccountApp key={storageScope} storageScope={storageScope} supabaseAuth={supabaseAuth} effectiveSupabaseSession={effectiveSupabaseSession} />;
+}
+
+function AccountApp({ storageScope, supabaseAuth, effectiveSupabaseSession }: {
+  storageScope: string;
+  supabaseAuth: ReturnType<typeof useSupabaseAuth>;
+  effectiveSupabaseSession: Session | null;
+}) {
   const isCloudSyncActive = hasSupabaseSession(effectiveSupabaseSession);
   const userEmail = effectiveSupabaseSession?.user?.email || null;
-  const storageScope = hasSupabaseSession(effectiveSupabaseSession) ? `supabase:${effectiveSupabaseSession.user.id}` : 'local';
   const { state, setState, updateState, upsertReceipt, deleteReceipt, resetLocal, clearPersistedScope, isHydratingScope } = useAppState(isCloudSyncActive, storageScope, userEmail);
   useEffect(() => {
     const session = supabaseAuth.session;
@@ -235,14 +245,14 @@ export function App() {
 
   // Open the app on Scan unless the URL explicitly requests another tab.
   useEffect(() => {
-    if (didHydrateTab.current) return;
+    if (isHydratingScope || didHydrateTab.current) return;
     didHydrateTab.current = true;
     const hash = window.location.hash.slice(1);
     if (!hash) {
       setTab(DEFAULT_LAUNCH_TAB);
       if (state.lastTab !== DEFAULT_LAUNCH_TAB) updateState({ lastTab: DEFAULT_LAUNCH_TAB });
     }
-  }, [state.lastTab, updateState]);
+  }, [isHydratingScope, state.lastTab, updateState]);
 
   useEffect(() => {
     let alive = true;
@@ -536,7 +546,7 @@ export function App() {
                 syncQueue: [
                   ...(prev.syncQueue || []).filter((item) => item.type !== queue.type || item.entityId !== queue.entityId),
                   queue,
-                ].slice(-500),
+                ],
               };
             });
             setEditing(undefined);
@@ -549,10 +559,8 @@ export function App() {
     </TripThemeProvider>
   );
 
+  if (isHydratingScope) return <LoadingState label="載入帳號資料" />;
   if (supabaseAuth.configured) {
-    if (isCloudSyncActive && isHydratingScope) {
-      return <LoadingState label="載入帳號資料" />;
-    }
     return <SupabaseGate auth={supabaseAuth}>{appContent}</SupabaseGate>;
   }
 

@@ -1,7 +1,6 @@
 import { activeTrip } from '../domain/trip/normalize';
 import { DEFAULT_NOTION_DB, isBoss } from './constants';
 import { hasCredentialBrokerSession, currentBrokerSession } from './credentialBroker';
-import { hasDirectNotionToken } from './notion';
 import type { AppState } from './types';
 
 export function configuredNotionDatabaseId(state: AppState): string {
@@ -25,7 +24,7 @@ export function canUseNotionMirror(state: AppState, cloudSyncAvailable = false, 
   if (cloudSyncAvailable) {
     return hasUserScopedNotionDatabase(state) && state.personalNotionConnected === true;
   }
-  return hasCredentialBrokerSession(state) || hasDirectNotionToken();
+  return hasCredentialBrokerSession(state);
 }
 
 export function notionMirrorGuardMessage(state: AppState, cloudSyncAvailable = false, userEmail: string | null = null): string {
@@ -36,7 +35,7 @@ export function notionMirrorGuardMessage(state: AppState, cloudSyncAvailable = f
   if (cloudSyncAvailable && state.personalNotionConnected !== true) {
     return '請先喺 Settings 連接你自己嘅 Personal Notion notebook。';
   }
-  if (!hasCredentialBrokerSession(state) && !hasDirectNotionToken()) {
+  if (!hasCredentialBrokerSession(state)) {
     return 'Credential Broker session 未連線；Notion token 未送出。';
   }
   return '';

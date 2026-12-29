@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 const base = process.env.VITE_BASE_PATH || (process.env.VERCEL ? '/' : '/travel-expense/compact/');
 const srcPath = fileURLToPath(new URL('./src', import.meta.url));
 const cnPath = fileURLToPath(new URL('./src/lib/cn.ts', import.meta.url));
-const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+const appRoot = fileURLToPath(new URL('.', import.meta.url));
+const contracts = fileURLToPath(new URL('../contracts', import.meta.url));
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), {
@@ -44,11 +45,13 @@ export default defineConfig({
     // Concurrent edits must not reload a fixture halfway through a user flow.
     ...(process.env.COMPACT_SMOKE_SAFE_MODE === '1' ? { watch: null, hmr: false } : {}),
     fs: {
-      allow: [srcPath, repoRoot],
+      // Never expose sibling apps, local service configuration or audit output.
+      allow: [appRoot, contracts],
       deny: [
-        '**/.env*', '**/.dev.vars*', '**/*.{crt,pem}', '**/.git/**',
-        '**/secrets.local.*', '**/.broker-vault-session*.json',
+        '**/.env*', '**/.dev.vars*', '**/*.{crt,pem,jks,p12,keystore}', '**/.git/**',
+        '**/secrets.local.*', '**/.broker-vault-session*.json', '**/keystore.properties',
         '**/credential-seed*.json', '**/credential-vault*.json', '**/.wrangler/**',
+        '**/.tmp/**', '**/.impeccable/**', '**/test-results/**',
       ],
     },
   },

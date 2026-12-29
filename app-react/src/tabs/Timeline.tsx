@@ -116,7 +116,7 @@ export function Timeline({ state, setState, onOpen }: { state: AppState; setStat
       <MagicCard className="timeline-command p-0 rounded-[32px] overflow-hidden relative w-full border border-white/50 shadow-[0_20px_60px_-15px_rgba(45,110,72,0.25)]">
         <ShineBorder className="opacity-80 timeline-command-shine" shineColor={['#2D6E48', '#D4A843']} borderWidth={3} />
         <div className="absolute inset-0 bg-gradient-to-br from-[#2D6E48] via-[#D4A843] to-[#C23B5E] opacity-[0.25] mix-blend-multiply timeline-command-blend" />
-        <div className="absolute inset-0 bg-[url('https://www.transparenttextures.com/patterns/cubes.png')] opacity-20 mix-blend-overlay timeline-command-texture" />
+        <div aria-hidden="true" style={{ backgroundImage: 'var(--canva-ledger-pattern)' }} className="absolute inset-0 pointer-events-none opacity-20 mix-blend-overlay timeline-command-texture" />
         <div className="absolute inset-0 bg-gradient-to-t from-white/40 via-transparent to-white/10 timeline-command-wash" />
         
         <div className="relative z-10 w-full timeline-command-inner">

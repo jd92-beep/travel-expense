@@ -1,5 +1,7 @@
+import { mergeMirrorRows } from '../../../contracts/ledger-mirror';
+import { pruneRevokedTrips } from '../../../contracts/ledger-access';
 import { useCallback, useEffect, useMemo, useRef, type Dispatch, type SetStateAction } from 'react';
-import { archiveReceipt, pullAll, pullTrips, pullSettingsMeta, pushReceipt, pushSettingsMeta, pushTripPage } from './notion';
+import { archiveReceipt, pullMirrorLedger, pullSettingsMeta, pushReceipt, pushSettingsMeta, pushTripPage } from './notion';
 import { canUseNotionMirror } from './notionAccess';
 import { recordClientHeartbeat } from './clientHeartbeat';
 import { archiveSupabaseReceipt, createSharedTripOutboxSupabaseAdapter, hasSupabaseSession, isSupabaseConfigured, pullSupabaseData, pushSupabaseSettings, uploadReceiptPhoto, upsertSupabaseReceipt, upsertSupabaseTrip } from './supabase';
@@ -610,23 +612,24 @@ export function useSyncEngine(
       const cloudSession = hasSupabaseSession(supabaseSessionRef.current) ? supabaseSessionRef.current : null;
       const hasCloudSync = !!cloudSession;
       const hasNotionSync = canUseNotionMirror(stateRef.current, hasCloudSync, cloudSession?.user?.email || null);
-      const [supabaseResult, tripsResult, receiptsResult, settingsResult] = await Promise.allSettled([
+      const requested = stateRef.current;
+      const [supabaseResult, mirrorResult, settingsResult] = await Promise.allSettled([
         cloudSession ? pullSupabaseData(cloudSession, stateRef.current) : Promise.resolve({ trips: [], receipts: [], tombstones: [], settings: undefined }),
-        hasNotionSync ? pullTrips(stateRef.current) : Promise.resolve([]),
-        hasNotionSync ? pullAll(stateRef.current) : Promise.resolve([]),
+        hasNotionSync ? pullMirrorLedger(requested) : Promise.resolve({ trips: [], receipts: [] }),
         hasNotionSync && !hasCloudSync ? pullSettingsMeta(stateRef.current) : Promise.resolve(null),
       ]);
       if (!isOperationCurrent(generation)) return;
       const supabaseData = supabaseResult.status === 'fulfilled' ? supabaseResult.value : { trips: [], receipts: [], tombstones: [] };
-      const trips = [...supabaseData.trips, ...(tripsResult.status === 'fulfilled' ? tripsResult.value : [])];
-      const receipts = [...supabaseData.receipts, ...(receiptsResult.status === 'fulfilled' ? receiptsResult.value : [])];
+      const { trips, receipts } = mergeMirrorRows<TripProfile, Receipt>(supabaseData,
+        mirrorResult.status === 'fulfilled' ? mirrorResult.value : { trips: [], receipts: [] },
+        requested, hasCloudSync);
       const settingsCandidates = [
         supabaseData.settings,
         settingsResult.status === 'fulfilled' ? settingsResult.value : null,
       ].filter((candidate): candidate is Partial<AppState> => !!candidate);
       settingsCandidates.sort((a, b) => Number(a.settingsUpdatedAt || 0) - Number(b.settingsUpdatedAt || 0));
       const settings = settingsCandidates.length ? settingsCandidates[settingsCandidates.length - 1] : null;
-      const pullRejections = [supabaseResult, tripsResult, receiptsResult, settingsResult]
+      const pullRejections = [supabaseResult, mirrorResult, settingsResult]
         .filter((result): result is PromiseRejectedResult => result.status === 'rejected')
         .map((result) => result.reason);
       const pullErrors = pullRejections.map(redactError);
@@ -674,8 +677,11 @@ export function useSyncEngine(
                 ? rawSettingsTrips.filter((trip) => !trip?.supabaseId || authorizedSupabaseIds.has(trip.supabaseId))
                 : rawSettingsTrips;
               const tripsById = new Map((finalState.trips || []).map((trip) => [trip.id, trip]));
+              const hidden = new Set(current.deletedTripIds || []);
               for (const trip of settingsTrips) {
-                if (trip?.id) tripsById.set(trip.id, { ...tripsById.get(trip.id), ...trip });
+                if (trip?.id && !hidden.has(trip.id) && !tripsById.get(trip.id)?.supabaseId) {
+                  tripsById.set(trip.id, { ...tripsById.get(trip.id), ...trip });
+                }
               }
               const mergedTrips = (settingsTrips.length ? [...tripsById.values()] : finalState.trips) || [];
               const settingsActiveTripId = typeof settings.activeTripId === 'string' &&
@@ -764,68 +770,10 @@ export function useSyncEngine(
             }
           }
           if (cloudPullAuthoritative) {
-            const purgedTripIds = new Set(
-              (finalState.trips || [])
-                .filter((trip) => trip.supabaseId && !authorizedSupabaseIds.has(trip.supabaseId))
-                .map((trip) => trip.id),
-            );
-            if (purgedTripIds.size) {
-              purgedTripNames = (finalState.trips || [])
-                .filter((trip) => purgedTripIds.has(trip.id))
-                .map((trip) => String(trip.name || '').trim())
-                .filter(Boolean);
-              const remainingTrips = (finalState.trips || []).filter((trip) => !purgedTripIds.has(trip.id));
-              const removedReceiptIds = new Set(
-                (finalState.receipts || []).filter((receipt) => receipt.tripId && purgedTripIds.has(receipt.tripId)).map((receipt) => receipt.id),
-              );
-              const remainingReceipts = (finalState.receipts || []).filter((receipt) => !receipt.tripId || !purgedTripIds.has(receipt.tripId));
-              const nextTrip = remainingTrips.find((trip) => trip.id === finalState.activeTripId && !trip.archived)
-                || remainingTrips.find((trip) => !trip.archived) || remainingTrips[0];
-              const nextActiveTripId = nextTrip?.id || '';
-              const removedSpotKeys = new Set((finalState.trips || []).filter((trip) => purgedTripIds.has(trip.id))
-                .flatMap((trip) => (trip.itinerary || []).flatMap((day) =>
-                  (day.spots || []).flatMap((spot, idx) => [spot.spotId, spot.id, `${day.date}_${idx}`]))));
-              const peopleByTripId = Object.fromEntries(
-                Object.entries(finalState.peopleByTripId || {}).filter(([tripId]) => !purgedTripIds.has(tripId)),
-              );
-              const shareRatiosByTripId = Object.fromEntries(
-                Object.entries(finalState.shareRatiosByTripId || {}).filter(([tripId]) => !purgedTripIds.has(tripId)),
-              );
-              finalState = {
-                ...finalState,
-                trips: remainingTrips.map((trip) => ({ ...trip, active: trip.id === nextActiveTripId && !trip.archived })),
-                receipts: remainingReceipts,
-                activeTripId: nextActiveTripId,
-                peopleByTripId,
-                shareRatiosByTripId,
-                // Empty trips + stale compatibility fields are interpreted as a
-                // legacy single trip on the next boot, resurrecting revoked data.
-                itineraryOverrides: Object.fromEntries(
-                  Object.entries(finalState.itineraryOverrides || {}).filter(([key]) => !removedSpotKeys.has(key)),
-                ),
-                ...(nextActiveTripId !== finalState.activeTripId || purgedTripIds.has(current.activeTripId || '') ? {
-                  tripName: nextTrip?.name || '',
-                  tripDateRange: { start: nextTrip?.startDate || '', end: nextTrip?.endDate || '' },
-                  budget: nextTrip?.budget ?? 0,
-                  tripCurrency: nextTrip?.currencies?.find((code) => code !== 'HKD') || nextTrip?.homeCurrency || 'HKD',
-                  customItinerary: nextTrip?.itinerary || [],
-                  persons: peopleByTripId[nextActiveTripId] || DEFAULT_STATE.persons,
-                  shareRatios: shareRatiosByTripId[nextActiveTripId] || {},
-                } : {}),
-                receiptTombstones: Object.fromEntries(
-                  Object.entries(finalState.receiptTombstones || {}).filter(([, tombstone]) => !purgedTripIds.has(tombstone.tripId)),
-                ),
-                notionDeletedSourceIds: (finalState.notionDeletedSourceIds || []).filter(
-                  (key) => ![...purgedTripIds].some((tripId) => key.startsWith(`${tripId}::`)),
-                ),
-                syncQueue: (finalState.syncQueue || []).filter((item) =>
-                  !removedReceiptIds.has(item.entityId)
-                  && !(item.type === 'trip' && purgedTripIds.has(item.entityId))
-                  && !(item.payload?.tripId && purgedTripIds.has(item.payload.tripId))),
-              };
-              console.warn('[SyncEngine] purged revoked/deleted trips from local cache:', purgedTripIds.size);
-              purgedTripCount = purgedTripIds.size;
-            }
+            const result = pruneRevokedTrips(finalState, current, requested, authorizedSupabaseIds, DEFAULT_STATE.persons);
+            finalState = result.state;
+            purgedTripCount = result.removed.length;
+            purgedTripNames = result.removed.filter(Boolean);
           }
           // Server truth beats the local flag: if this pull shows no storage photo for a
           // receipt we thought was uploaded, the object was deleted server-side (storage wipe,

@@ -2,7 +2,7 @@ import { Camera, CheckCircle2, Mail, Mic, RefreshCw, Repeat2 } from 'lucide-reac
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties } from 'react';
 import { ActionRippleButton, GlassCard, Reveal, StatefulActionButton, StatusPill, Toast } from '../components/ui';
 import { ShimmerButton } from '../components/ui/shimmer-button';
-import { heuristicReceiptFromText, parseTextWithAi, scanReceiptImage } from '../lib/ai';
+import { heuristicReceiptFromText, isQuotaOrRateLimitError, parseTextWithAi, scanReceiptImage } from '../lib/ai';
 import { convertAmount, fetchLiveCurrencySnapshot, loadCurrencySnapshot, SUPPORTED_CURRENCIES, type CurrencySnapshot } from '../lib/currency';
 import { compressPhoto } from '../lib/domain';
 import type { AppState, Receipt } from '../lib/types';
@@ -251,6 +251,7 @@ export function Scan({
     if (mountedRef.current) setStatus(`解析 ${list.length} 張 email 截圖…`);
     try {
       const receipts: Receipt[] = [];
+      let stopped = '';
       for (const file of list) {
         if (file.size > 5_000_000) {
           if (mountedRef.current) setStatus('圖片太大（超過 5MB），請先壓縮。');
@@ -274,6 +275,10 @@ export function Scan({
         try {
           receipts.push(await scanReceiptImage(file, state));
         } catch (error) {
+          if (isQuotaOrRateLimitError(error)) {
+            stopped = error instanceof Error ? error.message : '用量已達上限';
+            break;
+          }
           receipts.push({
             id: `email_img_${Date.now()}_${Math.random().toString(16).slice(2)}`,
             store: `⏳ 截圖解析失敗: ${safeFileStem(file)}`,
@@ -291,7 +296,7 @@ export function Scan({
         }
       }
       setBatch(receipts.map((r) => ({ ...r, source: 'react-email-image', store: r.store.startsWith('⏳ ') ? r.store : `⏳ ${r.store}`, selected: true })));
-      if (mountedRef.current) setStatus(`已解析 ${receipts.length} 筆截圖，請核對後保存。`);
+      if (mountedRef.current) setStatus(stopped ? `已停止：${stopped}。已完成 ${receipts.length} / ${list.length} 張。` : `已解析 ${receipts.length} 筆截圖，請核對後保存。`);
     } catch (error) {
       if (mountedRef.current) setStatus(`截圖解析失敗：${error instanceof Error ? error.message : String(error)}`);
     } finally {

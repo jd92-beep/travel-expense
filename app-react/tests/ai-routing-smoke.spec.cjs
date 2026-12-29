@@ -2,9 +2,38 @@ const { test, expect } = require('@playwright/test');
 
 test.use({ viewport: { width: 390, height: 844 } });
 
+// Emulate the current Google-bound device envelope; no key, real provider
+// session or unmocked AI traffic is used by either test mode.
+async function installPersonalFixture(page, session) {
+  const id = session?.user.id || '97000000-0000-4000-8000-000000000001';
+  const issuer = 'https://test-travel-expense.supabase.co/auth/v1';
+  const sid = 'fixture-session-a';
+  const claims = { iss: issuer, sub: id, session_id: sid, exp: Date.now() / 1000 + 3600, amr: [{ method: 'oauth' }] };
+  const access = 'fixture.' + Buffer.from(JSON.stringify(claims)).toString('base64') + '.fixture';
+  if (session) {
+    session.access_token = access;
+    session.user.identities = [{ provider: 'google' }];
+  }
+  await page.route('**/src/lib/supabase.ts', route => route.fulfill({ contentType: 'application/javascript', body: `
+    export * from '/travel-expense/react/src/lib/supabase.ts?actual';
+    const prefix = ${JSON.stringify('travel-expense:personal-ai:v1:' + encodeURIComponent(issuer) + ':' + id + ':')};
+    const envelope = {version:1,iv:'AAAAAAAAAAAAAAAA',ciphertext:'QUJDRA=='};
+    localStorage.setItem(prefix+'session', JSON.stringify({id:'fixture-session-a',grant:envelope}));
+    for(const provider of ['google','kimi','mimo']) localStorage.setItem(prefix+provider,JSON.stringify(envelope));
+    ${session ? '' : `export function getSupabaseClient(){
+      return {auth:{getSession:async()=>({data:{session:{
+        access_token:${JSON.stringify(access)},user:{id:${JSON.stringify(id)},identities:[{provider:'google'}]}
+      }}})}};
+    }`}
+  ` }));
+  await page.route('**/mimo/json', route => route.fulfill({status: 500,json: { ok:false, error:'Unexpected fallback' }}));
+}
+
+
 test('AI routing migrates stale scan settings and honors valid selected models', async ({ page }) => {
   test.skip(process.env.SUPABASE_AI_SMOKE === '1', 'Run this broker-session smoke without Supabase env.');
   const calls = [];
+  await installPersonalFixture(page);
 
   await page.route('**/secrets.local.js', async (route) => route.fulfill({
     status: 200,
@@ -16,7 +45,11 @@ test('AI routing migrates stale scan settings and honors valid selected models',
     const body = route.request().postDataJSON();
     calls.push({ provider: 'google', kind: body.kind, model: body.model });
     const store = body.kind === 'scan' ? 'Gemma Scan Mart' : 'Gemma Voice Cafe';
-    const data = body.kind === 'scan'
+    const data = body.kind === 'trip'
+      ? { trip: {name: 'Gemini Seoul Trip', destinationSummary: 'Seoul', startDate: '2026-07-10', endDate: '2026-07-12',
+          homeCurrency: 'HKD', currencies: ['HKD','KRW'], itinerary: [{date: '2026-07-10', day: 1, region: 'Seoul',
+          spots: [{time: '18:00', name: 'Hongdae', type: 'sightseeing'}]}]}, warnings: [], changes: [] }
+      : body.kind === 'scan'
       ? {
           store,
           total: 1234,
@@ -43,83 +76,9 @@ test('AI routing migrates stale scan settings and honors valid selected models',
     });
   });
 
-  await page.route('**/kimi/json', async (route) => {
-    const body = route.request().postDataJSON();
-    calls.push({ provider: 'kimi', kind: body.kind, model: body.model });
-    const data = body.kind === 'trip'
-      ? {
-          trip: {
-            name: 'Kimi Seoul Trip',
-            destinationSummary: 'Seoul',
-            startDate: '2026-07-10',
-            endDate: '2026-07-12',
-            homeCurrency: 'HKD',
-            currencies: ['HKD', 'KRW'],
-            itinerary: [{
-              date: '2026-07-10',
-              day: 1,
-              region: 'Seoul',
-              city: 'Seoul',
-              country: 'South Korea',
-              timezone: 'Asia/Seoul',
-              currency: 'KRW',
-              highlight: 'Arrival',
-              spots: [{ time: '18:00', name: 'Hongdae', type: 'sightseeing' }],
-            }],
-          },
-          summary: 'Kimi parsed trip update',
-          warnings: [],
-          changes: ['Detected new Seoul trip.'],
-        }
-      : [{
-          store: 'Kimi Email Lunch',
-          total: 888,
-          date: '2026-05-08',
-          time: '12:30',
-          category: 'food',
-          payment: 'credit',
-        }];
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ ok: true, data }),
-    });
-  });
-
-  await page.route('**/trip/intelligence', async (route) => {
-    const body = route.request().postDataJSON();
-    calls.push({ provider: 'kimi', kind: 'trip', model: body.model });
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        ok: true,
-        data: {
-          trip: {
-            name: 'Kimi Seoul Trip',
-            destinationSummary: 'Seoul',
-            startDate: '2026-07-10',
-            endDate: '2026-07-12',
-            homeCurrency: 'HKD',
-            currencies: ['HKD', 'KRW'],
-            itinerary: [{
-              date: '2026-07-10',
-              day: 1,
-              region: 'Seoul',
-              city: 'Seoul',
-              country: 'South Korea',
-              timezone: 'Asia/Seoul',
-              currency: 'KRW',
-              highlight: 'Arrival',
-              spots: [{ time: '18:00', name: 'Hongdae', type: 'sightseeing' }],
-            }],
-          },
-          summary: 'Kimi parsed trip update',
-          warnings: [],
-          changes: ['Detected new Seoul trip.'],
-        },
-      }),
-    });
+  await page.route('**/kimi/json', async route => {
+    calls.push({provider: 'kimi', kind: route.request().postDataJSON().kind});
+    await route.fulfill({status: 500, json: {ok: false, error: 'Unexpected fallback'}});
   });
 
   await page.addInitScript(() => {
@@ -177,14 +136,15 @@ test('AI routing migrates stale scan settings and honors valid selected models',
   if ((await tripUpdate.getAttribute('aria-expanded')) !== 'true') await tripUpdate.click();
   await page.getByPlaceholder(/下次/).fill('下次 2026-07-10 至 2026-07-12 去首爾，第一晚住弘大。');
   await page.getByRole('button', { name: /用已選模型分析/ }).click();
-  await expect(page.getByRole('heading', { name: 'Kimi Seoul Trip' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Gemini Seoul Trip' })).toBeVisible();
 
+  expect(calls).toHaveLength(4);
   expect(calls).toEqual(expect.arrayContaining([
-    expect.objectContaining({ provider: 'google', kind: 'scan', model: 'gemma-4-31b' }),
-    expect.objectContaining({ provider: 'google', kind: 'voice', model: 'gemma-4-31b' }),
+    expect.objectContaining({ provider: 'google', kind: 'scan', model: 'gemma-4-31b-it' }),
+    expect.objectContaining({ provider: 'google', kind: 'voice', model: 'gemma-4-31b-it' }),
     expect.objectContaining({ provider: 'google', kind: 'email', model: 'gemini-3.1-flash' }),
     expect.objectContaining({ provider: 'google', kind: 'trip', model: 'gemini-3.1-flash' }),
-    expect.objectContaining({ provider: 'kimi', kind: 'trip', model: 'kimi-code' }),
+
   ]));
   expect(calls.some((call) => call.kind === 'scan' && call.provider === 'kimi')).toBe(false);
   expect(calls.some((call) => call.kind === 'voice' && call.provider === 'kimi')).toBe(false);
@@ -194,6 +154,7 @@ test('AI routing migrates stale scan settings and honors valid selected models',
 test('AI routing stops provider fallback when broker quota is exceeded', async ({ page }) => {
   test.skip(process.env.SUPABASE_AI_SMOKE === '1', 'Run this broker-session smoke without Supabase env.');
   const calls = [];
+  await installPersonalFixture(page);
 
   await page.route('**/secrets.local.js', async (route) => route.fulfill({
     status: 200,
@@ -264,7 +225,7 @@ test('AI routing stops provider fallback when broker quota is exceeded', async (
   await expect(page.getByLabel('備註')).toHaveValue(/Supabase AI daily quota exceeded/);
 
   expect(calls).toEqual([
-    expect.objectContaining({ provider: 'google', kind: 'scan', model: 'gemma-4-31b' }),
+    expect.objectContaining({ provider: 'google', kind: 'scan', model: 'gemma-4-31b-it' }),
   ]);
 });
 
@@ -289,6 +250,7 @@ test('Supabase users can call required AI primaries without a broker password se
     },
   };
   const calls = [];
+  await installPersonalFixture(page, session);
 
   await page.route('https://test-travel-expense.supabase.co/auth/v1/**', async (route) => {
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ user: session.user }) });
@@ -400,10 +362,13 @@ test('Supabase users can call required AI primaries without a broker password se
       lastTab: 'scan',
       receipts: [],
       syncQueue: [],
+      activeTripId: 'ai_fixture_trip', autoSync: false,
+      trips: [{ id: 'ai_fixture_trip', name: 'Fixture', destinationSummary:'Test', startDate:'2026-05-08', endDate:'2026-05-09',
+        homeCurrency:'HKD',currencies:['HKD','JPY'], timezones:['Asia/Tokyo'],version:1,active:true,itinerary:[],createdAt:1,updatedAt:1 }],
       scanModel: 'kimi/kimi-code',
       voiceModel: 'kimi/kimi-code',
-      emailModel: 'google/gemini-3.1-flash',
-      tripUpdateModel: 'google/gemini-3.1-flash',
+      emailModel: 'kimi/kimi-code',
+      tripUpdateModel: 'kimi/kimi-code',
     }));
   }, { userId, session });
 
@@ -439,39 +404,40 @@ test('Supabase users can call required AI primaries without a broker password se
 
   await nav.getByRole('button', { name: '設定', exact: true }).click();
   await expect(page.getByText('設定控制中心')).toBeVisible();
-  const tripUpdate = page.getByRole('button', { name: /行程更新卡片/ });
+  const tripUpdate = page.getByRole('button', { name: /AI 行程更新/ });
   if ((await tripUpdate.getAttribute('aria-expanded')) !== 'true') await tripUpdate.click();
   await page.getByPlaceholder(/下次/).fill('下次 2026-07-10 至 2026-07-12 去首爾。');
-  await page.getByRole('button', { name: /用 Kimi 分析/ }).click();
+  await page.getByRole('button', { name: /用已選模型分析/ }).click();
   await expect(page.getByRole('heading', { name: 'Supabase Kimi Seoul' })).toBeVisible();
 
+  expect(calls).toHaveLength(4);
   expect(calls).toEqual(expect.arrayContaining([
     expect.objectContaining({
       provider: 'google',
       kind: 'scan',
-      model: 'gemma-4-31b',
-      supabaseAuth: 'Bearer test-ai-access-token',
+      model: 'gemma-4-31b-it',
+      supabaseAuth: 'Bearer ' + session.access_token,
       brokerSession: '',
     }),
     expect.objectContaining({
       provider: 'google',
       kind: 'voice',
-      model: 'gemma-4-31b',
-      supabaseAuth: 'Bearer test-ai-access-token',
+      model: 'gemma-4-31b-it',
+      supabaseAuth: 'Bearer ' + session.access_token,
       brokerSession: '',
     }),
     expect.objectContaining({
       provider: 'kimi',
       kind: 'email',
       model: 'kimi-code',
-      supabaseAuth: 'Bearer test-ai-access-token',
+      supabaseAuth: 'Bearer ' + session.access_token,
       brokerSession: '',
     }),
     expect.objectContaining({
       provider: 'kimi',
       kind: 'trip',
       model: 'kimi-code',
-      supabaseAuth: 'Bearer test-ai-access-token',
+      supabaseAuth: 'Bearer ' + session.access_token,
       brokerSession: '',
     }),
   ]));
@@ -479,4 +445,28 @@ test('Supabase users can call required AI primaries without a broker password se
   expect(calls.some((call) => call.kind === 'voice' && call.provider === 'kimi')).toBe(false);
   expect(calls.some((call) => call.kind === 'email' && call.provider === 'google')).toBe(false);
   expect(calls.some((call) => call.kind === 'trip' && call.provider === 'google')).toBe(false);
+});
+
+test('Trip 429 stops on the selected provider and preserves the original paragraph', async ({ page }) => {
+  test.skip(process.env.SUPABASE_AI_SMOKE === '1', 'Unscoped test with a mocked Google identity.');
+  await installPersonalFixture(page);
+  const calls = [];
+  await page.route('**/*/json', async route => {
+    const body = route.request().postDataJSON();
+    calls.push([body.kind, body.model, body.input?.task]);
+    await route.fulfill({ status: 429, json: { ok: false, error: 'Daily quota exceeded' } });
+  });
+  await page.addInitScript(() => {
+    localStorage.setItem('travel-expense-react:device-trust:v1', JSON.stringify({ ok:true, exp: Date.now()+600000 }));
+    localStorage.setItem('boss-japan-tracker', JSON.stringify({ autoSync:false, tripUpdateModel:'google/gemini-3.1-flash' }));
+  });
+  await page.goto('http://localhost:8902/travel-expense/react/#settings');
+  const panel = page.getByRole('button', { name: /AI 行程更新/ });
+  if ((await panel.getAttribute('aria-expanded')) !== 'true') await panel.click();
+  const source = '2026-07-10 09:00 Seoul palace · 15:00 Visit museum';
+  await page.getByPlaceholder(/下次/).fill(source);
+  await page.getByRole('button', { name: /用已選模型分析/ }).click();
+  await expect(page.getByText(/Daily quota exceeded/).first()).toBeVisible();
+  await expect(page.getByPlaceholder(/下次/)).toHaveValue(source);
+  expect(calls).toEqual([['trip', 'gemini-3.1-flash', 'extract']]);
 });

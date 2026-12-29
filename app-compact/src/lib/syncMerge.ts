@@ -1,3 +1,5 @@
+import { mergeLedgerReceipts } from '../../../contracts/ledger-merge';
+export { rawReceiptSourceId } from '../../../contracts/ledger-merge';
 import { activeTrip, stampReceiptForTrip } from '../domain/trip/normalize';
 import { canonicalizeItineraryRange } from '../domain/trip/itineraryContract';
 import { canonicalReceiptKey, canonicalTombstoneWins, mergeCanonicalReceiptTombstones } from './receiptTombstones';
@@ -7,23 +9,6 @@ const stampForRemote = (state: AppState, receipt: Receipt) => stampReceiptForTri
 
 export function receiptSourceTombstoneKey(receipt: Pick<Receipt, 'id' | 'sourceId' | 'tripId'>): string {
   return canonicalReceiptKey(receipt);
-}
-
-export function rawReceiptSourceId(value: unknown, tripId?: string): string {
-  const text = String(value || '').trim();
-  const tripPrefix = tripId ? `${tripId}::` : '';
-  if (tripPrefix && text.startsWith(tripPrefix)) return text.slice(tripPrefix.length);
-  const scopedIdx = text.indexOf('::');
-  return scopedIdx >= 0 ? text.slice(scopedIdx + 2) : text;
-}
-
-function receiptTripSourceKey(receipt: Pick<Receipt, 'id' | 'sourceId' | 'tripId'>): string {
-  const sourceId = rawReceiptSourceId(receipt.sourceId || receipt.id, receipt.tripId);
-  return receipt.tripId && sourceId ? `${receipt.tripId}::${sourceId}` : '';
-}
-
-function receiptUpdatedAt(receipt: Receipt) {
-  return Number(receipt.updatedAt || receipt.createdAt || 0);
 }
 
 function tripUpdatedAt(trip: TripProfile) {
@@ -131,107 +116,9 @@ function mergeReceiptTombstones(
 }
 
 export function mergePulledReceipts(state: AppState, pulledReceipts: Receipt[]): Receipt[] {
-  const byId = new Map(state.receipts.map((receipt) => [receipt.id, receipt]));
-  // The queue holds references, not draft content. Never overwrite an unacknowledged
-  // edit on pull, including the pull immediately following a 40001 or network failure.
-  const pending = new Set((state.syncQueue || [])
-    .filter((item) => item.type === 'receipt' && item.status !== 'synced' && !item.payload?.cloudSaved)
-    .map((item) => item.entityId));
-  const idBySupabaseId = new Map(
-    state.receipts
-      .filter((receipt) => receipt.supabaseId)
-      .map((receipt) => [receipt.supabaseId as string, receipt.id]),
-  );
-  const idByPageId = new Map(
-    state.receipts
-      .filter((receipt) => receipt.notionPageId)
-      .map((receipt) => [receipt.notionPageId as string, receipt.id]),
-  );
-  const idByTripSource = new Map(
-    state.receipts
-      .map((receipt) => [receiptTripSourceKey(receipt), receipt.id] as const)
-      .filter(([key]) => key),
-  );
-  // Legacy Notion rows may not have a tripId. Raw SourceID matching is only safe when the candidate
-  // is unique and unscoped; canonical identity is always (TripID, SourceID).
-  const rawKeyOf = (r: Pick<Receipt, 'id' | 'sourceId' | 'tripId'>) => rawReceiptSourceId(r.sourceId || r.id, r.tripId);
-  const idsByRawSource = new Map<string, string[]>();
-  const indexRawSource = (key: string, id: string) => {
-    if (!key) return;
-    const ids = idsByRawSource.get(key) || [];
-    if (!ids.includes(id)) idsByRawSource.set(key, [...ids, id]);
-  };
-  for (const receipt of state.receipts) indexRawSource(rawKeyOf(receipt), receipt.id);
-  for (const remoteReceipt of pulledReceipts) {
-    if (isReceiptTombstoned(state, remoteReceipt)) continue;
-    const tripSourceKey = receiptTripSourceKey(remoteReceipt);
-    const rawSourceKey = rawKeyOf(remoteReceipt);
-    const rawCandidates = rawSourceKey ? idsByRawSource.get(rawSourceKey) || [] : [];
-    const legacyCandidates = remoteReceipt.tripId
-      ? rawCandidates.filter((id) => !byId.get(id)?.tripId)
-      : rawCandidates;
-    const uniqueLegacyId = legacyCandidates.length === 1 ? legacyCandidates[0] : undefined;
-    // Notion uses SourceID as its local ID. The same SourceID can exist in two
-    // trips; a plain ID collision must not overwrite the first trip's record.
-    const sameId = byId.get(remoteReceipt.id);
-    const idMatchesTrip = sameId && (!remoteReceipt.tripId || !sameId.tripId || sameId.tripId === remoteReceipt.tripId);
-    const matchedId = (remoteReceipt.supabaseId ? idBySupabaseId.get(remoteReceipt.supabaseId) : undefined)
-      || (remoteReceipt.notionPageId ? idByPageId.get(remoteReceipt.notionPageId) : undefined)
-      || idByTripSource.get(tripSourceKey)
-      || (idMatchesTrip ? remoteReceipt.id : uniqueLegacyId);
-    const localReceipt = matchedId ? byId.get(matchedId) : undefined;
-    if (!localReceipt) {
-      let id = sameId ? tripSourceKey : remoteReceipt.id;
-      while (byId.has(id)) id = 'remote_' + id;
-      byId.set(id, stampForRemote(state, { ...remoteReceipt, id, syncStatus: remoteReceipt.syncStatus || 'synced' }));
-      if (remoteReceipt.supabaseId) idBySupabaseId.set(remoteReceipt.supabaseId, id);
-      if (remoteReceipt.notionPageId) idByPageId.set(remoteReceipt.notionPageId, id);
-      if (tripSourceKey) idByTripSource.set(tripSourceKey, id);
-      indexRawSource(rawSourceKey, id);
-      continue;
-    }
-    const localUpdated = receiptUpdatedAt(localReceipt);
-    const remoteUpdated = receiptUpdatedAt(remoteReceipt);
-    const pendingPhoto = !!localReceipt.photoThumb && !localReceipt._photoSyncedToSupabase;
-    const photo = pendingPhoto ? {} : {
-      photoUrl: remoteReceipt.photoUrl || localReceipt.photoUrl,
-      supabasePhotoPath: remoteReceipt.supabasePhotoPath || localReceipt.supabasePhotoPath,
-      _photoSyncedToSupabase: remoteReceipt._photoSyncedToSupabase || localReceipt._photoSyncedToSupabase,
-    };
-    if (remoteUpdated > localUpdated && !pending.has(localReceipt.id)) {
-      byId.set(localReceipt.id, stampForRemote(state, {
-        ...localReceipt,
-        ...remoteReceipt,
-        id: localReceipt.id,
-        // A newer Notion mirror row has no Supabase identity; retain the canonical link.
-        supabaseId: remoteReceipt.supabaseId || localReceipt.supabaseId,
-        notionPageId: remoteReceipt.notionPageId || localReceipt.notionPageId,
-        sourceId: remoteReceipt.sourceId || localReceipt.sourceId,
-        photoThumb: localReceipt.photoThumb || remoteReceipt.photoThumb,
-        ...(pendingPhoto ? {
-          photoUrl: localReceipt.photoUrl,
-          supabasePhotoPath: localReceipt.supabasePhotoPath,
-          _photoSyncedToSupabase: false,
-        } : photo),
-        syncStatus: remoteReceipt.syncStatus || 'synced',
-      }));
-    } else {
-      // Identity and rotating signed URLs can arrive with an equal/older timestamp.
-      // Adopt these links without replacing newer local content or its pending status.
-      byId.set(localReceipt.id, {
-        ...localReceipt,
-        supabaseId: remoteReceipt.supabaseId || localReceipt.supabaseId,
-        notionPageId: remoteReceipt.notionPageId || localReceipt.notionPageId,
-        sourceId: remoteReceipt.sourceId || localReceipt.sourceId,
-        ...photo,
-      });
-    }
-    if (remoteReceipt.supabaseId) idBySupabaseId.set(remoteReceipt.supabaseId, localReceipt.id);
-    if (remoteReceipt.notionPageId) idByPageId.set(remoteReceipt.notionPageId, localReceipt.id);
-    if (tripSourceKey) idByTripSource.set(tripSourceKey, localReceipt.id);
-    indexRawSource(rawSourceKey, localReceipt.id);
-  }
-  return [...byId.values()];
+  return mergeLedgerReceipts(state, pulledReceipts,
+    row => stampForRemote(state, row),
+    row => isReceiptTombstoned(state, row));
 }
 
 export function mergePulledTrips(state: AppState, pulledTrips: TripProfile[]) {

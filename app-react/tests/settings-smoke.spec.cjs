@@ -624,3 +624,32 @@ test('Settings can connect a broker session without leaking the password into ap
   expect(storageSnapshot).not.toContain('broker-pass');
   expect(await page.getByLabel('Broker password').count()).toBe(0);
 });
+
+test('Cold open does not replay exhausted writes or version conflicts, and keeps temporary grants out of snapshots', async ({ page }) => {
+  await page.addInitScript(seed => {
+    if (sessionStorage.getItem('cold-retry-fixture')) return;
+    sessionStorage.setItem('cold-retry-fixture', '1');
+    localStorage.clear();
+    localStorage.setItem('travel-expense-react:device-trust:v1', JSON.stringify({ ok: true, exp: Date.now() + 600000 }));
+    const item = (id, status, attempts, error) => ({
+      id, type: 'receipt', op: 'update', entityId: id, status, attempts, error, createdAt: 1, updatedAt: 2,
+    });
+    seed.receipts[0].photoUrl = 'https://fixture.invalid/storage/v1/object/sign/receipt-photos/p?token=synthetic-test-grant';
+    seed.trips[0].sharing = { isShared: true, role: 'owner', members: [], invites: [{ id: 'invite', token: 'synthetic-test-grant' }] };
+    localStorage.setItem('boss-japan-tracker', JSON.stringify({ ...seed, autoSync: false, syncQueue: [
+      item('conflict', 'queued', 1, '40001 version conflict'),
+      item('exhausted', 'syncing', 3, 'connection failed'),
+      item('transient', 'error', 1, 'network unavailable'),
+      item('denied', 'failed', 1, '42501 permission denied'),
+    ] }));
+  }, tripState());
+  for (const pass of [1, 2]) {
+    if (pass === 1) await page.goto(APP_URL + '#settings'); else await page.reload();
+    await expect(page.locator('.settings-sync-confidence')).toContainText('40001');
+    await expect.poll(() => page.evaluate(() => {
+      const raw = localStorage.getItem('boss-japan-tracker');
+      const queue = JSON.parse(raw || '{}').syncQueue || [];
+      return [raw.includes('synthetic-test-grant'), ...queue.map(row => [row.id, row.status, row.attempts])];
+    })).toEqual([false, ['conflict','error',1], ['exhausted','error',3], ['transient','queued',1], ['denied','failed',1]]);
+  }
+});

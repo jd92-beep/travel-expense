@@ -1179,7 +1179,15 @@ test('purged shared-trip notice names removed trip, allows dismissal, and does n
           updatedAt: now,
         },
       ],
-      receipts: [],
+      exchangeLotsByTripId: {
+        trip_active: { JPY: { rate: 20 } },
+        trip_revoked: { JPY: { rate: 25 } },
+      },
+      storeTranslations: { '已撤權商戶': { t: 'revoked', at: now }, '現有商戶': { t: 'current', at: now } },
+      receipts: [
+        { id: 'remove', tripId: 'trip_revoked', store: '已撤權商戶', total: 200, date: '2026-06-01' },
+        { id: 'retain', tripId: 'trip_active', store: '現有商戶', total: 20, date: '2026-08-01' },
+      ],
       syncQueue: [],
     }));
   }, { session: sessionPayload(), key: scopedStorageKey, now, activeUuid, revokedUuid });
@@ -1187,6 +1195,14 @@ test('purged shared-trip notice names removed trip, allows dismissal, and does n
   await page.goto(`${APP_ORIGIN}/travel-expense/compact/#dashboard`);
   const notice = page.locator('.purged-trip-notice');
   await expect(notice).toBeVisible();
+  await expect.poll(() => page.evaluate(key => {
+    const stored = JSON.parse(localStorage.getItem(key));
+    return {
+      exchange: Object.keys(stored.exchangeLotsByTripId || {}),
+      stores: Object.keys(stored.storeTranslations || {}),
+      includesRevoked: JSON.stringify(stored).includes('已撤權商戶'),
+    };
+  }, scopedStorageKey)).toEqual({ exchange: ['trip_active'], stores: ['現有商戶'], includesRevoked: false });
   await expect(notice).toContainText('已失效共享旅程');
   await expect(notice.getByRole('button', { name: '重新同步', exact: true })).toBeVisible();
   await expect(notice.getByRole('button', { name: '管理旅程', exact: true })).toBeVisible();

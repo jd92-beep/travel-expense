@@ -1,24 +1,13 @@
+import { mirrorPages, personalMirrorTrip } from '../../../contracts/ledger-mirror';
 import { CATEGORIES, DEFAULT_NOTION_DB, PAYMENTS, normalizeAiModelSettings, parseThemePreference, isBoss } from './constants';
 import { activeTrip, stampReceiptForTrip } from '../domain/trip/normalize';
 import { brokerNotionRequest, hasCredentialBrokerSession, brokerNotionUploadFile } from './credentialBroker';
 import { displayStore, getPersons, getReceiptHkdAmount, receiptRegion } from './domain';
-import { getDirectNotionToken } from './storage';
 import { isReceiptTombstoned } from './syncMerge';
 import { currentSupabaseUserEmail } from './supabase';
 import { isSignedStorageUrl } from './sanitizeState';
 
-export function hasDirectNotionToken(): boolean {
-  if (typeof window === 'undefined') return false;
-  // Test mode (__disable_supabase_configured) must disable the Notion mirror too:
-  // otherwise dev-server smokes pick up DEV_SECRETS and sync against the REAL Notion
-  // DB mid-test — racing live pulls that overwrite seeded fixtures (and risking
-  // pushes of fake test receipts into production data).
-  if ((window as any).__disable_supabase_configured === true) return false;
-  return !!((window as any).DEV_SECRETS?.notionToken || getDirectNotionToken());
-}
 import type { AppState, CategoryId, ItinerarySpot, PaymentId, Person, Receipt, TripProfile } from './types';
-
-const NOTION_VERSION = '2022-06-28';
 
 const N = {
   // ── Receipt core fields (highest priority during schema resolution) ──
@@ -113,34 +102,9 @@ let schemaCache: { db: string; map: SchemaMap; propertyTypes?: Record<string, st
 let schemaPromise: { db: string; promise: Promise<SchemaMap> } | null = null;
 let lastMigratedDb: string | null = null;
 
-function makeProxyUrl(proxy: string, target: string) {
-  if (proxy.endsWith('=')) return proxy + encodeURIComponent(target);
-  return proxy + target;
-}
-
 export async function notionFetch<T>(state: AppState, path: string, init: RequestInit = {}): Promise<T> {
-  const directToken = (typeof window !== 'undefined' ? (window as any).DEV_SECRETS?.notionToken : '') || getDirectNotionToken();
+  // No direct-token or user-configured proxy fallback, including in development.
   const activeDb = getActiveNotionDb(state);
-  if (directToken && !hasCredentialBrokerSession(state)) {
-    if (!activeDb?.trim()) throw new Error('未設定 Notion DB ID');
-    const targetUrl = `https://api.notion.com/v1${path}`;
-    const url = state.proxy?.trim() ? makeProxyUrl(state.proxy.trim(), targetUrl) : targetUrl;
-    const response = await fetch(url, {
-      method: init.method || 'GET',
-      headers: {
-        Authorization: `Bearer ${directToken}`,
-        'Notion-Version': NOTION_VERSION,
-        'Content-Type': 'application/json',
-        ...(init.headers || {}),
-      },
-      body: init.body,
-    });
-    if (!response.ok) {
-      const data = await response.json().catch(() => ({}));
-      throw new Error(data?.message || `${response.status} ${response.statusText}`);
-    }
-    return response.json() as Promise<T>;
-  }
   const userEmail = await currentSupabaseUserEmail();
   const isBossUser = isBoss(userEmail);
   if (!isBossUser && !hasCredentialBrokerSession(state) && state.personalNotionConnected !== true) {
@@ -849,12 +813,8 @@ function receiptFromPage(state: AppState, page: any, schema: SchemaMap): Receipt
   const parsedMeta = parseStructuredNoteMeta(rawNote);
   const persons = getPersons(state);
   const tripId = readRichTextProp(props, 'tripId', schema, { allowLoose: false }) || undefined;
-  const appDb = String(state.notionDb || '').trim();
-  if (state.personalNotionConnected === true && appDb && appDb !== DEFAULT_NOTION_DB) {
-    const knownTripIds = new Set((state.trips || []).filter((trip) => !trip.archived).map((trip) => trip.id));
-    const isDefaultOrEmpty = !tripId || tripId === 'trip_default' || tripId === 'default';
-    if (isDefaultOrEmpty || !knownTripIds.has(tripId)) return null;
-  }
+  const scoped = personalMirrorTrip(state, getActiveNotionDb(state), DEFAULT_NOTION_DB);
+  if (scoped !== undefined && (!scoped || tripId !== scoped)) return null;
   const receipt: Receipt = {
     id: sourceId || `notion_${page.id}`,
     notionPageId: page.id,
@@ -911,8 +871,11 @@ function tripFromPage(page: any, schema: SchemaMap): TripProfile | null {
       && typeof parsed.endDate === 'string'
       && Array.isArray(parsed.itinerary);
     if (shapeOk) {
+      // A notebook editor is not an account administrator. Never hydrate an
+      // access grant or a cloud/database pointer from editable trip JSON.
+      const { sharing: _sharing, supabaseId: _cloud, notionDb: _db, ...safeTrip } = parsed;
       return {
-        ...parsed,
+        ...safeTrip,
         notionPageId: page.id,
         sourceId: sourceId || parsed.sourceId || `trip_${parsed.id}`,
         active: !!readProp(props, 'active', schema)?.checkbox,
@@ -1615,60 +1578,43 @@ export async function archiveReceipt(state: AppState, receipt: Receipt) {
   await notionFetch(notionState, `/pages/${pageId}`, { method: 'PATCH', body: JSON.stringify({ archived: true }) });
 }
 
-export async function pullAll(state: AppState): Promise<Receipt[]> {
+export async function pullMirrorLedger(state: AppState): Promise<{ trips: TripProfile[]; receipts: Receipt[] }> {
   const activeDb = getActiveNotionDb(state);
-  if (!activeDb) return [];
+  const scoped = personalMirrorTrip(state, activeDb, DEFAULT_NOTION_DB);
+  const trips: TripProfile[] = [];
+  const receipts: Receipt[] = [];
+  if (!activeDb || scoped === '') return { trips, receipts };
   const schema = await ensureSchema(state);
-  const rows: Receipt[] = [];
-  let cursor: string | undefined;
-  for (let i = 0; i < 50; i += 1) {
-    const page = await notionFetch<{ results?: any[]; has_more?: boolean; next_cursor?: string }>(state, `/databases/${activeDb}/query`, {
-      method: 'POST',
-      body: JSON.stringify(cursor ? { page_size: 100, start_cursor: cursor } : { page_size: 100 }),
-    });
-    for (const item of page.results || []) {
-      const receipt = receiptFromPage(state, item, schema);
-      if (
-        receipt
-        && !isReceiptTombstoned(state, receipt)
-      ) rows.push(receipt);
+  const tripProperty = propName(schema, 'tripId');
+  // One filtered scan for both entity types. Recheck every returned row, even
+  // when the service/proxy ignores the filter or trip JSON disagrees with it.
+  const pages = mirrorPages(cursor =>
+    notionFetch<{ results?: Array<{ properties?: Record<string, unknown> }>; has_more?: boolean; next_cursor?: string }>(
+      state, `/databases/${activeDb}/query`, {
+        method: 'POST',
+        body: JSON.stringify({
+          page_size: 100,
+          start_cursor: cursor,
+          filter: scoped ? { property: tripProperty, rich_text: { equals: scoped } } : undefined,
+        }),
+      }));
+  for await (const rows of pages) for (const page of rows) {
+    if (scoped && readRichTextProp(page.properties || {}, 'tripId', schema, { allowLoose: false }) !== scoped) continue;
+    const trip = tripFromPage(page, schema);
+    if (trip) {
+      if (!scoped || trip.id === scoped) trips.push(trip);
+      continue;
     }
-    // has_more without a cursor would re-query page 1 forever and duplicate rows.
-    if (!page.has_more || !page.next_cursor) {
-      if (page.has_more && !page.next_cursor) {
-        console.warn('[notion] pullAll: has_more set but next_cursor missing; stopping to avoid duplicate pages');
-      }
-      break;
-    }
-    cursor = page.next_cursor;
-    if (i === 49) console.warn('[notion] pullAll: hit 50-page safety cap; rows beyond this are not pulled');
+    const receipt = receiptFromPage(state, page, schema);
+    if (receipt && !isReceiptTombstoned(state, receipt)) receipts.push(receipt);
   }
-  return rows;
+  return { trips, receipts };
+}
+
+export async function pullAll(state: AppState): Promise<Receipt[]> {
+  return (await pullMirrorLedger(state)).receipts;
 }
 
 export async function pullTrips(state: AppState): Promise<TripProfile[]> {
-  const activeDb = getActiveNotionDb(state);
-  if (!activeDb) return [];
-  const schema = await ensureSchema(state);
-  const rows: TripProfile[] = [];
-  let cursor: string | undefined;
-  for (let i = 0; i < 50; i += 1) {
-    const page = await notionFetch<{ results?: any[]; has_more?: boolean; next_cursor?: string }>(state, `/databases/${activeDb}/query`, {
-      method: 'POST',
-      body: JSON.stringify(cursor ? { page_size: 100, start_cursor: cursor } : { page_size: 100 }),
-    });
-    for (const item of page.results || []) {
-      const trip = tripFromPage(item, schema);
-      if (trip) rows.push(trip);
-    }
-    if (!page.has_more || !page.next_cursor) {
-      if (page.has_more && !page.next_cursor) {
-        console.warn('[notion] pullTrips: has_more set but next_cursor missing; stopping to avoid duplicate pages');
-      }
-      break;
-    }
-    cursor = page.next_cursor;
-    if (i === 49) console.warn('[notion] pullTrips: hit 50-page safety cap; rows beyond this are not pulled');
-  }
-  return rows;
+  return (await pullMirrorLedger(state)).trips;
 }

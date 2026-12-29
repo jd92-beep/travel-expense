@@ -131,7 +131,11 @@ test('Mobile Records cards and Itinerary timeline stay within the viewport durin
     userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/125 Mobile Safari/537.36',
   });
   const page = await context.newPage();
+  await page.route('https://open.er-api.com/**', route => route.fulfill({ json: { result: 'success', rates: { JPY: 19.1 } } }));
   const consoleProblems = [];
+  page.on('requestfailed', request => {
+    if (request.failure()?.errorText?.includes('PROXY')) consoleProblems.push('Unmocked request to ' + new URL(request.url()).hostname);
+  });
   page.on('console', (msg) => {
     if (['error', 'warning'].includes(msg.type())) consoleProblems.push(`${msg.type()}: ${msg.text()}`);
   });

@@ -347,6 +347,9 @@ export async function rotateProviderCredential(
   adminPassphrase: string,
   extra?: Record<string, unknown>,
 ): Promise<ProviderStatus> {
+  if (!import.meta.env.DEV || !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) {
+    throw new Error('Credential maintenance is not available in this build');
+  }
   const data = await brokerFetch<{ ok: boolean; status: ProviderStatus }>(state, '/credentials/rotate', {
     provider,
     secret,
