@@ -91,6 +91,17 @@ for (const change of [{ updatedAt: 123 }, { total: 7 }, { version: 7 }, { syncRe
   assert.equal(writeEntries(moved, adapter, [correction], row), undefined);
   assert.equal(removeEntry(moved, adapter, row), undefined);
 }
+const linked = { ...row, supabaseId: 'already-linked' };
+const manual = { ...db, receipts: [linked], autoSync: false };
+const savedManual = writeEntries(manual, adapter, [{ ...linked, total: 77 }], linked)!;
+assert.equal(savedManual.syncQueue?.at(-1)?.payload.supabaseId, 'already-linked');
+assert.equal(savedManual.syncQueue?.at(-1)?.status, 'queued');
+const skew = { ...linked, updatedAt: 909 };
+const later = writeEntries({ ...manual, receipts: [skew] }, adapter, [{ ...skew, total: 79 }], skew)!;
+assert.equal(later.receipts[0].updatedAt, 910);
+assert.equal(later.syncQueue?.at(-1)?.payload.updatedAt, 910);
+assert.equal(writeEntries(manual, adapter, review.complete)?.syncQueue, db.syncQueue);
+assert.equal(writeEntries(manual, { ...adapter, connected: false }, [linked], linked)?.syncQueue, db.syncQueue);
 const removed = removeEntry({ ...db, autoSync: false }, adapter, row)!;
 assert.deepEqual(removed.receipts, [outside]);
 assert.equal(removed.syncQueue![1].payload.tombstoneKey, 'a::book');

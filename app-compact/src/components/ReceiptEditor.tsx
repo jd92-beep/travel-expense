@@ -12,6 +12,8 @@ import { currencyPrefix, formatReceiptAmount, perHkdForCurrency, receiptHkd, rec
 import { canBePrivateReceipt, getItinerary, getPersons, receiptCurrencyForDate, receiptTimeZone, todayForReceipts } from '../lib/domain';
 import { activeTrip } from '../domain/trip/normalize';
 import type { AppState, CategoryId, PaymentId, Receipt, ReceiptLineItem, SplitMode } from '../lib/types';
+import { changePhoto, hasCloudPhoto, resolvePhotoChange } from '../../../contracts/photo-change';
+import { PhotoChangeNotice } from '../../../contracts/ui/PhotoChangeNotice';
 import { prepareAttachment } from '../../../contracts/receipt-image';
 import { AmountCalculator, CalculatorButton } from './AmountCalculator';
 import { ReceiptPhotoModal, ReceiptThumbnail } from './ReceiptPhotoModal';
@@ -187,7 +189,7 @@ function ExpenseEditor({
   const photoRevision = useRef(0);
   const photoRef = useRef<HTMLInputElement | null>(null);
   const mountedRef = useRef(true);
-  const [viewPhoto, setViewPhoto] = useState(false);
+  const [viewPhoto, setViewPhoto] = useState<false | 'draft' | 'cloud'>(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [calculatingFirst, setCalculatingFirst] = useState(startInCalculator && !readOnly);
   const editorRef = useModalAccessibility(!calculatingFirst && !showDeleteConfirm, onCancel);
@@ -346,17 +348,7 @@ function ExpenseEditor({
       if (!mountedRef.current || revision !== photoRevision.current) return;
       // Replacing the photo must clear BOTH cloud paths/synced flags (Supabase and Notion),
       // otherwise sync sees the old flags and skips the re-upload of the new image.
-      setDraft((d) => ({
-        ...d,
-        photoThumb: compressed,
-        photoUrl: '',
-        _photoSyncedToSupabase: false,
-        supabasePhotoPath: undefined,
-        _photoSyncAttempts: 0,
-        _photoSyncedToNotion: false,
-        _photoBodyBlockAdded: false,
-        notionFileUploadId: undefined,
-      }));
+      setDraft(d => changePhoto(d, compressed));
     } catch {
       if (mountedRef.current && revision === photoRevision.current) setPhotoError('加相失敗，請揀 24 MB 以內嘅 JPG 或 PNG。');
     } finally {
@@ -387,7 +379,7 @@ function ExpenseEditor({
         }}
         onSubmit={(event) => {
           event.preventDefault();
-          if (readOnly || photoBusy || (reviewing && !merchantName(draft.store))) return;
+          if (readOnly || photoBusy || draft._photoChange?.conflict || (reviewing && !merchantName(draft.store))) return;
           const total = validateDraft();
           if (total == null) return;
           // A filled 加新品項 row the user never confirmed with ＋ still counts.
@@ -435,17 +427,6 @@ function ExpenseEditor({
               : receipt?.hkdAmount,
             exchangeRatePinned: draft.exchangeRatePinned && editCurrencyCode !== 'HKD' ? true : undefined,
             visibility: privacyEligible && draft.visibility === 'private' ? 'private' : undefined,
-            // Photo replaced/deleted in this edit session must re-upload (or clear cloud path).
-            ...(receipt?.photoThumb !== draft.photoThumb
-              ? {
-                _photoSyncedToSupabase: false,
-                supabasePhotoPath: undefined,
-                _photoSyncAttempts: 0,
-                _photoSyncedToNotion: false,
-                _photoBodyBlockAdded: false,
-                notionFileUploadId: undefined,
-              }
-              : {}),
             lineItems: finalLineItems.length ? finalLineItems : undefined,
             itemsText: itemRowsMode
               ? (finalLineItems.length ? serializeLineItems(finalLineItems, editPrefix) : '')
@@ -672,24 +653,18 @@ function ExpenseEditor({
         <input ref={photoRef} hidden type="file" accept="image/*" onChange={(e) => attachPhoto(e.target.files?.[0])} />
         {photoError && <p role="alert">{photoError}</p>}
         {photoBusy && <p role="status">整理收據相片中…</p>}
+        {!readOnly && !photoBusy && <PhotoChangeNotice draft={draft} original={receipt} onChange={setDraft} onInspect={() => setViewPhoto('cloud')} />}
         <div className="photo-tools">
           {(draft.photoThumb || draft.photoUrl || draft.supabasePhotoPath) && (
-            <button className="photo-thumb" type="button" aria-label="查看收據相片" aria-haspopup="dialog" onClick={() => setViewPhoto(true)}>
+            <button className="photo-thumb" type="button" aria-label="查看收據相片" aria-haspopup="dialog" onClick={() => setViewPhoto('draft')}>
               <ReceiptThumbnail receipt={draft} />
             </button>
           )}
           <div className="photo-tool-buttons">
-            {(draft.photoThumb || draft.photoUrl) && !readOnly && <button type="button" className="danger" disabled={photoBusy} onClick={() => setDraft((d) => ({
-              ...d,
-              photoThumb: '',
-              photoUrl: '',
-              _photoSyncedToSupabase: false,
-              supabasePhotoPath: undefined,
-              _photoSyncAttempts: 0,
-              _photoSyncedToNotion: false,
-              _photoBodyBlockAdded: false,
-              notionFileUploadId: undefined,
-            }))}>刪除相片</button>}
+            {(draft.photoThumb || draft.photoUrl || draft.supabasePhotoPath) && !readOnly && <button type="button" className="danger"
+              disabled={photoBusy} onClick={() => setDraft(d => changePhoto(d))}>
+              {hasCloudPhoto(draft) ? '移除相片' : '刪除相片'}
+            </button>}
             {!readOnly && <button type="button" className="secondary" disabled={photoBusy} onClick={() => photoRef.current?.click()}>加入 / 更換收據相</button>}
             {!reviewing && onAddToItinerary && !readOnly && <button type="button" disabled={photoBusy} className="secondary" onClick={() => {
               const total = validateDraft();
@@ -706,7 +681,7 @@ function ExpenseEditor({
           <div className="receipt-final-actions">
             {readOnly
               ? <span className="muted" style={{ fontSize: '12px', alignSelf: 'center' }}>{conflicted ? '版本衝突 · 只可檢視' : viewerReadOnly ? '只可檢視（Viewer 權限）' : `由 ${ownerLabel} 記錄 · 只有建立者可以修改或刪除`}</span>
-              : <button type="submit" disabled={photoBusy || (reviewing && !merchantName(draft.store))} className="primary">{reviewing ? '確認入帳' : '儲存'}</button>}
+              : <button type="submit" disabled={photoBusy || !!draft._photoChange?.conflict || (reviewing && !merchantName(draft.store))} className="primary">{reviewing ? '確認入帳' : '儲存'}</button>}
             <button type="button" className="secondary" onClick={onCancel}>取消</button>
           </div>
         </div>
@@ -739,7 +714,7 @@ function ExpenseEditor({
         </div>
       )}
       {viewPhoto && (
-        <ReceiptPhotoModal receipt={draft} onClose={() => setViewPhoto(false)} />
+        <ReceiptPhotoModal receipt={viewPhoto === 'cloud' ? resolvePhotoChange(draft, 'cloud') : draft} onClose={() => setViewPhoto(false)} />
       )}
     </div>
   );

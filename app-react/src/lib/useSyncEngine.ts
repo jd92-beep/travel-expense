@@ -1,3 +1,6 @@
+import { pushReceiptChange, applyReceiptAcknowledgement, retryJournal } from '../../../contracts/receipt-push';
+import { reconcilePhotoRemovals } from '../../../contracts/photo-change';
+import { settleChange, type JournalOutcome } from '../../../contracts/ledger-journal';
 import { mergeRateSettings } from '../../../contracts/rate-settings';
 import { legacyTripDelete } from '../../../contracts/trip-lifecycle';
 import { deliverGuide, guideFailure, mergePushedTrip } from '../../../contracts/guide-delivery';
@@ -11,7 +14,7 @@ import { afterObsoletePull, pruneRevokedTrips } from '../../../contracts/ledger-
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { archiveReceipt, pullMirrorLedger, pullSettingsMeta, pushReceipt, pushSettingsMeta, pushTripPage } from './notion';
 import { canUseNotionMirror } from './notionAccess';
-import { archiveSupabaseReceipt, createSupabaseTripInvite, seedTripParty, hasSupabaseSession, isSupabaseConfigured, pullSupabaseData, pushSupabaseSettings, pushTripParty, upsertSupabaseReceipt, upsertSupabaseTrip } from './supabase';
+import { syncReceiptPhoto, archiveSupabaseReceipt, createSupabaseTripInvite, seedTripParty, hasSupabaseSession, isSupabaseConfigured, pullSupabaseData, pushSupabaseSettings, pushTripParty, upsertSupabaseReceipt, upsertSupabaseTrip } from './supabase';
 import { filterSupersededTripQueue, mergePulledData, rawReceiptSourceId, receiptSourceTombstoneKey } from './syncMerge';
 import type { AppState, Receipt, SyncEngineState, SyncQueueItem, TripProfile } from './types';
 import type { Session } from '@supabase/supabase-js';
@@ -80,11 +83,32 @@ export function useSyncEngine(
   stateRef.current = state;
   const supabaseSessionRef = useRef<Session | null | undefined>(supabaseSession);
   supabaseSessionRef.current = supabaseSession;
+  const accountId = supabaseSession?.user?.id || '';
+  const accountIdRef = useRef(accountId);
+  const operationGenerationRef = useRef(0);
+  const pullingRef = useRef(false);
+  // A boot pull during invitation delivery never opts other work into sync.
+  const deferred = useRef<'sync' | 'pull' | null>(null);
+  const pullRef = useRef<() => Promise<void>>(async () => undefined);
+  const syncRef = useRef<() => Promise<void>>(async () => undefined);
+  if (accountIdRef.current !== accountId) {
+    accountIdRef.current = accountId;
+    deferred.current = null;
+    operationGenerationRef.current++;
+    processingRef.current = pullingRef.current = syncingRef.current = false;
+    requestedGuides.current.clear();
+    hydratedTripPullRef.current = false;
+  }
+  const isOperationCurrent = useCallback((generation: number) =>
+    aliveRef.current && operationGenerationRef.current === generation, []);
 
   useEffect(() => {
     aliveRef.current = true;
     return () => {
       aliveRef.current = false;
+      deferred.current = null;
+      operationGenerationRef.current++;
+      pullingRef.current = false;
       processingRef.current = false;
       syncingRef.current = false;
       if (tripPullDebounceRef.current) window.clearTimeout(tripPullDebounceRef.current);
@@ -129,35 +153,6 @@ export function useSyncEngine(
     }));
   }, [setState]);
 
-  const applyReceiptSyncResult = useCallback((item: SyncQueueItem, receipt: Receipt) => {
-    if (!aliveRef.current) return;
-    setState((current) => ({
-      ...current,
-      receipts: current.receipts.map((candidate) => {
-        if (candidate.id !== receipt.id) return candidate;
-        const queueUpdatedAt = Number(item.payload?.updatedAt || receipt.updatedAt || receipt.createdAt || 0);
-        const currentUpdatedAt = Number(candidate.updatedAt || candidate.createdAt || Date.now());
-        if (queueUpdatedAt && currentUpdatedAt > queueUpdatedAt) {
-          return {
-            ...candidate,
-            supabaseId: receipt.supabaseId || candidate.supabaseId,
-            version: receipt.version || candidate.version,
-            syncRevision: receipt.syncRevision || candidate.syncRevision,
-            notionPageId: receipt.notionPageId || candidate.notionPageId,
-            sourceId: receipt.sourceId || candidate.sourceId,
-            syncStatus: hasSupabaseSession(supabaseSessionRef.current) || canUseNotionMirror(current, false, (supabaseSessionRef.current as any)?.user?.email || null) ? 'queued' : 'local',
-          };
-        }
-        const nextSyncStatus = receipt.ledgerSyncStatus === 'notion_pending' || receipt.ledgerSyncStatus === 'queued'
-          ? 'queued'
-          : receipt.ledgerSyncStatus === 'notion_failed' || receipt.ledgerSyncStatus === 'conflict'
-            ? 'failed'
-            : 'synced';
-        return { ...candidate, ...receipt, syncStatus: nextSyncStatus };
-      }),
-    }));
-  }, [setState]);
-
   const applyTripSyncResult = useCallback((item: SyncQueueItem, trip: TripProfile) => {
     if (!aliveRef.current) return;
     setState((current) => ({
@@ -183,35 +178,39 @@ export function useSyncEngine(
       resolve();
       return;
     }
-    const timer = window.setTimeout(() => {
-      resolve();
-    }, 0);
-    return () => window.clearTimeout(timer);
+    window.setTimeout(resolve, 0);
   }), []);
 
-  const processItem = useCallback(async (item: SyncQueueItem) => {
+  const resume = useCallback((generation: number) => {
+    if (!isOperationCurrent(generation) || !deferred.current || processingRef.current || pullingRef.current || syncingRef.current) return;
+    const kind = deferred.current;
+    deferred.current = null;
+    window.setTimeout(() => {
+      if (isOperationCurrent(generation)) void (kind === 'pull' ? pullRef.current : syncRef.current)();
+    }, 0);
+  }, [isOperationCurrent]);
+
+  const processItem = useCallback(async (item: SyncQueueItem): Promise<JournalOutcome | undefined> => {
+    const generation = operationGenerationRef.current;
     const current = stateRef.current;
     const session = supabaseSessionRef.current;
     const supabaseSession = hasSupabaseSession(session) ? session : null;
     const hasNotionSync = canUseNotionMirror(current, !!supabaseSession, session?.user?.email || null);
     if (item.type === 'receipt') {
       const receipt = current.receipts.find((candidate) => candidate.id === item.entityId);
-      if (!receipt) return;
-      const sharedLedger = usesSharedLedger(current, receipt);
-      let synced = supabaseSession
-        ? await upsertSupabaseReceipt(supabaseSession, current, { ...receipt, syncStatus: 'syncing' })
-        : { ...receipt, syncStatus: 'syncing' as const };
-      if (!aliveRef.current) return;
-      if (hasNotionSync && !sharedLedger) {
-        if (receipt.visibility === 'private') {
-          if (receipt.notionPageId || item.payload?.archiveMirror) await archiveReceipt(current, receipt);
-          synced = { ...synced, notionPageId: undefined, notionFileUploadId: undefined, _photoBodyBlockAdded: false, _photoSyncedToNotion: false };
-        } else {
-          synced = await pushReceipt(current, { ...synced, notionPageId: receipt.notionPageId });
-        }
-      }
-      applyReceiptSyncResult(item, synced);
-      return;
+      if (!receipt) return { kind: 'terminal-error', error: 'Local receipt missing at push time' };
+      const mirror = hasNotionSync && !usesSharedLedger(current, receipt);
+      const active = () => isOperationCurrent(generation);
+      return pushReceiptChange(item, receipt, {
+        active,
+        save: supabaseSession ? value => upsertSupabaseReceipt(supabaseSession, current, value) : undefined,
+        photo: supabaseSession ? value => syncReceiptPhoto(supabaseSession, value, active) : undefined,
+        mirror: mirror ? value => pushReceipt(current, value) : undefined,
+        archiveMirror: mirror ? async value => { await archiveReceipt(current, value); } : undefined,
+        acknowledge: result => setState(latest => active()
+          ? applyReceiptAcknowledgement(latest, item, receipt, result, !!supabaseSession, receiptSourceTombstoneKey)
+          : latest),
+      });
     }
     if (item.type === 'delete-receipt') {
       if (legacyTripDelete(current, item)) throw new Error('舊版移除旅程時產生嘅刪除要求已攔截。未有刪除雲端開支。');
@@ -230,7 +229,7 @@ export function useSyncEngine(
         syncRevision: item.payload?.syncRevision,
       } as Receipt;
       if (hasSupabaseSession(session)) await archiveSupabaseReceipt(session, current, tombstone, item.payload?.tripSupabaseId);
-      if (!aliveRef.current) return;
+      if (!isOperationCurrent(generation)) return;
       if (hasNotionSync && !usesSharedLedger(current, tombstone)) await archiveReceipt(current, tombstone);
       return;
     }
@@ -239,17 +238,17 @@ export function useSyncEngine(
       if (!trip) throw new Error('Original trip is no longer available; other trips were not modified');
       const requested = requestedGuides.current.delete(item.entityId);
       let synced = hasSupabaseSession(session) ? await upsertSupabaseTrip(session, current, trip) : trip;
-      if (!aliveRef.current) return;
+      if (!isOperationCurrent(generation)) return;
       if (item.payload?.guideParty && hasSupabaseSession(session)) {
         applyTripSyncResult(item, synced);
         await deliverGuide(synced, requested, {
-          state: () => aliveRef.current ? stateRef.current : undefined,
+          state: () => isOperationCurrent(generation) ? stateRef.current : undefined,
           seed: party => seedTripParty(session, party, synced),
           create: draft => createSupabaseTripInvite(session, synced, draft),
           update: merge => setState(prev => ({ ...prev, trips: prev.trips?.map(merge) })),
           notice: onGuideNotice,
         });
-        if (!aliveRef.current || !hasNotionSync) return;
+        if (!isOperationCurrent(generation) || !hasNotionSync) return;
       }
       if (hasNotionSync) {
         // Bind this explicit journal item to its own trip, not whichever
@@ -257,13 +256,13 @@ export function useSyncEngine(
         try {
           synced = await pushTripPage({ ...current, activeTripId: item.entityId }, synced);
         } catch (error) {
-          if (hasSupabaseSession(session) && aliveRef.current && session.user.id === supabaseSessionRef.current?.user?.id) {
+          if (hasSupabaseSession(session) && isOperationCurrent(generation) && session.user.id === supabaseSessionRef.current?.user?.id) {
             applyTripSyncResult(item, synced);
           }
           throw error;
         }
       }
-      applyTripSyncResult(item, synced);
+      if (isOperationCurrent(generation)) applyTripSyncResult(item, synced);
       return;
     }
     if (item.type === 'settings') {
@@ -271,22 +270,24 @@ export function useSyncEngine(
         if (!hasSupabaseSession(session)) throw new Error('請先登入，分帳名單未同步。');
         // A preceding trip create may just have attached its server ID.
         await yieldToStateFlush();
-        if (!aliveRef.current) return;
+        if (!isOperationCurrent(generation)) return;
         const latest = stateRef.current;
         if (!latest.syncQueue?.some(q => q.id === item.id && q.updatedAt === item.updatedAt)) return;
         await pushTripParty(session, latest, item);
         return;
       }
       if (hasSupabaseSession(session)) await pushSupabaseSettings(session, current, false);
-      if (aliveRef.current && hasNotionSync) await pushSettingsMeta(current);
+      if (isOperationCurrent(generation) && hasNotionSync) await pushSettingsMeta(current);
       return;
     }
     if (hasNotionSync) await pushSettingsMeta(current);
-  }, [setState, onGuideNotice, yieldToStateFlush, applyReceiptSyncResult, applyTripSyncResult]);
+  }, [isOperationCurrent, setState, onGuideNotice, yieldToStateFlush, applyTripSyncResult]);
 
   const push = useCallback(async (options?: { guideTripId?: string }) => {
-    if (!aliveRef.current) return;
+    const generation = operationGenerationRef.current;
+    if (!isOperationCurrent(generation)) return;
     console.log('[SyncEngine] push() started');
+    if (pullingRef.current) { deferred.current = 'sync'; return; }
     if (processingRef.current) {
       lastPushSucceededRef.current = false;
       console.log('[SyncEngine] push() skipped — already processing');
@@ -311,7 +312,7 @@ export function useSyncEngine(
       let lastError = '';
       for (const item of dedupeQueue(stateRef.current.syncQueue || [])) {
         if (options?.guideTripId && (item.type !== 'trip' || item.entityId !== options.guideTripId)) continue;
-        if (!aliveRef.current) return;
+        if (!isOperationCurrent(generation)) return;
         if (item.status === 'failed' || item.status === 'error' || item.attempts >= MAX_SYNC_RETRY_ATTEMPTS || isVersionConflictError(item.error)) {
           failures += 1;
           lastError = item.error || 'Sync retry limit reached';
@@ -321,10 +322,23 @@ export function useSyncEngine(
         if (!stateRef.current.syncQueue?.some(change => change.id === item.id && change.updatedAt === item.updatedAt)) continue;
         markQueueItem(item, { status: 'syncing' });
         try {
-          await processItem(item);
-          if (!aliveRef.current) return;
+          const outcome = await processItem(item);
+          if (!isOperationCurrent(generation)) return;
+          if (outcome) {
+            setState(latest => isOperationCurrent(generation) ? {
+              ...latest, syncQueue: settleChange(latest.syncQueue || [], item.id,
+                { ...outcome, expectedUpdatedAt: item.updatedAt }).queue,
+            } : latest);
+            if (outcome.kind === 'terminal-error' || (outcome.kind === 'retryable-error' && item.attempts + 1 >= MAX_SYNC_RETRY_ATTEMPTS)) {
+              failures++;
+              lastError = outcome.error;
+            }
+            continue;
+          }
+          if (!isOperationCurrent(generation)) return;
           removeQueueItem(item);
         } catch (error) {
+          if (!isOperationCurrent(generation)) return;
           lastError = (item.payload?.guideParty || item.payload?.party) ? guideFailure(error) : redactError(error);
           const nextAttempts = item.attempts + 1;
           if (item.payload?.guideParty && isTransientSyncErrorMessage(lastError) && nextAttempts < MAX_SYNC_RETRY_ATTEMPTS) {
@@ -349,22 +363,29 @@ export function useSyncEngine(
           }
         }
       }
-      if (aliveRef.current) {
+      if (isOperationCurrent(generation)) {
         setState((current) => ({
           ...current,
           syncQueue: dedupeQueue(current.syncQueue || []),
         }));
       }
       await yieldToStateFlush();
+      if (!isOperationCurrent(generation)) return;
       console.log(`[SyncEngine] push() complete — failures: ${failures}, pending: ${pendingCount(stateRef.current.syncQueue)}`);
       settlePushStatus(failures, lastError || undefined);
     } finally {
-      processingRef.current = false;
+      if (isOperationCurrent(generation)) {
+        processingRef.current = false;
+        resume(generation);
+      }
     }
-  }, [markQueueItem, updateSyncState, processItem, removeQueueItem, settlePushStatus, setState, yieldToStateFlush]);
+  }, [isOperationCurrent, resume, markQueueItem, updateSyncState, processItem, removeQueueItem, settlePushStatus, setState, yieldToStateFlush]);
 
   const pull = useCallback(async () => {
-    if (!aliveRef.current) return;
+    const generation = operationGenerationRef.current;
+    if (!isOperationCurrent(generation)) return;
+    if (pullingRef.current) return;
+    if (processingRef.current) { deferred.current ??= 'pull'; return; }
     console.log('[SyncEngine] pull() started');
     if (!navigator.onLine) {
       updateSyncState({ status: 'offline', error: '' });
@@ -376,6 +397,7 @@ export function useSyncEngine(
       console.log('[SyncEngine] pull() skipped — no broker session');
       return;
     }
+    pullingRef.current = true;
     updateSyncState({ status: 'pulling', error: '' });
     try {
       const cloudSession = hasSupabaseSession(supabaseSessionRef.current) ? supabaseSessionRef.current : null;
@@ -401,15 +423,16 @@ export function useSyncEngine(
         .filter((result): result is PromiseRejectedResult => result.status === 'rejected')
         .map((result) => redactError(result.reason));
       const mergedAt = Date.now();
-      if (!aliveRef.current) return;
+      if (!isOperationCurrent(generation)) return;
       const serverTombstoneKeys = new Set(supabaseData.tombstones.map((tombstone) =>
         receiptSourceTombstoneKey({ id: tombstone.supabaseId, sourceId: tombstone.sourceId, tripId: tombstone.tripId })));
       const cloudPullOk = !!cloudSession && supabaseResult.status === 'fulfilled' && isSupabaseConfigured();
       const authorizedSupabaseIds = new Set(
         supabaseData.trips.map((trip) => trip.supabaseId).filter((id): id is string => !!id),
       );
-      if (aliveRef.current) {
+      if (isOperationCurrent(generation)) {
         setState((current) => {
+          if (!isOperationCurrent(generation)) return current;
           const stale = afterObsoletePull(current, requested);
           if (stale) return stale;
           const mergedBase = mergePulledData(current, receipts, trips, supabaseData.tombstones);
@@ -488,6 +511,9 @@ export function useSyncEngine(
             });
           finalState = { ...finalState, syncQueue };
           if (cloudPullOk) {
+            if (!('photoMetadataAvailable' in supabaseData && supabaseData.photoMetadataAvailable === false)) {
+              finalState = { ...finalState, receipts: reconcilePhotoRemovals(finalState.receipts, supabaseData.receipts) };
+            }
             finalState = pruneRevokedTrips(finalState, current, requested, authorizedSupabaseIds, DEFAULT_STATE.persons).state;
           }
           const failure = finalState.syncQueue?.find(item => item.status === 'error' || item.status === 'failed');
@@ -502,14 +528,21 @@ export function useSyncEngine(
       }
       console.log(`[SyncEngine] pull() complete — trips: ${trips.length}, receipts: ${receipts.length}, settings: ${settings ? 'yes' : 'no'}, errors: ${pullErrors.length}`);
     } catch (error) {
+      if (!isOperationCurrent(generation)) return;
       const message = redactError(error);
       console.log('[SyncEngine] pull() error:', message);
       updateSyncState({ status: 'error', error: message });
+    } finally {
+      if (isOperationCurrent(generation)) {
+        pullingRef.current = false;
+        resume(generation);
+      }
     }
-  }, [updateSyncState, setState]);
+  }, [isOperationCurrent, resume, updateSyncState, setState]);
 
   const pushSettings = useCallback(async () => {
-    if (!aliveRef.current) return;
+    const generation = operationGenerationRef.current;
+    if (!isOperationCurrent(generation)) return;
     const current = stateRef.current;
     const session = supabaseSessionRef.current;
     const hasNotionSync = canUseNotionMirror(current, hasSupabaseSession(session), session?.user?.email || null);
@@ -524,16 +557,20 @@ export function useSyncEngine(
     updateSyncState({ status: 'pushing', error: '' });
     try {
       if (hasSupabaseSession(session)) await pushSupabaseSettings(session, current);
-      if (aliveRef.current && hasNotionSync) await pushSettingsMeta(current);
+      if (isOperationCurrent(generation) && hasNotionSync) await pushSettingsMeta(current);
+      if (!isOperationCurrent(generation)) return;
       updateSyncState({ status: pendingCount(stateRef.current.syncQueue) ? 'queued' : 'synced', lastSyncedAt: Date.now(), error: '' });
     } catch (error) {
+      if (!isOperationCurrent(generation)) return;
       updateSyncState({ status: 'error', error: redactError(error) });
       throw error;
     }
-  }, [updateSyncState]);
+  }, [isOperationCurrent, updateSyncState]);
 
   const sync = useCallback(async () => {
-    if (!aliveRef.current) return;
+    const generation = operationGenerationRef.current;
+    if (!isOperationCurrent(generation)) return;
+    if (processingRef.current || pullingRef.current) { deferred.current = 'sync'; return; }
     if (syncingRef.current) {
       console.log('[SyncEngine] sync() skipped — already syncing');
       return;
@@ -543,6 +580,7 @@ export function useSyncEngine(
     try {
       await push();
       await yieldToStateFlush();
+      if (!isOperationCurrent(generation)) return;
       if (!navigator.onLine) {
         console.log('[SyncEngine] Offline — skipping pull');
         return;
@@ -554,25 +592,24 @@ export function useSyncEngine(
       console.log('[SyncEngine] Running pull()...');
       await pull();
     } finally {
-      syncingRef.current = false;
+      if (isOperationCurrent(generation)) {
+        syncingRef.current = false;
+        resume(generation);
+      }
     }
-  }, [pull, push, yieldToStateFlush]);
+  }, [isOperationCurrent, resume, pull, push, yieldToStateFlush]);
+
+  syncRef.current = sync;
+  pullRef.current = pull;
 
   const retryFailedItems = useCallback(() => {
-    if (!aliveRef.current) return;
-    setState((current) => ({
-      ...current,
-      syncQueue: (current.syncQueue || []).map((item) =>
-        (item.status === 'failed' || item.status === 'error') && item.attempts < MAX_SYNC_RETRY_ATTEMPTS
-          && !isVersionConflictError(item.error) && isTransientSyncErrorMessage(item.error)
-          ? { ...item, status: 'queued', error: undefined }
-          : item
-      ),
-    }));
+    const generation = operationGenerationRef.current;
+    if (!isOperationCurrent(generation)) return;
+    setState(current => isOperationCurrent(generation) ? retryJournal(current) : current);
     setTimeout(() => {
-      if (aliveRef.current) void push();
+      if (isOperationCurrent(generation)) void sync();
     }, 100);
-  }, [setState, push]);
+  }, [isOperationCurrent, setState, sync]);
 
   // A failed or delayed device read is not an empty account. Do not sync
   // defaults in response to an online, foreground or active-trip event.
@@ -627,6 +664,6 @@ export function useSyncEngine(
     };
   }, [storageReady, sync]);
 
-  const requestGuide = useGuideDispatch(state.syncQueue, requestedGuides, push, processingRef);
+  const requestGuide = useGuideDispatch(state.syncQueue, requestedGuides, push, processingRef, pullingRef);
   return useMemo(() => ({ requestGuide, engineState, pull, push, pushSettings, sync, retryFailedItems }), [requestGuide, engineState, pull, push, pushSettings, sync, retryFailedItems]);
 }

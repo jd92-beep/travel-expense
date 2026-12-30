@@ -1,7 +1,7 @@
 {
   "name": "travel-expense-compact",
   "private": true,
-  "version": "0.70.0",
+  "version": "0.71.0",
   "type": "module",
   "engines": {
     "node": "22.x"
@@ -69,6 +69,7 @@
     "test:archived-trip-rehome": "node scripts/run-vite-test.mjs scripts/archived-trip-rehome.test.ts",
     "test:domain-currency-math": "node scripts/run-vite-test.mjs scripts/domain-currency-math.test.ts scripts/settlement.test.ts scripts/allocation.test.ts scripts/budget.test.ts",
     "test:audit": "node scripts/run-vite-test.mjs scripts/audit-regressions.test.ts",
+    "test:photo-change": "node scripts/run-vite-test.mjs scripts/photo-change.test.ts",
     "test:current-location": "node scripts/run-vite-test.mjs scripts/current-location.test.ts",
     "test:weather-tips": "node scripts/run-vite-test.mjs scripts/weather-tips.test.ts",
     "smoke:exports": "node scripts/run-with-dev-server.mjs -- node node_modules/@playwright/test/cli.js test tests/export-download-smoke.spec.cjs --workers=1 --browser=chromium --reporter=line",

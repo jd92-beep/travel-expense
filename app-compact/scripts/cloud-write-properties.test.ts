@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import type { Session } from '@supabase/supabase-js';
 import { createTripProfile } from '../src/domain/trip/normalize';
 import { DEFAULT_STATE, MAX_SYNC_RETRY_ATTEMPTS } from '../src/lib/constants';
-import { pushSupabaseSettings, pushTripParty, upsertSupabaseReceipt, upsertSupabaseTrip, uploadReceiptPhoto } from '../src/lib/supabase';
+import { pushSupabaseSettings, pushTripParty, upsertSupabaseReceipt, upsertSupabaseTrip, syncReceiptPhoto } from '../src/lib/supabase';
 import { normalizeState } from '../src/lib/storage';
 import { mergePulledData } from '../src/lib/syncMerge';
 import type { Receipt } from '../src/lib/types';
@@ -27,6 +27,7 @@ try {
       const ratios = Object.fromEntries(persons.map((p, i) => [p.id, i / 2]));
       const state = { ...DEFAULT_STATE, activeTripId: trip.id, trips: [trip], persons, shareRatios: ratios };
       const requests: Recorded[] = [];
+      let binding: { id: string; storage_path: string; updated_at: string } | undefined;
       globalThis.fetch = async (input, init) => {
         const req = new Request(input, init);
         const url = new URL(req.url);
@@ -38,9 +39,18 @@ try {
         if (resource === 'upsert_shared_trip_receipt') {
           return Response.json({ ...body.p_receipt, id: uuid(seq + 9_000), trip_id: body.p_trip_id, owner_id: userId });
         }
-        if (url.pathname.includes('/object/sign/')) return Response.json({ signedURL: '/object/sign/fixture' });
-        if (url.pathname.includes('/object/')) return Response.json({ Key: 'fixture' });
-        if (['profiles','trip_accounting_people','receipt_photos'].includes(resource)) return new Response(null, { status: 204 });
+        if (url.pathname.includes('/object/sign/')) throw new Error('No eager lease');
+        if (url.pathname.includes('/object/')) return Response.json({ Key: url.pathname.slice('/storage/v1/object/'.length) });
+        if (resource === 'receipt_photos') {
+          if (req.method === 'GET') return Response.json(binding ? [binding] : []);
+          if (req.method === 'PATCH') {
+            assert.equal(url.searchParams.get('storage_path'), 'eq.' + binding?.storage_path);
+            assert.equal(url.searchParams.get('updated_at'), 'eq.' + binding?.updated_at);
+          } else assert.ok(req.method === 'POST' && !binding);
+          binding = { ...body, id: uuid(70_000), updated_at: new Date().toISOString() };
+          return Response.json([binding]);
+        }
+        if (['profiles','trip_accounting_people'].includes(resource)) return new Response(null, { status: 204 });
         throw new Error('Unexpected request ' + req.method + ' ' + resource);
       };
 
@@ -135,24 +145,28 @@ try {
       }
       if (role === 'owner') {
         const id = uuid(seq + 9_000);
-        const first = await uploadReceiptPhoto(session, id, 'AQI=');
-        const retry = await uploadReceiptPhoto(session, id, 'AQID', 'image/jpeg', first.storagePath);
-        const other = await uploadReceiptPhoto(session, id, 'AQI=', 'image/jpeg', uuid(99_999) + '/elsewhere.jpg');
-        assert.ok(first.storagePath.startsWith(userId + '/' + id + '-'));
-        assert.equal(retry.storagePath, first.storagePath);
-        assert.ok(other.storagePath.startsWith(userId + '/' + id + '-'));
-        assert.notEqual(other.storagePath, first.storagePath);
-        const files = requests.filter(r => r.resource === 'receipt_photos').map(r => r.body);
-        assert.deepEqual(files.map(f => f.file_size), [2, 3, 2]);
-        assert.deepEqual(files.map(f => f.storage_path), [first.storagePath, retry.storagePath, other.storagePath]);
-        await assert.rejects(() => uploadReceiptPhoto(session, id, 'x'.repeat(8_000_001)), /too large/);
-        await assert.rejects(() => uploadReceiptPhoto(session, id, 'data:image/jpeg;base64,'), /empty/);
-        const workingFetch = globalThis.fetch;
-        globalThis.fetch = async (input, init) => String(input).includes('/object/sign/')
-          ? Response.json({ message: 'Signing unavailable' }, { status: 403 }) : workingFetch(input, init);
-        const unsigned = await uploadReceiptPhoto(session, id, 'AQI=', 'image/jpeg', first.storagePath);
-        assert.deepEqual(unsigned, { storagePath: first.storagePath, publicUrl: '' });
-        globalThis.fetch = workingFetch;
+        const upload = (photoThumb: string, expected: string | null = null) => syncReceiptPhoto(session, {
+          id, ownerId: userId, supabaseId: id, tripId: trip.id, store: 'Test', date: trip.startDate,
+          total: 1, category: 'food', payment: 'cash', photoThumb, _photoChange: { kind: 'replace', expected },
+        }, () => true);
+        const first = await upload('/9j/2Q==');
+        assert.equal(first.error, undefined);
+        const path = first.receipt.supabasePhotoPath!;
+        assert.ok(path.startsWith(userId + '/' + id + '-'));
+        const retry = await upload('/9j/2Q==');
+        assert.equal(retry.receipt.supabasePhotoPath, path);
+        const other = await upload('/9j/AQ==', path);
+        assert.equal(other.error, undefined);
+        assert.notEqual(other.receipt.supabasePhotoPath, path, 'replacing bytes must never overwrite the previous object');
+        const stale = await upload('/9j/Ag==', uuid(99_999) + '/elsewhere.jpg');
+        assert.equal(stale.receipt._photoChange?.conflict?.current, other.receipt.supabasePhotoPath);
+        const files = requests.filter(r => r.resource === 'receipt_photos' && r.body);
+        assert.deepEqual(files.map(f => f.method), ['POST', 'PATCH']);
+        assert.deepEqual(files.map(f => f.body.file_size), [4, 4]);
+        assert.equal(requests.filter(r => r.url.pathname.includes('/object/')).length, 2);
+        assert.match((await upload('x'.repeat(8_000_001))).error || '', /太大/);
+        assert.match((await upload('data:image/jpeg;base64,')).error || '', /空白/);
+        assert.match((await upload('AA==')).error || '', /未能讀取/);
         cases++;
       }
     }

@@ -40,6 +40,7 @@ for (const size of [1, 3, 7]) test(`backfill sweeps ${size} additional local rec
   const heartbeatPosts = [];
   const storageUploads = [];
   const storageSignRequests = [];
+  const photos = new Map();
   let receiptRevision = 20;
   const serverTrip = {
     id: tripUuid,
@@ -78,30 +79,14 @@ for (const size of [1, 3, 7]) test(`backfill sweeps ${size} additional local rec
   await page.route('https://test-travel-expense.supabase.co/storage/v1/**', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
-    if (url.pathname.includes('/object/sign/receipt-photos')) {
-      const body = request.postDataJSON?.() || {};
-      storageSignRequests.push({ url: request.url(), body });
-      if (Array.isArray(body.paths)) {
-        await route.fulfill({
-          status: 200,
-          contentType: 'application/json',
-          body: JSON.stringify(body.paths.map((path) => ({
-            error: null,
-            path,
-            signedURL: `/object/sign/receipt-photos/${path}?token=test-signed-token`,
-          }))),
-        });
-        return;
-      }
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({ signedURL: `${url.pathname.replace('/storage/v1', '')}?token=test-signed-token` }),
-      });
-      return;
+    if (url.pathname.includes('/object/sign/')) {
+      storageSignRequests.push(request.url());
+      return route.fulfill({ status: 403, json: { message: 'no automatic leases' } });
     }
+    expect(request.headers()['x-upsert']).toBe('false');
+    expect(request.headers()['content-type']).toBe('image/png');
     storageUploads.push(request.url());
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ Key: `receipt-photos/${userId}/test.jpg` }) });
+    await route.fulfill({ json: { Key: url.pathname.slice('/storage/v1/object/'.length) } });
   });
 
   await page.route('https://test-travel-expense.supabase.co/rest/v1/**', async (route) => {
@@ -203,7 +188,7 @@ for (const size of [1, 3, 7]) test(`backfill sweeps ${size} additional local rec
     if (table === 'receipts' && method === 'GET') {
       const cloudRow = (id, source_id, store, owner_id = userId) => ({
         id, source_id, store, owner_id, trip_id: tripUuid, amount: 650, currency: 'JPY', record_date: '2026-04-23',
-        receipt_photos: [], version: 1, updated_at: '2026-01-01T00:00:00Z',
+        receipt_photos: photos.has(id) ? [photos.get(id)] : [], version: 1, updated_at: '2026-01-01T00:00:00Z',
       });
       await route.fulfill({ json: [
         cloudRow('44444444-4444-4444-8444-444444444444', 'r_stale_photo', '大須唐揚'),
@@ -214,6 +199,17 @@ for (const size of [1, 3, 7]) test(`backfill sweeps ${size} additional local rec
         }),
       ] });
       return;
+    }
+    if (table === 'receipt_photos' && method === 'GET') {
+      const row = photos.get(url.searchParams.get('receipt_id')?.slice(3));
+      return route.fulfill({ json: row ? [row] : [] });
+    }
+    if (table === 'receipt_photos' && method === 'POST') {
+      const body = echoRow();
+      expect(photos.has(body.receipt_id)).toBe(false);
+      const row = { ...body, id: body.receipt_id, updated_at: new Date().toISOString() };
+      photos.set(body.receipt_id, row);
+      return route.fulfill({ status: 201, json: [row] });
     }
     if (table === 'trips' && method === 'PATCH') {
       Object.assign(serverTrip, echoRow(), { updated_at: new Date().toISOString() });
@@ -331,10 +327,10 @@ for (const size of [1, 3, 7]) test(`backfill sweeps ${size} additional local rec
   expect(stores).toContain('驛麵通');
   // Photos: the local receipt AND the stale-flag receipt (server photo missing) must both upload
   await expect.poll(() => storageUploads.length, { timeout: 20_000 }).toBeGreaterThanOrEqual(2);
-  await expect.poll(() => storageSignRequests.length, { timeout: 20_000 }).toBeGreaterThanOrEqual(2);
-  expect(storageSignRequests.every(({ body }) => Number(body.expiresIn) > 0 && Number(body.expiresIn) <= 900)).toBe(true);
+  expect(storageSignRequests).toEqual([]);
   const stalePhotoUpload = storageUploads.some((url) => url.includes('44444444-4444-4444-8444-444444444444'));
   expect(stalePhotoUpload).toBe(true);
+  await expect.poll(() => photos.size).toBe(2 + Math.floor(size / 2));
   expect(receiptPosts.some(row => /^(foreign|missing)$/.test(row.source_id))).toBe(false);
   expect(storageUploads.some(url => /66666666-6666|88888888-8888/.test(url))).toBe(false);
   const expected = Array.from({ length: size }, (_, i) => 'Generated ' + i);

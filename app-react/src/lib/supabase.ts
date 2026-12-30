@@ -1,5 +1,6 @@
 import { PHOTO_COLUMNS, RECEIPTS_WITH_PHOTOS, pullReceiptRows } from '../../../contracts/photo-index';
 import { readPrivatePhoto } from '../../../contracts/private-photo';
+import { PHOTO_BINDING_COLUMNS, writeReceiptPhoto } from '../../../contracts/photo-write';
 import { connectedDatabase, personalDatabase } from '../../../contracts/ledger-mirror';
 import { readRateSettings } from '../../../contracts/rate-settings';
 import { archiveConflict, checkArchiveChange, tripWriteConditions } from '../../../contracts/trip-lifecycle';
@@ -488,6 +489,28 @@ export function getSupabaseClient(session?: Session): SupabaseClient | null {
     },
   });
   return client;
+}
+
+export async function syncReceiptPhoto(session: Session, receipt: Receipt, active: () => boolean) {
+  const client = getSupabaseClient(session);
+  if (!client) throw new Error('Supabase not configured');
+  const owner = session.user.id;
+  return writeReceiptPhoto({
+    owner, active,
+    lookup: (id, signal) => client.from('receipt_photos').select(PHOTO_BINDING_COLUMNS)
+      .eq('receipt_id', id).limit(2).abortSignal(signal),
+    upload: (path, bytes, mime) => client.storage.from('receipt-photos')
+      .upload(path, bytes.buffer, { upsert: false, contentType: mime, cacheControl: '0' }),
+    commit: (id, before, payload, signal) => {
+      const table = client.from('receipt_photos');
+      if (!before && payload) return table.insert(payload).select(PHOTO_BINDING_COLUMNS).abortSignal(signal);
+      if (!before) throw new Error('Missing attachment identity');
+      return (payload ? table.update(payload) : table.delete())
+        .eq('id', before.id).eq('receipt_id', id).eq('owner_id', owner)
+        .eq('storage_bucket', 'receipt-photos').eq('storage_path', before.storage_path)
+        .eq('updated_at', before.updated_at).select(PHOTO_BINDING_COLUMNS).abortSignal(signal);
+    },
+  }, receipt);
 }
 
 export async function readReceiptPhoto(session: Session, receipt: Receipt, signal: AbortSignal) {

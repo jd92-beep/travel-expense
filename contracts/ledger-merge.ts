@@ -9,6 +9,7 @@ type Receipt = {
   version?: number;
   createdAt?: number;
   updatedAt?: number;
+  _photoChange?: import('./ledger-types').Receipt['_photoChange'];
   photoThumb?: string;
   photoUrl?: string;
   supabasePhotoPath?: string;
@@ -106,7 +107,7 @@ export function mergeLedgerReceipts<R extends Receipt>(
     }
     const localUpdated = receiptUpdatedAt(localReceipt);
     const remoteUpdated = receiptUpdatedAt(remoteReceipt);
-    const pendingPhoto = (!!localReceipt.photoThumb && !localReceipt._photoSyncedToSupabase)
+    const pendingPhoto = !!localReceipt._photoChange || (!!localReceipt.photoThumb && !localReceipt._photoSyncedToSupabase)
       || (localReceipt._photoSyncedToSupabase === false && !localReceipt.supabasePhotoPath && !localReceipt.photoUrl);
     const olderVersion = !!(remoteReceipt.supabaseId && remoteReceipt.supabaseId === localReceipt.supabaseId
       && remoteReceipt.version && localReceipt.version && remoteReceipt.version < localReceipt.version);
@@ -115,6 +116,7 @@ export function mergeLedgerReceipts<R extends Receipt>(
     // Keep offline changes (including removal) and never infer a missing
     // attachment from a partial mirror row or an older ledger version.
     const photo = pendingPhoto || olderVersion ? {
+      _photoChange: localReceipt._photoChange,
       photoThumb: localReceipt.photoThumb,
       photoUrl: localReceipt.photoUrl,
       supabasePhotoPath: localReceipt.supabasePhotoPath,

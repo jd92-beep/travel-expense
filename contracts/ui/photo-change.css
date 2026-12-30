@@ -1,0 +1,18 @@
+.attachment-change {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  margin-block: 10px;
+  min-width: 0;
+  border: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+  border-inline-start: 3px solid currentColor;
+  background: color-mix(in srgb, currentColor 4%, transparent);
+  color: var(--ink);
+  font-size: .875rem;
+  border-radius: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.attachment-change > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.attachment-change button { min-height: 44px; justify-self: start; }
+.attachment-change > div > button { flex: 1 1 8rem; }

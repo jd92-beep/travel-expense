@@ -1,5 +1,6 @@
 import { PHOTO_COLUMNS, RECEIPTS_WITH_PHOTOS, pullReceiptRows } from '../../../contracts/photo-index';
 import { readPrivatePhoto } from '../../../contracts/private-photo';
+import { PHOTO_BINDING_COLUMNS, writeReceiptPhoto } from '../../../contracts/photo-write';
 import { connectedDatabase, personalDatabase } from '../../../contracts/ledger-mirror';
 import { readRateSettings } from '../../../contracts/rate-settings';
 import { archiveConflict, checkArchiveChange, tripWriteConditions } from '../../../contracts/trip-lifecycle';
@@ -1273,50 +1274,26 @@ export async function upsertSupabaseReceipt(session: Session, state: AppState, r
   return rowToReceipt(data as SupabaseReceiptRow, { ...state, trips: (state.trips || []).map((item) => item.id === syncedTrip.id ? syncedTrip : item) }, tripBySupabaseId, receipt.id, userId);
 }
 
-export async function uploadReceiptPhoto(
-  session: Session,
-  receiptId: string,
-  base64: string,
-  mime = 'image/jpeg',
-  existingPath?: string,
-): Promise<{ storagePath: string; publicUrl: string }> {
-  const supabase = getSupabaseClient(session);
-  if (!supabase) throw new Error('Supabase not configured');
-  const encoded = base64.slice(base64.indexOf(',') + 1);
-  // Bound allocation before decoding a full-resolution photo.
-  if (encoded.length > 8_000_000) throw new Error('Receipt photo too large to upload');
-  const bin = atob(encoded);
-  if (!bin.length) throw new Error('Receipt photo is empty');
-  if (bin.length > 6_000_000) throw new Error('Receipt photo too large to upload');
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  const cloudStorage = resolvedDataOrigin() !== rawUrl;
-  const file = cloudStorage ? bytes.buffer : new Blob([bytes], { type: mime });
-  // Keep the `${userId}/` folder for Storage RLS and reuse the existing path on
-  // retries so edits do not orphan objects. The random suffix also prevents
-  // predictable object names from leaking through logs or support exports.
-  const suffix = cloudStorage
-    ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)).subarray(0, 12), (byte) =>
-      byte.toString(16).padStart(2, '0')).join('')
-    : crypto.randomUUID().slice(0, 12);
-  const storagePath = existingPath && existingPath.startsWith(`${session.user.id}/`)
-    ? existingPath
-    : `${session.user.id}/${receiptId}-${suffix}.jpg`;
-  const { error: uploadError } = await withTimeout(supabase.storage
-    .from('receipt-photos')
-    .upload(storagePath, file, { upsert: true, contentType: mime }));
-  if (uploadError) throw uploadError;
-  const { error: metadataError } = await withTimeout(supabase.from('receipt_photos').upsert(
-    { receipt_id: receiptId, owner_id: session.user.id, storage_bucket: 'receipt-photos', storage_path: storagePath, mime_type: mime, file_size: bytes.length },
-    { onConflict: 'receipt_id' },
-  ));
-  if (metadataError) throw metadataError;
-  // Metadata and bytes are durable. A temporary preview signing outage must
-  // not create another object or rewrite the receipt. The next pull re-signs.
-  const preview = await withTimeout(supabase.storage
-    .from('receipt-photos')
-    .createSignedUrl(storagePath, RECEIPT_PHOTO_SIGNED_URL_TTL_SECONDS)).catch(() => null);
-  return { storagePath, publicUrl: preview?.data?.signedUrl || '' };
+export async function syncReceiptPhoto(session: Session, receipt: Receipt, active: () => boolean) {
+  const client = getSupabaseClient(session);
+  if (!client) throw new Error('Supabase not configured');
+  const owner = session.user.id;
+  return writeReceiptPhoto({
+    owner, active,
+    lookup: (id, signal) => client.from('receipt_photos').select(PHOTO_BINDING_COLUMNS)
+      .eq('receipt_id', id).limit(2).abortSignal(signal),
+    upload: (path, bytes, mime) => client.storage.from('receipt-photos')
+      .upload(path, bytes.buffer, { upsert: false, contentType: mime, cacheControl: '0' }),
+    commit: (id, before, payload, signal) => {
+      const table = client.from('receipt_photos');
+      if (!before && payload) return table.insert(payload).select(PHOTO_BINDING_COLUMNS).abortSignal(signal);
+      if (!before) throw new Error('Missing attachment identity');
+      return (payload ? table.update(payload) : table.delete())
+        .eq('id', before.id).eq('receipt_id', id).eq('owner_id', owner)
+        .eq('storage_bucket', 'receipt-photos').eq('storage_path', before.storage_path)
+        .eq('updated_at', before.updated_at).select(PHOTO_BINDING_COLUMNS).abortSignal(signal);
+    },
+  }, receipt);
 }
 
 function rowToMirrorJob(row: Record<string, unknown>): MirrorJob {

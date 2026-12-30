@@ -141,6 +141,15 @@ export interface Receipt {
   _photoSyncedToSupabase?: boolean;
   _photoSyncAttempts?: number;
   supabasePhotoPath?: string;
+  /** Durable local intent. Never sent in a receipt RPC, mirror or backup. */
+  _photoChange?: {
+    kind: 'replace' | 'unlink';
+    expected: string | null;
+    /** Previously acknowledged upload; useful if the metadata write failed. */
+    uploaded?: string;
+    /** A mismatch is resolved explicitly in the receipt editor. */
+    conflict?: { current: string | null };
+  };
   personId?: string;
   splitMode?: SplitMode;
   splitType?: SplitType;

@@ -13,6 +13,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { CATEGORIES, PAYMENTS } from '../lib/constants';
 import { SUPPORTED_CURRENCIES } from '../lib/currency';
 import { getPersons, receiptTimeZone, todayForReceipts } from '../lib/domain';
+import { changePhoto, hasCloudPhoto, resolvePhotoChange } from '../../../contracts/photo-change';
+import { PhotoChangeNotice } from '../../../contracts/ui/PhotoChangeNotice';
 import { prepareAttachment } from '../../../contracts/receipt-image';
 import type { AppState, CategoryId, PaymentId, Receipt, SplitMode } from '../lib/types';
 import { ReceiptPhotoModal, ReceiptThumbnail } from './ReceiptPhotoModal';
@@ -75,7 +77,7 @@ function ExpenseEditor({
   const photoRevision = useRef(0);
   const photoRef = useRef<HTMLInputElement | null>(null);
   const mountedRef = useRef(true);
-  const [viewPhoto, setViewPhoto] = useState(false);
+  const [viewPhoto, setViewPhoto] = useState<false | 'draft' | 'cloud'>(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [draft, setDraft] = useState<Receipt>(() => receipt ? {
     ...receipt, store: reviewing ? merchantName(receipt.store) : receipt.store,
@@ -129,14 +131,7 @@ function ExpenseEditor({
     try {
       const compressed = await prepareAttachment(file);
       if (!mountedRef.current || revision !== photoRevision.current) return;
-      setDraft((d) => ({
-        ...d,
-        photoThumb: compressed,
-        photoUrl: '',
-        _photoSyncedToNotion: false,
-        _photoBodyBlockAdded: false,
-        notionFileUploadId: undefined,
-      }));
+      setDraft(d => changePhoto(d, compressed));
     } catch {
       if (mountedRef.current && revision === photoRevision.current) setPhotoError('加相失敗，請揀 24 MB 以內嘅 JPG 或 PNG。');
     } finally {
@@ -161,7 +156,7 @@ function ExpenseEditor({
         onSubmit={(event) => {
           event.preventDefault();
           const total = parsedTotal;
-          if (readOnly || photoBusy || (reviewing && !merchantName(draft.store))) return;
+          if (readOnly || photoBusy || draft._photoChange?.conflict || (reviewing && !merchantName(draft.store))) return;
           const originalAmount = validAmount(originalText);
           if (total == null || originalAmount == null) {
             alert(`金額必須係 0 至 ${MAX_RECEIPT_AMOUNT.toLocaleString()} 之間嘅有效數字`);
@@ -303,19 +298,24 @@ function ExpenseEditor({
         <label>備註
           <textarea value={draft.note || ''} onChange={(e) => set('note', e.target.value)} rows={3} />
         </label>
-        <input ref={photoRef} hidden type="file" accept="image/*" onChange={(e) => attachPhoto(e.target.files?.[0])} />
+        </fieldset>
+        <input disabled={readOnly} ref={photoRef} hidden type="file" accept="image/*" onChange={(e) => attachPhoto(e.target.files?.[0])} />
         {photoError && <p role="alert">{photoError}</p>}
         {photoBusy && <p role="status">整理收據相片中…</p>}
+        {!readOnly && !photoBusy && <PhotoChangeNotice draft={draft} original={receipt} onChange={setDraft} onInspect={() => setViewPhoto('cloud')} />}
         <div className="photo-tools">
           {(draft.photoThumb || draft.photoUrl || draft.supabasePhotoPath) && (
-            <button className="photo-thumb" type="button" aria-label="查看收據相片" aria-haspopup="dialog" onClick={() => setViewPhoto(true)}>
+            <button className="photo-thumb" type="button" aria-label="查看收據相片" aria-haspopup="dialog" onClick={() => setViewPhoto('draft')}>
               <ReceiptThumbnail receipt={draft} />
             </button>
           )}
-          <button type="button" className="secondary" disabled={photoBusy} onClick={() => photoRef.current?.click()}>加入 / 更換收據相</button>
-          {((draft.photoThumb || draft.photoUrl) || onAddToItinerary) && (
+          {!readOnly && <button type="button" className="secondary" disabled={photoBusy} onClick={() => photoRef.current?.click()}>加入 / 更換收據相</button>}
+          {!readOnly && (draft.photoThumb || draft.photoUrl || draft.supabasePhotoPath || onAddToItinerary) && (
             <div className="photo-secondary-actions">
-              {(draft.photoThumb || draft.photoUrl) && <button type="button" className="danger" disabled={photoBusy} onClick={() => setDraft((d) => ({ ...d, photoThumb: '', photoUrl: '', _photoSyncedToNotion: false, notionFileUploadId: undefined, _photoBodyBlockAdded: false }))}>刪除相片</button>}
+              {(draft.photoThumb || draft.photoUrl || draft.supabasePhotoPath) && <button type="button" className="danger"
+                disabled={photoBusy} onClick={() => setDraft(d => changePhoto(d))}>
+                {hasCloudPhoto(draft) ? '移除相片' : '刪除相片'}
+              </button>}
               {!reviewing && onAddToItinerary && <button type="button" className="secondary" onClick={() => {
                 const total = parsedTotal;
                 if (total == null) {
@@ -328,14 +328,13 @@ function ExpenseEditor({
           )}
         </div>
 
-        </fieldset>
         </div>
         <div className="modal-actions receipt-editor-actions">
           <div className="receipt-delete-slot">
             {receipt && onDelete && !readOnly ? <button type="button" className="danger" onClick={() => setShowDeleteConfirm(true)}>刪除</button> : null}
           </div>
           <div className="receipt-final-actions">
-            {!readOnly && <button type="submit" disabled={photoBusy || (reviewing && !merchantName(draft.store))} className="primary">{reviewing ? '確認入帳' : '儲存'}</button>}
+            {!readOnly && <button type="submit" disabled={photoBusy || !!draft._photoChange?.conflict || (reviewing && !merchantName(draft.store))} className="primary">{reviewing ? '確認入帳' : '儲存'}</button>}
             <button type="button" className="secondary" onClick={onCancel}>取消</button>
           </div>
         </div>
@@ -366,7 +365,7 @@ function ExpenseEditor({
         </div>
       )}
       {viewPhoto && (
-        <ReceiptPhotoModal receipt={draft} onClose={() => setViewPhoto(false)} />
+        <ReceiptPhotoModal receipt={viewPhoto === 'cloud' ? resolvePhotoChange(draft, 'cloud') : draft} onClose={() => setViewPhoto(false)} />
       )}
     </div>
   );

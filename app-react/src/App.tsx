@@ -254,9 +254,6 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
 
   const handleSyncRetry = () => {
     syncEngine.retryFailedItems();
-    window.setTimeout(() => {
-      void syncEngine.sync();
-    }, 150);
   };
 
   const appContent = (

@@ -1,6 +1,7 @@
 // Load each real client adapter with an isolated Vite cache and no .env. Replace
 // fetch before importing the adapters: only the in-memory responders below run.
 import assert from 'node:assert/strict';
+import { photoWriteScenarios } from './photo-write-smoke.mjs';
 import { mirrorIdentityScenarios } from './mirror-identity-smoke.mjs';
 import { mirrorDocumentScenarios } from './mirror-document-smoke.mjs';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -283,9 +284,10 @@ for (const client of clients) {
           [photoThumb, undefined, undefined, false]);
       }
     }
+    await photoWriteScenarios(await load('lib/supabase'), session, photo, origin, png);
     await mirrorIdentityScenarios(await load('lib/notion'), state, broker);
     await mirrorDocumentScenarios(await load('lib/notion'), state, broker);
-    console.log(client + ': archive CAS, receipt RPC, verified mirror targets, scoped documents and personal mirror adapters passed; no live connections');
+    console.log(client + ': archive CAS, receipt RPC, attachment CAS, verified mirror targets, scoped documents and personal mirror adapters passed; no live connections');
   } finally {
     await server?.close();
     globalThis.fetch = originalFetch;

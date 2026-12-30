@@ -41,6 +41,14 @@ if (apps.length) checks.push({
   ],
 });
 
+if (apps.length) checks.push({
+  file: 'contracts/receipt-push.ts',
+  expectations: [
+    ['private receipt archives old personal Notion mirror', /receipt\.visibility === 'private' && archiveMirror[\s\S]*?original\.notionPageId \|\| prior\?\.archiveMirror\) await archiveMirror\(original\)/],
+    ['private receipt never enters browser Notion push branch', /else if \(receipt\.visibility !== 'private' && mirror && !failure\) \{\s*receipt = await mirror\(/],
+  ],
+});
+
 for (const app of apps) {
   checks.push(
     {
@@ -66,15 +74,16 @@ for (const app of apps) {
         ['pull returns canonical tombstones', /rowToReceiptTombstone[\s\S]*?return \{ trips, receipts, tombstones, settings \}/i],
       ],
       forbidden: [
-        ['direct receipt table mutation', /\.from\('receipts'\)\s*\.(?:upsert|update|delete)\s*\(/i],
+        ['direct receipt table mutation', /\.from\('receipts'\)\s*\.(?:insert|upsert|update|delete)\s*\(/i],
         ['legacy receipt delete RPC', /\.rpc\('delete_shared_trip_receipt'/i],
       ],
     },
     {
       file: `${app}/src/lib/useSyncEngine.ts`,
       expectations: [
-        ['private receipt archives old personal Notion mirror', /receipt\.visibility === 'private'[\s\S]*?archiveReceipt\(current, receipt\)/i],
-        ['private receipt never enters browser Notion push branch', /if \(receipt\.visibility === 'private'\)[\s\S]*?else \{\s*synced = await pushReceipt/i],
+        ['personal receipt delivery delegates to the shared guard', /const mirror = hasNotionSync && !usesSharedLedger\(current, receipt\);[\s\S]*?return pushReceiptChange\(item, receipt, \{/],
+        ['private archive adapter is scoped to the current ledger', /archiveMirror: mirror \? async value => \{ await archiveReceipt\(current, value\); \} : undefined/],
+        ['only the guarded personal mirror pushes receipts', /mirror: mirror \? value => pushReceipt\(current, value\) : undefined/],
         ['delete queue preserves receipt version', /version:\s*item\.payload\?\.version/i],
         ['pull merges canonical tombstones', /mergePulledData\(current, receipts, trips, supabaseData\.tombstones\)/i],
       ],

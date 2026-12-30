@@ -1,3 +1,5 @@
+import { pushReceiptChange, applyReceiptAcknowledgement, retryJournal } from '../../../contracts/receipt-push';
+import { reconcilePhotoRemovals, needsPhotoWrite } from '../../../contracts/photo-change';
 import { mergeRateSettings } from '../../../contracts/rate-settings';
 import { legacyTripDelete } from '../../../contracts/trip-lifecycle';
 import { deliverGuide, guideFailure, mergePushedTrip } from '../../../contracts/guide-delivery';
@@ -9,10 +11,10 @@ import { useCallback, useEffect, useMemo, useRef, type Dispatch, type SetStateAc
 import { archiveReceipt, pullMirrorLedger, pullSettingsMeta, pushReceipt, pushSettingsMeta, pushTripPage } from './notion';
 import { canUseNotionMirror } from './notionAccess';
 import { recordClientHeartbeat } from './clientHeartbeat';
-import { archiveSupabaseReceipt, createSupabaseTripInvite, seedTripParty, createSharedTripOutboxSupabaseAdapter, hasSupabaseSession, isSupabaseConfigured, pullSupabaseData, pushSupabaseSettings, pushTripParty, uploadReceiptPhoto, upsertSupabaseReceipt, upsertSupabaseTrip } from './supabase';
+import { archiveSupabaseReceipt, createSupabaseTripInvite, seedTripParty, createSharedTripOutboxSupabaseAdapter, hasSupabaseSession, isSupabaseConfigured, pullSupabaseData, pushSupabaseSettings, pushTripParty, syncReceiptPhoto, upsertSupabaseReceipt, upsertSupabaseTrip } from './supabase';
 import { drainSharedTripOutbox } from './sharedTripNotionOutbox';
 import { filterSupersededTripQueue, isReceiptTombstoned, mergePulledData, rawReceiptSourceId, receiptSourceTombstoneKey } from './syncMerge';
-import { canManuallyRetry, isVersionConflictError, retryFailedChange, enqueueChange, isTransientSyncErrorMessage, settleChange, type JournalOutcome } from './changeJournal';
+import { canManuallyRetry, isVersionConflictError, enqueueChange, isTransientSyncErrorMessage, settleChange, type JournalOutcome } from './changeJournal';
 import { DEFAULT_STATE, MAX_SYNC_RETRY_ATTEMPTS, normalizeAiModelSettings } from './constants';
 import { switchTrip } from '../domain/trip/normalize';
 import type { AppState, Receipt, SyncEngineState, SyncQueueItem, TripProfile } from './types';
@@ -227,73 +229,6 @@ export function useSyncEngine(
     }));
   }, [setState]);
 
-  const applyReceiptSyncResult = useCallback((item: SyncQueueItem, receipt: Receipt) => {
-    if (!aliveRef.current) return;
-    const capturedSession = supabaseSessionRef.current;
-    setState((current) => ({
-      ...current,
-      receipts: current.receipts.map((candidate) => {
-        if (candidate.id !== receipt.id) return candidate;
-        const queueUpdatedAt = Number(item.payload?.updatedAt || receipt.updatedAt || receipt.createdAt || 0);
-        // Missing local timestamps must not look "newer than the queue item" (was Date.now()).
-        // Treat them as 0 so only a real mid-flight edit takes the keep-local branch.
-        const currentUpdatedAt = Number(candidate.updatedAt || candidate.createdAt || 0);
-        if (queueUpdatedAt && currentUpdatedAt > queueUpdatedAt) {
-          // Mid-flight local edit wins content. The photo flag must follow the LOCAL photo:
-          // a push that just synced the OLD photo must not mark a newly-replaced photo as
-          // synced (same contract as mergePulledReceipts). `false || true` used to clear the
-          // re-upload need and silently drop the new image.
-          const localPhotoUnsynced = !!candidate.photoThumb && !candidate._photoSyncedToSupabase;
-          return {
-            ...candidate,
-            supabaseId: receipt.supabaseId || candidate.supabaseId,
-            notionPageId: receipt.notionPageId || candidate.notionPageId,
-            sourceId: receipt.sourceId || candidate.sourceId,
-            version: Math.max(receipt.version || 0, candidate.version || 0) || undefined,
-            syncRevision: Math.max(receipt.syncRevision || 0, candidate.syncRevision || 0) || undefined,
-            _photoSyncedToSupabase: localPhotoUnsynced
-              ? false
-              : (candidate._photoSyncedToSupabase || receipt._photoSyncedToSupabase),
-            supabasePhotoPath: localPhotoUnsynced ? candidate.supabasePhotoPath : receipt.supabasePhotoPath || candidate.supabasePhotoPath,
-            syncStatus: hasSupabaseSession(capturedSession) || canUseNotionMirror(current, false, (capturedSession as any)?.user?.email || null) ? 'queued' : 'local',
-          };
-        }
-        const photoPending = hasSupabaseSession(capturedSession) && receipt.photoThumb && !receipt._photoSyncedToSupabase;
-        const nextSyncStatus = photoPending || receipt.ledgerSyncStatus === 'notion_pending' || receipt.ledgerSyncStatus === 'queued'
-          ? 'queued'
-          : receipt.ledgerSyncStatus === 'notion_failed' || receipt.ledgerSyncStatus === 'conflict'
-            ? 'failed'
-            : 'synced';
-        return { ...candidate, ...receipt, _photoSyncedToSupabase: candidate._photoSyncedToSupabase || receipt._photoSyncedToSupabase, supabasePhotoPath: receipt.supabasePhotoPath || candidate.supabasePhotoPath, syncStatus: nextSyncStatus };
-      }),
-      // If a receipt was deleted while this request was in flight, carry its
-      // newly-created cloud identity/version to the delete instead of losing it.
-      syncQueue: current.syncQueue?.map((pending) => {
-        if (pending.type === 'receipt' && pending.id === item.id && pending.updatedAt === item.updatedAt && receipt.supabaseId && hasSupabaseSession(capturedSession)) {
-          return { ...pending, payload: { ...pending.payload, cloudSaved: true,
-            supabaseId: receipt.supabaseId, version: receipt.version, updatedAt: receipt.updatedAt } };
-        }
-        return pending.type === 'delete-receipt' && pending.entityId === receipt.id ? {
-          ...pending,
-          updatedAt: Math.max(Date.now(), pending.updatedAt + 1),
-          payload: { ...pending.payload,
-            supabaseId: receipt.supabaseId || pending.payload?.supabaseId,
-            notionPageId: receipt.notionPageId || pending.payload?.notionPageId,
-            version: receipt.version || pending.payload?.version,
-            syncRevision: receipt.syncRevision || pending.payload?.syncRevision,
-          },
-        } : pending;
-      }),
-      receiptTombstones: Object.fromEntries(Object.entries(current.receiptTombstones || {}).map(([key, tombstone]) => [key,
-        tombstone.pending && key === receiptSourceTombstoneKey(receipt) ? { ...tombstone,
-          supabaseId: receipt.supabaseId || tombstone.supabaseId,
-          version: Math.max(receipt.version || 0, tombstone.version),
-          syncRevision: Math.max(receipt.syncRevision || 0, tombstone.syncRevision),
-        } : tombstone,
-      ])),
-    }));
-  }, [setState]);
-
   const applyTripSyncResult = useCallback((item: SyncQueueItem, trip: TripProfile) => {
     if (!aliveRef.current) return;
     setState((current) => ({
@@ -336,54 +271,19 @@ export function useSyncEngine(
     const hasNotionSync = canUseNotionMirror(current, !!supabaseSession, session?.user?.email || null);
     if (item.type === 'receipt') {
       const receipt = current.receipts.find((candidate) => candidate.id === item.entityId);
-      if (!receipt) {
-        // Entity vanished before push. Do NOT record a false "succeeded" — keep it visible.
-        return { kind: 'terminal-error', error: 'Local receipt missing at push time' };
-      }
-      const sharedLedger = usesSharedLedger(current, receipt);
-      // Partial retries must not repeat a successful RPC: it bumps the version,
-      // changes updated_at and re-enqueues shared mirror work on the server.
-      const saved = item.payload?.cloudSaved && !!receipt.supabaseId
-        && item.payload.supabaseId === receipt.supabaseId
-        && item.payload.version === receipt.version && item.payload.updatedAt === receipt.updatedAt;
-      let synced = supabaseSession && !saved
-        ? { ...receipt, ...await upsertSupabaseReceipt(supabaseSession, current, { ...receipt, syncStatus: 'syncing' }) }
-        : { ...receipt, syncStatus: 'syncing' as const };
-      if (!isOperationCurrent(generation)) return;
-      let photoError = '';
-      if (receipt.photoThumb && !receipt._photoSyncedToSupabase && supabaseSession) {
-        try {
-          const receiptUuid = synced.supabaseId || synced.id;
-          const { publicUrl, storagePath } = await uploadReceiptPhoto(supabaseSession, receiptUuid, receipt.photoThumb, 'image/jpeg', receipt.supabasePhotoPath);
-          synced = { ...synced, photoUrl: publicUrl, supabasePhotoPath: storagePath, _photoSyncedToSupabase: true, _photoSyncAttempts: 0 };
-        } catch (photoErr) {
-          // Track image failures separately; the journal bounds the entire mutation.
-          const attempts = Number(receipt._photoSyncAttempts || 0) + 1;
-          synced = { ...synced, _photoSyncedToSupabase: false, _photoSyncAttempts: attempts };
-          photoError = redactError(photoErr);
-          console.warn(`[SyncEngine] Supabase photo upload failed (photo attempt ${attempts}/${MAX_SYNC_RETRY_ATTEMPTS})`);
-        }
-      }
-      if (!isOperationCurrent(generation)) return;
-      try {
-        if (hasNotionSync && !sharedLedger && (!photoError || receipt.visibility === 'private')) {
-          if (receipt.visibility === 'private') {
-            if (receipt.notionPageId || item.payload?.archiveMirror) await archiveReceipt(current, receipt);
-            synced = { ...synced, notionPageId: undefined, notionFileUploadId: undefined, _photoBodyBlockAdded: false, _photoSyncedToNotion: false };
-          } else {
-            synced = await pushReceipt(current, { ...synced, notionPageId: receipt.notionPageId });
-          }
-        }
-      } catch (error) {
-        if (supabaseSession && isOperationCurrent(generation)) applyReceiptSyncResult(item, synced);
-        throw error;
-      }
-      if (!isOperationCurrent(generation)) return;
-      applyReceiptSyncResult(item, synced);
-      return photoError ? {
-        kind: /too large|is empty|invalid character|permission denied|42501/i.test(photoError) ? 'terminal-error' : 'retryable-error',
-        error: photoError,
-      } : undefined;
+      if (!receipt) return { kind: 'terminal-error', error: 'Local receipt missing at push time' };
+      const mirror = hasNotionSync && !usesSharedLedger(current, receipt);
+      const active = () => isOperationCurrent(generation);
+      return pushReceiptChange(item, receipt, {
+        active,
+        save: supabaseSession ? value => upsertSupabaseReceipt(supabaseSession, current, value) : undefined,
+        photo: supabaseSession ? value => syncReceiptPhoto(supabaseSession, value, active) : undefined,
+        mirror: mirror ? value => pushReceipt(current, value) : undefined,
+        archiveMirror: mirror ? async value => { await archiveReceipt(current, value); } : undefined,
+        acknowledge: result => setState(latest => active()
+          ? applyReceiptAcknowledgement(latest, item, receipt, result, !!supabaseSession, receiptSourceTombstoneKey)
+          : latest),
+      });
     }
     if (item.type === 'delete-receipt') {
       if (legacyTripDelete(current, item)) return { kind: 'terminal-error', error: '舊版移除旅程時產生嘅刪除要求已攔截。未有刪除雲端開支。' };
@@ -461,7 +361,7 @@ export function useSyncEngine(
       return;
     }
     if (hasNotionSync) await pushSettingsMeta(current);
-  }, [setState, onGuideNotice, yieldToStateFlush, applyReceiptSyncResult, applyTripSyncResult, isOperationCurrent]);
+  }, [setState, onGuideNotice, yieldToStateFlush, applyTripSyncResult, isOperationCurrent]);
 
   const push = useCallback(async (options?: SyncOptions) => {
     const generation = operationGenerationRef.current;
@@ -523,6 +423,7 @@ export function useSyncEngine(
           const outcome = await processItem(item);
           if (!isOperationCurrent(generation)) return;
           settleQueueItem(item, outcome || { kind: 'succeeded' });
+          if (outcome?.kind === 'terminal-error' || outcome?.kind === 'retryable-error') continue;
           // Recovery: if a trip push succeeds now (e.g. after re-invite or rehome),
           // clear the denied flag so future receipts for this trip can sync.
           const successTripKey = tripKeyForItem(item);
@@ -794,13 +695,14 @@ export function useSyncEngine(
             const server = receipt.supabaseId && cloudById.get(receipt.supabaseId);
             return !!(server && cloudSession && server.ownerId === cloudSession.user.id
               && (!receipt.ownerId || receipt.ownerId === server.ownerId) && receipt.tripId && server.tripId === receipt.tripId
-              && (!server.version || !receipt.version || server.version >= receipt.version));
+              && (!receipt.version || (server.version && server.version >= receipt.version)));
           };
           if (cloudPullAuthoritative && !('photoMetadataAvailable' in supabaseData && supabaseData.photoMetadataAvailable === false)) {
             finalState = {
               ...finalState,
-              receipts: (finalState.receipts || []).map((receipt) =>
-                receipt.photoThumb && receipt._photoSyncedToSupabase && canRepairPhoto(receipt)
+              receipts: reconcilePhotoRemovals(finalState.receipts || [], supabaseData.receipts).map((receipt) =>
+                receipt.photoThumb && receipt._photoSyncedToSupabase && !receipt._photoChange && !receipt.supabasePhotoPath
+                  && !receipt._photoSyncAttempts && canRepairPhoto(receipt)
                   && !cloudById.get(receipt.supabaseId)?.supabasePhotoPath
                   ? { ...receipt, _photoSyncedToSupabase: false, _photoSyncAttempts: 0 }
                   : receipt),
@@ -874,12 +776,8 @@ export function useSyncEngine(
               }), freshQueue);
             }
           }
-          // Backfill sweep: heal receipts that never reached Supabase — created before cloud
-          // login, marked synced in the Notion-only era, or whose queue item was dropped after
-          // MAX_SYNC_RETRY_ATTEMPTS. After merge, anything still missing supabaseId (or with an
-          // un-uploaded photo) is provably absent server-side, so re-queue it. Push is
-          // idempotent (findReceiptUuid matches by trip+source_id), so this never duplicates.
-          // ponytail: unbounded photo re-tries are rate-limited to one attempt per pull cycle.
+          // Never mint a new retry budget for a failed or exhausted upload.
+          // Normal retries are handled by the durable queue, not this sweep.
           if (cloudPullOk && finalState.autoSync) {
             const queuedIds = new Set(freshQueue.filter((item) => item.type === 'receipt').map((item) => item.entityId));
             // Break the backfill infinite loop: skip receipts whose trip is permanently
@@ -890,7 +788,8 @@ export function useSyncEngine(
             const needsBackfill = (finalState.receipts || []).filter((receipt) =>
               !queuedIds.has(receipt.id)
               && !isReceiptTombstoned(finalState, receipt)
-              && (!receipt.supabaseId || (!!receipt.photoThumb && !receipt._photoSyncedToSupabase && canRepairPhoto(receipt)))
+              && (!receipt.supabaseId || (needsPhotoWrite(receipt) && !receipt._photoChange?.conflict
+                && !receipt._photoSyncAttempts && canRepairPhoto(receipt)))
               && !(receipt.tripId && deniedTrips.has(receipt.tripId))
               && !suspended.has(receipt.id));
             if (needsBackfill.length) {
@@ -1041,22 +940,7 @@ export function useSyncEngine(
       if (tripId) accessDeniedTripsRef.current.delete(tripId);
       if (item.type === 'receipt') backfillSuspendedRef.current.delete(item.entityId);
     }
-    setState((current) => {
-      const queue = current.syncQueue || [];
-      const remaining = queue.find(item => isVersionConflictError(item.error));
-      const retryPhotoIds = new Set(queue
-        .filter((item) => canManuallyRetry(item) && item.type === 'receipt')
-        .map((item) => item.entityId));
-      return {
-        ...current,
-        receipts: current.receipts.map((receipt) => retryPhotoIds.has(receipt.id) && receipt.photoThumb && !receipt._photoSyncedToSupabase
-          ? { ...receipt, _photoSyncAttempts: 0 }
-          : receipt),
-        syncQueue: queue.map(retryFailedChange),
-        globalSyncStatus: remaining ? 'error' : 'queued',
-        syncError: remaining?.error || '',
-      };
-    });
+    setState(current => isOperationCurrent(generation) ? retryJournal(current) : current);
     setTimeout(() => {
       if (isOperationCurrent(generation)) void sync({ auto: true });
     }, 100);

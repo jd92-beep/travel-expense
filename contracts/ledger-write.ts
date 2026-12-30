@@ -79,7 +79,11 @@ export function writeEntries<R extends Entry, Q extends Job>(
       sources.add(rawReceiptSourceId(job.payload.sourceId, trip.id));
     }
   }
-  const queued = !!state.autoSync && connected;
+  // "Manual sync" must still retain a revision for an edit to a linked
+  // receipt. Otherwise the next pull can undo it, and a manual push has no
+  // work to send. Only the automatic pump is gated on autoSync. Imports and
+  // brand new local-only entries keep their existing consent boundary.
+  const queued = connected && (!!state.autoSync || !!original?.supabaseId || !!original?.notionPageId);
   const next: R[] = [];
   for (const row of rows) {
     const source = sourceKey(row);
@@ -91,7 +95,11 @@ export function writeEntries<R extends Entry, Q extends Job>(
     if (stamped.tripId !== trip.id || deleted(stamped)) return;
     ids.add(row.id);
     sources.add(source);
-    next.push(stamped);
+    // The server clock can run ahead of this device. An intentional edit
+    // must be distinguishable from the failed mutation it supersedes.
+    const prior = original?.updatedAt;
+    next.push(prior && Number.isSafeInteger(prior) && prior < Number.MAX_SAFE_INTEGER && (stamped.updatedAt || 0) <= prior
+      ? { ...stamped, updatedAt: prior + 1 } : stamped);
   }
   let syncQueue = state.syncQueue;
   if (queued) {

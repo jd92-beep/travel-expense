@@ -121,7 +121,7 @@ module.exports = function viewerSmoke(test, expect, url, samplePng) {
     } finally { await session.detach(); }
   });
 
-  test('cold start: a private path opens through the active account, releases bytes, and cancels a late read', async ({ page }) => {
+  async function privatePhotoFixture(page, conflict = false) {
     const root = new URL(url).pathname;
     const owner = '96000000-0000-4000-8000-000000000001';
     await page.route('**/*', route => new URL(route.request().url()).origin === new URL(url).origin
@@ -137,13 +137,19 @@ module.exports = function viewerSmoke(test, expect, url, samplePng) {
         return Uint8Array.from(atob('${samplePng}'), ch => ch.charCodeAt(0));
       }
     ` }));
-    await page.addInitScript(({ owner, shop }) => {
+    await page.addInitScript(({ owner, shop, conflict, samplePng }) => {
       window.__disable_supabase_configured = true;
       const trip = { id: 'synthetic-photo', name: 'Private preview', startDate: '2026-04-20', endDate: '2026-04-21',
         timezones: ['Asia/Tokyo'], currencies: ['JPY'], itinerary: [], active: true, version: 1 };
       const row = { id: 'one', supabaseId: '96000000-0000-4000-8000-000000000002', ownerId: owner,
         tripId: trip.id, tripLinkSource: 'explicit', store: shop, total: 24, currency: 'JPY', date: '2026-04-20', category: 'food',
         payment: 'cash', personId: 'p_boss', splitMode: 'private', supabasePhotoPath: owner + '/one.png', _photoSyncedToSupabase: true };
+      if (conflict) {
+        row._photoChange = { kind: 'replace', expected: owner + '/original.png', conflict: { current: owner + '/one.png' } };
+        row.photoThumb = 'data:image/png;base64,' + samplePng;
+        row._photoSyncedToSupabase = false;
+        delete row.supabasePhotoPath;
+      }
       localStorage.setItem('boss-japan-tracker:state:supabase:' + owner, JSON.stringify({
         autoSync: false, rateMode: 'fixed', rate: 20, tripCurrency: 'JPY', lastTab: 'history', activeTripId: trip.id, trips: [trip], receipts: [row],
       }));
@@ -155,10 +161,15 @@ module.exports = function viewerSmoke(test, expect, url, samplePng) {
         return url;
       };
       URL.revokeObjectURL = url => { window.imageUrls.delete(url); revoke(url); };
-    }, { owner, shop });
+    }, { owner, shop, conflict, samplePng });
     await page.goto(url);
     await page.getByRole('button', { name: '紀錄', exact: true }).first().click();
     await expect(trigger(page)).toBeVisible();
+    return { owner, read: () => page.evaluate(id => JSON.parse(localStorage.getItem('boss-japan-tracker:state:supabase:' + id)), owner) };
+  }
+
+  test('cold start: a private path opens through the active account, releases bytes, and cancels a late read', async ({ page }) => {
+    await privatePhotoFixture(page);
     expect(await page.evaluate(() => !!window.photoSignal)).toBe(false);
     await trigger(page).click();
     await expect(preview(page)).toHaveJSProperty('naturalWidth', 150);
@@ -176,6 +187,67 @@ module.exports = function viewerSmoke(test, expect, url, samplePng) {
     expect(await page.evaluate(() => window.imageUrls.size)).toBe(0);
     expect(await page.evaluate(() => JSON.stringify(localStorage).includes('blob:'))).toBe(false);
   });
+
+  for (const mode of ['unlink', 'replace', 'mine', 'cloud']) {
+    test('photo edit: confirm ' + mode + ' without persisting stale pixels or making an automatic write', async ({ page }) => {
+      await page.setViewportSize({ width: 336, height: 680 });
+      const conflict = mode === 'mine' || mode === 'cloud';
+      const { owner, read } = await privatePhotoFixture(page, conflict);
+      const initial = await read();
+      const open = () => page.getByText(shop, { exact: true }).first().click();
+      await open();
+      const editor = page.getByRole('dialog', { name: '編輯紀錄' });
+      const button = name => editor.getByRole('button', { name, exact: true });
+      const save = editor.locator('button[type="submit"]');
+      await expect(editor).toBeVisible();
+      if (conflict) {
+        await expect(save).toBeDisabled();
+        await button('查看雲端相片').click();
+        await expect(preview(page)).toHaveJSProperty('naturalWidth', 150);
+        await action(page, '關閉相片').click();
+        await button(mode === 'cloud' ? '保留雲端相片' : '使用本機相片').click();
+      } else {
+        await button('移除相片').click();
+        await expect(editor.getByText(/唔會刪除儲存空間/)).toBeVisible();
+        await button('復原相片改動').click();
+        await expect(button('查看收據相片')).toBeVisible();
+        await button('移除相片').click();
+        await button('取消').click();
+        expect((await read()).receipts[0].supabasePhotoPath).toBe(owner + '/one.png');
+        await open();
+        if (mode === 'unlink') await button('移除相片').click();
+        else {
+          await editor.locator('input[type=file]').setInputFiles({ name: 'other.png', mimeType: 'image/png', buffer: Buffer.from(samplePng, 'base64') });
+          await expect(editor.getByText('儲存後會更新收據相片')).toBeVisible();
+        }
+      }
+      await expect(save).toBeEnabled();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+      await save.click();
+      await expect(editor).toHaveCount(0);
+      await expect.poll(async () => (await read()).syncQueue?.filter(item => item.type === 'receipt').length).toBe(1);
+      const next = await read();
+      const row = next.receipts[0];
+      expect(next.autoSync).toBe(false);
+      expect(row.total).toBe(initial.receipts[0].total);
+      expect(row.supabaseId).toBe(initial.receipts[0].supabaseId);
+      expect(row.photoUrl).toBeFalsy();
+      if (mode === 'cloud') {
+        expect(row._photoChange).toBeUndefined();
+        expect(row.supabasePhotoPath).toBe(owner + '/one.png');
+        expect(row.photoThumb).toBeFalsy();
+      } else {
+        expect(row.supabasePhotoPath).toBeUndefined();
+        expect(row._photoChange).toEqual({ kind: mode === 'unlink' ? 'unlink' : 'replace', expected: owner + '/one.png' });
+        expect(row._photoSyncedToSupabase).toBe(false);
+        expect(Boolean(row.photoThumb)).toBe(mode !== 'unlink');
+        await open();
+        await expect(editor.getByText('收據已儲存，相片尚待同步')).toBeVisible();
+        await expect(button('復原相片改動')).toHaveCount(0);
+        await button('取消').click();
+      }
+    });
+  }
 
   for (const mode of ['backup', 'remote']) {
     test('private image: no passive download, safe failure and retry with ' + mode, async ({ page }, info) => {

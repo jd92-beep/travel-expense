@@ -11,6 +11,7 @@ export type ConflictJob = {
 export type ConflictEntry = Entry & {
   currency?: string; originalCurrency?: string; itemsText?: string; lineItems?: unknown[];
   exchangeRate?: number; exchangeRatePinned?: boolean; syncStatus?: string; ledgerSyncStatus?: string;
+  _photoChange?: import('./ledger-types').Receipt['_photoChange'];
   photoThumb?: string; photoUrl?: string; supabasePhotoPath?: string; _photoSyncedToSupabase?: boolean;
   _photoSyncAttempts?: number; _photoSyncedToNotion?: boolean; _photoBodyBlockAdded?: boolean; notionFileUploadId?: string;
 };
@@ -67,7 +68,7 @@ export function resolveConflict<R extends ConflictEntry, Q extends ConflictJob>(
       ...cloud, ...identity,
       // Attachments are uploaded separately. Never erase a local-only image
       // or resurrect an old local note, allocation, amount or cached line item.
-      photoThumb: draft.photoThumb, photoUrl: draft.photoUrl,
+      photoThumb: draft.photoThumb, photoUrl: draft.photoUrl, _photoChange: draft._photoChange,
       supabasePhotoPath: draft.supabasePhotoPath, _photoSyncedToSupabase: draft._photoSyncedToSupabase,
       _photoSyncAttempts: draft._photoSyncAttempts, _photoSyncedToNotion: draft._photoSyncedToNotion,
       notionFileUploadId: draft.notionFileUploadId, _photoBodyBlockAdded: draft._photoBodyBlockAdded,

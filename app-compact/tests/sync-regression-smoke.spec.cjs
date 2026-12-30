@@ -275,6 +275,8 @@ test('cold-open keeps a version conflict as durable terminal evidence', async ({
 
 test('new guide trip retries a legacy-schema insert without RETURNING when SELECT RLS cannot read it', async ({ page }) => {
   const tripPosts = [];
+  let insertedTrip = null;
+  let listedAfterInsert = false;
   await page.route('https://test-travel-expense.supabase.co/auth/v1/**', async (route) => {
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ user: sessionPayload().user }) });
   });
@@ -284,6 +286,14 @@ test('new guide trip retries a legacy-schema insert without RETURNING when SELEC
     const method = route.request().method();
     if (table === 'profiles') {
       await route.fulfill({ status: method === 'POST' ? 201 : 200, contentType: 'application/json', body: JSON.stringify([]) });
+      return;
+    }
+    // RETURNING is unavailable during insert. After the transaction commits
+    // the owner can list the new trip. Returning [] here would simulate a
+    // revocation whenever the 800ms boot pull happens after the write.
+    if (table === 'trips' && method === 'GET' && url.searchParams.get('select') === '*') {
+      if (insertedTrip) listedAfterInsert = true;
+      await route.fulfill({ json: insertedTrip ? [insertedTrip] : [] });
       return;
     }
     if (table === 'trips' && method === 'POST') {
@@ -305,6 +315,7 @@ test('new guide trip retries a legacy-schema insert without RETURNING when SELEC
         });
         return;
       }
+      insertedTrip = body;
       await route.fulfill({ status: 201, body: '' });
       return;
     }
@@ -340,6 +351,20 @@ test('new guide trip retries a legacy-schema insert without RETURNING when SELEC
   expect(tripPosts).toHaveLength(2);
   expect(tripPosts[0].body).toEqual(expect.objectContaining({ country_code: expect.any(String) }));
   expect(new URL(tripPosts[1].url).searchParams.get('select')).toBeNull();
+  await page.getByRole('navigation', { name: '主要分頁', exact: true }).getByRole('button', { name: '紀錄', exact: true }).click();
+  const refresh = page.getByRole('button', { name: '重新同步', exact: true });
+  await refresh.click();
+  await expect.poll(() => listedAfterInsert).toBe(true);
+  await expect(refresh).toBeEnabled();
+  await expect.poll(() => page.evaluate(key => {
+    const state = JSON.parse(localStorage.getItem(key) || '{}');
+    return {
+      ids: state.trips?.map(trip => trip.supabaseId),
+      removed: state.syncPurgedTripCount || 0,
+      refreshing: state.globalSyncStatus === 'pulling',
+    };
+  }, scopedStorageKey)).toEqual({ ids: [insertedTrip.id], removed: 0, refreshing: false });
+  expect(tripPosts).toHaveLength(2);
   await expect(page.getByRole('button', { name: /同步失敗/ })).toHaveCount(0);
 });
 
@@ -925,7 +950,7 @@ test('photo upload abort becomes terminal after three retries', async ({ page })
     manualUploadInFlight = true;
     await new Promise((resolve) => setTimeout(resolve, 400));
     manualUploadInFlight = false;
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ Key: 'receipt-photos/upload-cut.jpg' }) });
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ Key: new URL(route.request().url()).pathname.slice('/storage/v1/object/'.length) }) });
   });
   await page.route('https://test-travel-expense.supabase.co/storage/v1/object/sign/**', async (route) => {
     const paths = route.request().postDataJSON()?.paths;
@@ -966,8 +991,8 @@ test('photo upload abort becomes terminal after three retries', async ({ page })
       return;
     }
     if (table === 'receipt_photos' && method === 'POST') {
-      storedPhoto = body;
-      await route.fulfill({ status: 201, contentType: 'application/json', body: response(body) });
+      storedPhoto = { ...body, id: receiptUuid, updated_at: new Date().toISOString() };
+      await route.fulfill({ status: 201, json: [storedPhoto] });
       return;
     }
     if (table === 'receipt_photos' && method === 'GET') {
@@ -1023,7 +1048,7 @@ test('photo upload abort becomes terminal after three retries', async ({ page })
         category: 'other',
         payment: 'cash',
         currency: 'JPY',
-        photoThumb: 'data:image/jpeg;base64,AA==',
+        photoThumb: 'data:image/jpeg;base64,/9j/2Q==',
         createdAt: now,
         updatedAt: now,
       }],
