@@ -324,8 +324,8 @@
  import { useCallback, useEffect, useMemo, useRef, useState, useId, type ChangeEvent, type CSSProperties } from 'react';
  import { createPortal } from 'react-dom';
 @@ -280,16 +281,30 @@
-     if (file) void handleImage(file);
-   }, [handleImage]);
+     else if (files.length) void handleImage(files[0]);
+   }, [handleImage, handleEmailImages]);
 
 -  // Preserve native picker activation. Each change handler already resets the
 -  // input value, so selecting the same photo never needs a delayed remount.
@@ -349,10 +349,10 @@
 +    setBusy('picker');
 +    setStatus(source === 'camera' ? '開啟相機…' : '開啟相簿…');
 +    try {
-+      const file = await pickReceiptPhoto(source, current);
-+      if (!file || !current()) return;
++      const files = await pickReceiptPhoto(source, current);
++      if (!files?.length || !current()) return;
 +      // Remain on the same bounded, metadata-free OCR path as browser photos.
-+      await handleImage(file);
++      await (files.length === 1 ? handleImage(files[0]) : handleEmailImages(files, true));
 +    } catch (error) {
 +      if (current()) setStatus(/cancel|dismiss|abort/i.test((error as Error)?.message || '')
 +        ? '已取消選擇圖片。' : '未能讀取圖片。請檢查相機權限、改用相簿或手動記帳。');
@@ -379,5 +379,5 @@
 -            <button type="button" className="scan-route" aria-label="相簿" disabled={occupied} onClick={triggerGallery}>
 +            <button type="button" className="scan-route" aria-label="相簿" disabled={occupied} onClick={() => void triggerPhoto('gallery')}>
                <i className="scan-route-ring" aria-hidden="true"><ImageIcon size={22} /></i>
-               <span>相簿</span><small>選取收據相片</small>
+               <span>相簿</span><small>可多選・每相一張單</small>
              </button>

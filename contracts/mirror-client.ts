@@ -276,6 +276,7 @@ export function createMirrorClient<S extends TripThemeKey, T extends ThemePrefer
       creditcard: 'credit',
       信用卡: 'credit',
       paypay: 'paypay',
+      octopus: 'octopus', 八達通: 'octopus',
       suica: 'suica',
       iccard: 'suica',
     };

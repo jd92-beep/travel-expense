@@ -93,6 +93,18 @@ def stage(modules):
                        cwd=app, check=True)
     shutil.copyfile(app / 'scripts/android/androidMedia.ts', app / 'src/lib/androidMedia.ts')
 
+    package = app / 'android/app/src/main/java/com/ftjdfr/travelexpensecompact'
+    shutil.copyfile(app / 'scripts/android/ReceiptReader.java', package / 'ReceiptReader.java')
+    replace_once(package / 'MainActivity.java', 'extends BridgeActivity {}', """extends BridgeActivity {
+    @Override
+    public void onCreate(android.os.Bundle state) {
+        registerPlugin(ReceiptReader.class);
+        super.onCreate(state);
+    }
+}""")
+    replace_once(app / 'android/app/build.gradle', 'dependencies {',
+                 "dependencies {\n    implementation 'com.google.mlkit:text-recognition-chinese:16.0.1'")
+
     manifest = json.loads((app / 'package.json').read_text())
     version = manifest['version']
     major, minor, patch = map(int, version.split('.'))

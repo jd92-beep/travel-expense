@@ -5,7 +5,7 @@ import { ShimmerButton } from '../components/ui/shimmer-button';
 import { isQuotaOrRateLimitError, parseTextWithAi, scanReceiptImage } from '../lib/ai';
 import { SUPPORTED_CURRENCIES } from '../lib/currency';
 import { RateConverter } from '../components/Rates';
-import { CATEGORIES } from '../lib/constants';
+import { CATEGORIES, PAYMENTS } from '../lib/constants';
 import { opaqueId } from '../../../contracts/trip-draft';
 import { ReviewBatch, QuickLines } from '../../../contracts/ui/ReviewBatch';
 import { useReceiptCapture } from '../../../contracts/ui/useReceiptCapture';
@@ -127,10 +127,11 @@ export function Scan({
   }, [handleImage]);
 
   const handleGalleryChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.currentTarget.files?.[0];
+    const files = Array.from(event.currentTarget.files || []);
     event.currentTarget.value = '';
-    if (file) void handleImage(file);
-  }, [handleImage]);
+    if (files.length > 1) void handleEmailImages(files, true);
+    else if (files.length) void handleImage(files[0]);
+  }, [handleImage, handleEmailImages]);
 
   function triggerCamera() {
     setMode('scan');
@@ -222,7 +223,7 @@ export function Scan({
       <div className="japanese-sakura-decor" />
       <div className="stack w-full relative z-10">
         <input disabled={occupied} id={CAMERA_INPUT_ID} ref={cameraRef} className="visually-hidden-file" type="file" accept="image/*" capture="environment" onChange={handleCameraChange} />
-      <input disabled={occupied} id={GALLERY_INPUT_ID} ref={galleryRef} className="visually-hidden-file" type="file" accept="image/*" onChange={handleGalleryChange} />
+      <input disabled={occupied} id={GALLERY_INPUT_ID} ref={galleryRef} className="visually-hidden-file" type="file" accept="image/*" multiple onChange={handleGalleryChange} />
       <input disabled={occupied} id={EMAIL_IMAGE_INPUT_ID} ref={emailImageRef} className="visually-hidden-file" type="file" accept="image/*" multiple onChange={handleEmailImagesChange} />
 
           {writable && <p className="rb-privacy">掃描、解析會將相片或文字交畀所選 AI。語音由裝置或瀏覽器服務處理。</p>}
@@ -272,7 +273,7 @@ export function Scan({
             <span className="scan-function-art scan-function-art--gallery" style={scanSuiteStyle} aria-hidden="true" />
             <div className="scan-card-copy flex flex-col items-center">
               <strong className="text-base font-black text-slate-800">相簿</strong>
-              <span className="text-[11px] text-slate-400 font-medium mt-0.5">Gallery</span>
+              <span className="text-[11px] text-slate-400 font-medium mt-0.5">可多選・每相一張單</span>
             </div>
           </button>
         </div>
@@ -335,7 +336,7 @@ export function Scan({
         {/* Embedded Workspaces */}
         <div className="scan-workspace relative z-10 w-full overflow-hidden transition-all duration-300">
           {batch.length > 0 && <ReviewBatch<Receipt> rows={batch} stored={state.receipts} trip={trip}
-            currencies={SUPPORTED_CURRENCIES} people={people} categories={CATEGORIES}
+            currencies={SUPPORTED_CURRENCIES} people={people} categories={CATEGORIES} payments={PAYMENTS}
             change={setBatch} save={onImport} status={status} notice={setStatus}
             covered={covered} title="Batch Confirm"
           />}

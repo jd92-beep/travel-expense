@@ -28,7 +28,7 @@ test('Scan tab manual, voice, email, currency, and cleanup flows', async ({ page
   await expect(page.getByRole('button', { name: '相機' }).first()).toBeVisible();
   await expect(page.getByRole('button', { name: '相簿' }).first()).toBeVisible();
   await expect(page.locator('.scan-card-copy').first()).toHaveText(['相機', 'Camera'].join(''));
-  await expect(page.locator('.scan-card-copy').nth(1)).toHaveText(['相簿', 'Gallery'].join(''));
+  await expect(page.locator('.scan-card-copy').nth(1)).toHaveText(['相簿', '可多選・每相一張單'].join(''));
   await expect(page.locator('.scan-card-copy').nth(2)).toHaveText(['手動記帳', 'Manual Entry'].join(''));
   await expect(page.locator('.scan-card-copy').nth(3)).toHaveText(['語音', 'Voice'].join(''));
   await expect(page.locator('.scan-card-copy').nth(4)).toHaveText(['Email', 'Email'].join(''));
@@ -137,3 +137,45 @@ test('Scan tab manual, voice, email, currency, and cleanup flows', async ({ page
 });
 
 require('../../scripts/receipt-batch-smoke.cjs').receiptBatch(test, expect, 'http://localhost:8902/travel-expense/react/', 'react');
+
+const samplePhoto = name => ({ name: name + '.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=', 'base64') });
+
+test('gallery reviews independent dates, currencies and payments before posting', async ({ page }) => {
+  await installPersonalAi(page, ['google', 'kimi', 'mimo', 'volcano'], false, 'react');
+  await page.addInitScript(() => {
+    window.__disable_supabase_configured = true;
+    localStorage.clear();
+    localStorage.setItem('travel-expense-react:device-trust:v1', JSON.stringify({ ok: true, exp: Date.now() + 31_536_000_000 }));
+    localStorage.setItem('boss-japan-tracker:credential-session:v1', JSON.stringify({
+      credentialSession: 'scan-session',
+      credentialSessionExpiresAt: Date.now() + 60_000,
+    }));
+  });
+
+  await page.goto('http://localhost:8902/travel-expense/react/');
+  const nav = page.getByLabel('主要分頁');
+  await nav.getByRole('button', { name: '記帳', exact: true }).click();
+  const data = [
+    { store: 'Harbour', total: '$18.0', payment: '八達通付款', date: '19/10/2026', time: '08:30' },
+    { store: 'Bistro', total: '€1.240,50', date: '2026-10-20' },
+    { store: 'Kiosk', total: 'CHF 9.20', date: '2026-10-21' },
+  ];
+  await page.route('**/*/json', route => route.fulfill({ json: { ok: true, data: data.shift() } }));
+  await page.locator('#scan-gallery-input').setInputFiles(['a','b','c'].map(samplePhoto));
+  const rows = page.locator('.batch-item');
+  await expect(rows).toHaveCount(3);
+  const own = () => page.evaluate(() => JSON.parse(localStorage.getItem('boss-japan-tracker')).receipts.filter(r => ['Harbour','Bistro','Kiosk'].includes(r.store)));
+  expect(await own()).toHaveLength(0);
+  await expect(rows.first().getByLabel('付款方式')).toHaveValue('octopus');
+  for (const [i, iso] of ['HKD','EUR','CHF'].entries()) {
+    await expect(rows.nth(i).getByLabel('幣種')).toHaveValue(iso);
+    await expect(rows.nth(i).getByLabel('日期')).toHaveValue('2026-10-' + (19+i));
+  }
+  await page.getByRole('button', { name: /全部儲存/ }).click();
+  await expect.poll(own).toHaveLength(3);
+  expect(await own()).toEqual(expect.arrayContaining([
+    expect.objectContaining({ store:'Harbour', payment:'octopus', originalCurrency:'HKD', hkdAmount:18, total:18 }),
+    expect.objectContaining({ store:'Bistro', currency:'EUR', originalAmount:1240.5 }),
+    expect.objectContaining({ store:'Kiosk', currency:'CHF', total:9.2 }),
+  ]));
+});

@@ -11,6 +11,7 @@ import { resolveTripContext, tripIntelligencePromptContract } from '../domain/tr
 import { brokerAiJson } from './credentialBroker';
 import { DEFAULT_GOOGLE_BACKUP_MODEL, DEFAULT_TRIP_UPDATE_MODEL_ID, DEFAULT_SCAN_VOICE_MODEL_ID, AI_MODELS } from './constants';
 import type { AppState, CategoryId, ItineraryDay, PaymentId, Receipt, TripDraft, TripExtractionReport, TripIntelligence, TripProfile } from './types';
+import { resolveScan } from '../../../contracts/receipt-scan';
 import { prepareScan } from '../../../contracts/receipt-image';
 import { isCurrencyCode } from './currency';
 
@@ -25,9 +26,10 @@ function validCategory(value: unknown): CategoryId {
 
 function validPayment(value: unknown): PaymentId {
   const v = String(value || '').toLowerCase();
-  if (['cash', 'credit', 'paypay', 'suica'].includes(v)) return v as PaymentId;
+  if (['cash', 'credit', 'paypay', 'suica', 'octopus'].includes(v)) return v as PaymentId;
   if (/card|visa|master|信用/.test(v)) return 'credit';
-  if (/suica|ic/.test(v)) return 'suica';
+  if (/八達通|八达通|octopus/.test(v)) return 'octopus';
+  if (/suica|\bic\b/.test(v)) return 'suica';
   if (/paypay/.test(v)) return 'paypay';
   return 'cash';
 }
@@ -82,7 +84,7 @@ export function heuristicReceiptFromText(text: string, state: AppState): Receipt
     time: timeMatch ? `${timeMatch[1].padStart(2, '0')}:${timeMatch[2]}` : '',
     bookingRef: bookingMatch?.[1] || '',
     category,
-    payment: /card|credit|visa|信用|master/i.test(text) ? 'credit' : /suica|ic/i.test(text) ? 'suica' : /paypay/i.test(text) ? 'paypay' : 'cash',
+    payment: /八達通|八达通|octopus/i.test(text) ? 'octopus' : /card|credit|visa|信用|master/i.test(text) ? 'credit' : /suica|ic/i.test(text) ? 'suica' : /paypay/i.test(text) ? 'paypay' : 'cash',
     personId: state.persons?.[0]?.id || '',
     splitMode: 'shared',
     note: text.slice(0, 500),
@@ -492,7 +494,8 @@ function selectedModel(state: AppState, kind: 'scan' | 'voice' | 'email' | 'trip
   }[kind];
   const known = AI_MODELS.find(entry => entry.id === chosen);
   if (!known) throw new Error('已選模型不受支援，請到設定重新選擇。');
-  const [provider, model] = known.id.split('/');
+  const [provider, ...parts] = known.id.split('/');
+  const model = parts.join('/');
   return { provider: provider as ModelAttempt['provider'], model, label: known.name };
 }
 
@@ -532,10 +535,9 @@ export async function scanReceiptImage(file: File, state: AppState, onPreview: (
   const { image, photoThumb } = await prepareScan(file, onPreview);
   if (!isCurrentTrip()) throw new Error('旅程已切換，未有傳送相片。');
   const prompt: TravelTask = { task: 'scan', range: state.tripDateRange };
-  const rows = extractedRows(await callPreferredJson(state, prompt, 'scan', image, isCurrentTrip));
-  if (rows.length !== 1) throw new Error('每張相只可包含一筆收據，請分開掃描。');
-  const parsed = rows[0] as Partial<Receipt>;
-  const money = capturedMoney(parsed.total, parsed.currency, isCurrencyCode);
+  const parsed = await resolveScan(image.base64, () =>
+    callPreferredJson(state, prompt, 'scan', image, isCurrentTrip)) as Partial<Receipt>;
+  const money = { total: parsed.total || 0, currency: parsed.currency, originalCurrency: parsed.currency };
   return {
     id: `scan_${Date.now()}_${Math.random().toString(16).slice(2)}`,
     store: String(parsed.store || ''),

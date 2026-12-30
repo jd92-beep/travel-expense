@@ -29,7 +29,7 @@ import type { MirrorJob, SharedTripOutboxAdapters } from './sharedTripNotionOutb
 import type { AppState, CategoryId, ItineraryDay, PaymentId, Person, Receipt, ReceiptTombstone, TripInviteSummary, TripMemberRole, TripProfile, TripSharingInviteDraft, TripSharingState } from './types';
 
 const VALID_CATEGORIES = new Set(['flight', 'transport', 'food', 'shopping', 'lodging', 'ticket', 'localtour', 'medicine', 'other']);
-const VALID_PAYMENTS = new Set(['cash', 'credit', 'paypay', 'suica']);
+const VALID_PAYMENTS = new Set(['cash', 'credit', 'paypay', 'suica', 'octopus']);
 const RECEIPT_PHOTO_SIGNED_URL_TTL_SECONDS = 15 * 60;
 
 // Contested trip ids already re-homed this session (contested id → re-homed id).

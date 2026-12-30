@@ -28,6 +28,7 @@ export const VISUAL_ICON_META: Record<VisualIconId, { label: string; color: stri
   cash: { label: '現金', color: '#2e8f62', accent: '#c8ead8' },
   credit: { label: '信用卡', color: '#315e8e', accent: '#cddff4' },
   paypay: { label: 'PayPay', color: '#d8503d', accent: '#f9c1b8' },
+  octopus: { label: '八達通', color: '#138179', accent: '#bfeae1' },
   suica: { label: 'Suica', color: '#3c8f73', accent: '#cfeee1' },
   pending: { label: '待確認', color: '#c88724', accent: '#f6e5b8' },
   private: { label: '私人', color: '#173a60', accent: '#c7d8e8' },

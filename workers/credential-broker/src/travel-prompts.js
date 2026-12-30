@@ -45,7 +45,7 @@ Each receipt has this shape: ${RECEIPT_SHAPE}
 total: the printed final bill amount, including printed tax/service charges once. Do not confuse subtotal, cash tendered, change, deposit, balance due, unit prices, suggested tips or suggested tip-inclusive totals with the bill total. Never add an unchosen tip. If settlement is not evidenced, say so in note rather than claiming payment.
 date: YYYY-MM-DD only when a date is present. A completely absent/blurred date MUST stay ""; never use today's date, January 1, the trip start or a sample date. Convert Japanese era dates. If month and day are explicit but year is missing, use the active trip year only when that date fits the trip window ${state.tripDateRange?.start || ''} .. ${state.tripDateRange?.end || ''}; disclose the inferred year in note. Ambiguous unresolved dates stay "".
 time: the printed/local HH:MM in 24-hour format; unknown "". Never change a local booking/departure time to another zone; retain explicit timezone information in note.
-payment: cash|credit|paypay|suica OR "". Only use a method supported by explicit evidence. Cash tendered plus change is evidence of cash. An employee card, merchant card number, payment deadline or restaurant bill alone is not evidence of payment.
+payment: cash|credit|paypay|suica|octopus OR "". Only use a method supported by explicit evidence. Cash tendered plus change is evidence of cash. An employee card, merchant card number, payment deadline or restaurant bill alone is not evidence of payment.
 bookingRef: only an explicit flight/hotel/tour reservation confirmation or PNR. Restaurant receipt serial, order number, table number and cashier ID belong in note, never bookingRef.
 category: flight|transport|food|shopping|lodging|ticket|localtour|medicine|other. currency: ISO 4217; use country/address/symbol evidence, not language alone. Unknown "". Keep the original billing currency; do not convert it to the home currency.
 lineItems: each entry has {"desc":"","amount":0,"qty":0}. Replace placeholders with evidence. One entry per purchased product/service, amount is the entire LINE TOTAL, not unit price. Do not multiply a printed line total again. Keep duplicate purchase rows. Tax, subtotal, total, tender, change and suggested tips are not products. Explain tax/service charges in note. qty 0 if truly unknown; 1 for a clearly single purchase. Never invent unreadable digits.
@@ -56,6 +56,7 @@ ${translationGuidance(state.aiTranslationLanguage)}`;
 }
 export function buildReceiptPrompt(state) {
     return `Read the attached travel receipt image. Return ONE JSON object.
+Read each receipt independently, even before departure or after return. Keep printed dates outside the trip. Resolve DD/MM/YYYY with regional evidence. Respect decimal commas and thousands separators. Never use the itinerary currency as a default. A bare $ is ambiguous; Hong Kong address, HK$ or 八達通付款 on a local dollar receipt indicates HKD. 八達通付款 means octopus. 總數 is the final total; do not add a repeated payment or line amount to it. Ignore pickup numbers. Preserve legible fields even if the merchant is missing.
 ${receiptRules(state)}`;
 }
 export function buildTextReceiptPrompt(text, state, today, localDay = false) {

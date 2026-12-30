@@ -9,7 +9,7 @@ import { AUTOMATIC_ROUTE, DEFAULT_CHOICE } from './modelPolicy.ts';
 // App build version — single source of truth, shown in the Settings build label.
 // RULE: bump this on every code change (patch for fixes, minor for features) and
 // keep package.json "version" in sync. See HANDOVER.md "Build Versioning Rule".
-export const APP_VERSION = '0.71.0';
+export const APP_VERSION = '0.71.1';
 export { MAX_SYNC_RETRY_ATTEMPTS } from '../../../contracts/ledger-recovery';
 
 export const STORAGE_KEY = 'boss-japan-tracker';
@@ -74,6 +74,7 @@ export const PAYMENTS = [
   { id: 'cash', name: '現金', color: '#34d399' },
   { id: 'credit', name: '信用卡', color: '#60a5fa' },
   { id: 'paypay', name: 'PayPay', color: '#f97316' },
+  { id: 'octopus', name: '八達通', color: '#138179' },
   { id: 'suica', name: 'Suica', color: '#a78bfa' },
 ] as const;
 

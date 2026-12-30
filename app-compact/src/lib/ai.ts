@@ -18,6 +18,7 @@ import { resolveCatalogAiModelId } from './providerCatalog.ts';
 import type { AppState, CategoryId, ItineraryDay, PaymentId, Receipt, ReceiptLineItem, TripDraft, TripExtractionReport, TripIntelligence, TripProfile } from './types';
 import { todayForReceipts, validateItinerary } from './domain';
 import { receiptDateFromText } from '../../../contracts/receipt-date';
+import { resolveScan, scanAmount, scanRow } from '../../../contracts/receipt-scan';
 import { prepareScan } from '../../../contracts/receipt-image';
 import { isCurrencyCode, SUPPORTED_CURRENCIES } from './currency';
 
@@ -77,7 +78,7 @@ function parseLineItems(raw: unknown): ReceiptLineItem[] {
     const r = entry as Record<string, unknown>;
     const desc = String(r.desc || r.name || r.description || '').trim();
     // capturedAmount tolerates weak-model output: "¥1,580", "１５８０円", numeric strings.
-    const amount = capturedAmount(r.amount ?? r.price ?? r.total);
+    const amount = scanAmount(r.amount ?? r.price ?? r.total);
     if (!desc) continue;
     const qty = Math.round(capturedAmount(r.qty));
     items.push({
@@ -105,9 +106,10 @@ function validCategory(value: unknown): CategoryId {
 
 function validPayment(value: unknown): PaymentId {
   const v = String(value || '').toLowerCase();
-  if (['cash', 'credit', 'paypay', 'suica'].includes(v)) return v as PaymentId;
+  if (['cash', 'credit', 'paypay', 'suica', 'octopus'].includes(v)) return v as PaymentId;
   if (/card|visa|master|信用/.test(v)) return 'credit';
-  if (/suica|ic/.test(v)) return 'suica';
+  if (/八達通|八达通|octopus/.test(v)) return 'octopus';
+  if (/suica|\bic\b/.test(v)) return 'suica';
   if (/paypay/.test(v)) return 'paypay';
   return '';
 }
@@ -205,7 +207,7 @@ export function heuristicReceiptFromText(text: string, state: AppState): Receipt
     category,
     currency: detectedCurrency,
     originalCurrency: detectedCurrency,
-    payment: /card|credit|visa|信用|master/i.test(text) ? 'credit' : /suica|ic/i.test(text) ? 'suica' : /paypay/i.test(text) ? 'paypay' : 'cash',
+    payment: /八達通|八达通|octopus/i.test(text) ? 'octopus' : /card|credit|visa|信用|master/i.test(text) ? 'credit' : /suica|ic/i.test(text) ? 'suica' : /paypay/i.test(text) ? 'paypay' : 'cash',
     personId: state.persons?.[0]?.id || '',
     splitMode: 'shared',
     note: text.slice(0, 500),
@@ -930,9 +932,9 @@ export async function callPreferredJson(
   for (const [index, attempt] of attempts.entries()) {
     try {
       const result = await modelJson(state, attempt, prompt, kind, timeoutMs, run, isCurrent, image);
-      const rows = kind === 'scan' ? [result] : kind === 'trip' ? null : Array.isArray(result) ? result : [result];
+      const rows = kind === 'scan' ? [scanRow(result)] : kind === 'trip' ? null : Array.isArray(result) ? result : [result];
       if (rows && (!rows.length || rows.some(row => !row || typeof row !== 'object' || Array.isArray(row)
-        || (!('total' in row) && !String((row as Receipt).store || '').trim())))) {
+        || (kind !== 'scan' && !('total' in row) && !String((row as Receipt).store || '').trim())))) {
         throw new UnusableModelOutput('Model returned no valid receipt records');
       }
       return result;
@@ -967,9 +969,10 @@ export async function scanReceiptImage(file: File, state: AppState, onPreview: (
   const { image: imageForOCR, photoThumb } = await prepareScan(file, onPreview);
   if (!isCurrentTrip()) throw new Error('旅程已切換，未有傳送相片。');
   const prompt: TravelTask = { task: 'scan', range: state.tripDateRange };
-  const parsed = coerceModelJson(await callPreferredJson(state, prompt, 'scan', imageForOCR, isCurrentTrip)) as Partial<Receipt> & { lineItems?: unknown };
+  const parsed = await resolveScan(imageForOCR.base64, () =>
+    callPreferredJson(state, prompt, 'scan', imageForOCR, isCurrentTrip)) as Partial<Receipt>;
+  const money = { total: parsed.total || 0, currency: parsed.currency, originalCurrency: parsed.currency };
   const lineItems = parseLineItems(parsed.lineItems);
-  const money = capturedMoney(parsed.total, parsed.currency, isCurrencyCode);
   return {
     id: `scan_${Date.now()}_${Math.random().toString(16).slice(2)}`,
     store: String(parsed.store || ''),

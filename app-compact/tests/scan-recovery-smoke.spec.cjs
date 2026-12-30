@@ -236,3 +236,48 @@ test('the batch keypad changes only its selected receipt and leaves the review o
     total: 150, originalAmount: 150, currency: 'JPY', hkdAmount: 7.5, tripId: 'entry-tokyo',
   });
 });
+
+const samplePhoto = name => ({ name: name + '.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=', 'base64') });
+
+test('gallery reviews independent dates, currencies and payments before posting', async ({ page }) => {
+  await seed(page);
+  const data = [
+    { store: 'Harbour', total: '$18.0', payment: '八達通付款', date: '19/10/2026', time: '08:30' },
+    { store: 'Bistro', total: '€1.240,50', date: '2026-10-20' },
+    { store: 'Kiosk', total: 'CHF 9.20', date: '2026-10-21' },
+  ];
+  await page.route('**/*/json', route => route.fulfill({ json: { ok: true, data: data.shift() } }));
+  await page.locator('#scan-gallery-input').setInputFiles(['a','b','c'].map(samplePhoto));
+  const rows = page.locator('.batch-item');
+  await expect(rows).toHaveCount(3);
+  const own = () => page.evaluate(() => JSON.parse(localStorage.getItem('boss-japan-tracker')).receipts.filter(r => ['Harbour','Bistro','Kiosk'].includes(r.store)));
+  expect(await own()).toHaveLength(0);
+  await expect(rows.first().getByLabel('付款方式')).toHaveValue('octopus');
+  for (const [i, iso] of ['HKD','EUR','CHF'].entries()) {
+    await expect(rows.nth(i).getByLabel('幣種')).toHaveValue(iso);
+    await expect(rows.nth(i).getByLabel('日期')).toHaveValue('2026-10-' + (19+i));
+  }
+  await page.getByRole('button', { name: /全部儲存/ }).click();
+  await expect.poll(own).toHaveLength(3);
+  expect(await own()).toEqual(expect.arrayContaining([
+    expect.objectContaining({ store:'Harbour', payment:'octopus', originalCurrency:'HKD', hkdAmount:18, total:18 }),
+    expect.objectContaining({ store:'Bistro', currency:'EUR', originalAmount:1240.5 }),
+    expect.objectContaining({ store:'Kiosk', currency:'CHF', total:9.2 }),
+  ]));
+});
+
+test('ambiguous dollars never inherit the trip currency on a date change', async ({ page }) => {
+  await seed(page);
+  await page.route('**/openrouter/json', route => route.fulfill({ json: { ok:true, data:{
+    store:'Coffee', total:'$19.50', date:'2026-10-19',
+  } } }));
+  await page.locator('#scan-gallery-input').setInputFiles(samplePhoto('single'));
+  const dialog = page.getByRole('dialog', { name:'編輯紀錄' });
+  await expect(dialog.getByLabel('貨幣')).toHaveValue('');
+  await dialog.locator('input[type=date]').first().fill('2026-10-20');
+  await expect(dialog.getByLabel('貨幣')).toHaveValue('');
+  await expect(dialog.locator('button[type=submit]')).toBeDisabled();
+  await dialog.getByLabel('貨幣').selectOption('HKD');
+  await dialog.locator('button[type=submit]').click();
+  await expect.poll(async () => (await saved(page)).receipts.find(r => r.store === 'Coffee')?.hkdAmount).toBe(19.5);
+});

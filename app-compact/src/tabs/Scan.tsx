@@ -20,7 +20,7 @@ import { useModalOpenClass } from '../lib/useModalOpenClass';
 import { activeTrip, scopedReceiptsForTrip } from '../domain/trip/normalize';
 import type { SettingsUpdate } from '../lib/useAppState';
 import { currencyDigits } from '../../../contracts/ledger-money';
-import { CATEGORIES } from '../lib/constants';
+import { CATEGORIES, PAYMENTS } from '../lib/constants';
 import { opaqueId } from '../../../contracts/trip-draft';
 import { ReviewBatch, QuickLines } from '../../../contracts/ui/ReviewBatch';
 import { useReceiptCapture } from '../../../contracts/ui/useReceiptCapture';
@@ -238,10 +238,11 @@ export function Scan({
   }, [handleImage]);
 
   const handleGalleryChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.currentTarget.files?.[0];
+    const files = Array.from(event.currentTarget.files || []);
     event.currentTarget.value = '';
-    if (file) void handleImage(file);
-  }, [handleImage]);
+    if (files.length > 1) void handleEmailImages(files, true);
+    else if (files.length) void handleImage(files[0]);
+  }, [handleImage, handleEmailImages]);
 
   // Preserve native picker activation. Each change handler already resets the
   // input value, so selecting the same photo never needs a delayed remount.
@@ -380,7 +381,7 @@ export function Scan({
   return (
     <section className="scan-page w-full min-h-screen px-4 pb-28 pt-5">
       <input disabled={occupied} id={CAMERA_INPUT_ID} ref={cameraRef} className="visually-hidden-file" type="file" accept="image/*" capture="environment" onChange={handleCameraChange} />
-      <input disabled={occupied} id={GALLERY_INPUT_ID} ref={galleryRef} className="visually-hidden-file" type="file" accept="image/*" onChange={handleGalleryChange} />
+      <input disabled={occupied} id={GALLERY_INPUT_ID} ref={galleryRef} className="visually-hidden-file" type="file" accept="image/*" multiple onChange={handleGalleryChange} />
       <input disabled={occupied} id={EMAIL_IMAGE_INPUT_ID} ref={emailImageRef} className="visually-hidden-file" type="file" accept="image/*" multiple onChange={handleEmailImagesChange} />
 
       <div className="scan-layout">
@@ -439,7 +440,7 @@ export function Scan({
           <nav className="scan-routes" aria-label="其他記帳方式">
             <button type="button" className="scan-route" aria-label="相簿" disabled={occupied} onClick={triggerGallery}>
               <i className="scan-route-ring" aria-hidden="true"><ImageIcon size={22} /></i>
-              <span>相簿</span><small>選取收據相片</small>
+              <span>相簿</span><small>可多選・每相一張單</small>
             </button>
             <button type="button" className="scan-route" aria-label="語音" disabled={!writable} aria-pressed={mode === 'voice'} onClick={() => toggleMode('voice')}>
               <i className="scan-route-ring" aria-hidden="true"><Mic size={22} /></i>
@@ -456,7 +457,7 @@ export function Scan({
           </nav>
 
           {batch.length > 0 && <ReviewBatch<Receipt> rows={batch} stored={state.receipts} trip={trip}
-            currencies={SUPPORTED_CURRENCIES} people={people} categories={CATEGORIES}
+            currencies={SUPPORTED_CURRENCIES} people={people} categories={CATEGORIES} payments={PAYMENTS}
             change={setBatch} save={onImport} status={status} notice={setStatus}
             covered={covered || fxOpen || calcOpen}
             calculator={(currency, input, apply) => <CalculatorButton label="批次金額"

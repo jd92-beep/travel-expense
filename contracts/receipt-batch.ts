@@ -6,7 +6,7 @@ import { currencyDigits, majorUnits, minorUnits, moneyText } from './ledger-mone
 
 export type Capture = {
   id: string; source?: string; store: string; total: number; currency?: string; originalCurrency?: string;
-  category?: string; personId?: string; address?: string; itemsText?: string;
+  payment?: string; time?: string; category?: string; personId?: string; address?: string; itemsText?: string;
   tripId?: string; date: string; note?: string; sourceId?: string; bookingRef?: string; selected?: boolean;
   photoThumb?: string; exchangeRate?: number; originalAmount?: number; hkdAmount?: number;
 };
@@ -24,9 +24,11 @@ export function pendingLabel(text: string) {
 export function batchDraft<R extends Capture>(receipt: R, tripId: string, fallback: string): ReviewRow<R> {
   const store = pendingLabel(receipt.store);
   const missing = !store || store.startsWith('截圖解析失敗') || store === '文字匯入';
-  const issue = /^(?:Error:|OCR 未完成)/i.test(receipt.note || '') ? '未能辨識，請對照原圖手動填寫。' : '';
+  const issue = !/^(?:Error:|OCR 未完成)/i.test(receipt.note || '') ? ''
+    : receipt.total || store || receipt.date ? '雲端辨識未完成，已用裝置讀字預填，請對照原圖核對。'
+    : '未能辨識，請對照原圖手動填寫。';
   return {
-    ...receipt, tripId, tripLinkSource: 'explicit', store: missing ? '' : '⏳ ' + store,
+    ...receipt, tripId, tripLinkSource: 'explicit', store: missing ? '' : receipt.source?.startsWith('react-ocr') ? store : '⏳ ' + store,
     issue, note: issue ? '' : receipt.note,
     currency: receipt.currency || receipt.originalCurrency || fallback, selected: true,
     input: receipt.total ? String(receipt.total) : '',
@@ -148,7 +150,7 @@ export function reviewBatch<R extends Capture>(
     if (included) selected++;
     if (ready && included && value) {
       const { selected: _selected, input: _input, acceptDuplicate: _confirmed, issue: _issue, ...rest } = r;
-      const pending = r.source !== 'quick-lines';
+      const pending = r.source !== 'quick-lines' && !r.source?.startsWith('react-ocr');
       const saved = {
         ...rest, tripId, tripLinkSource: 'explicit', store: (pending ? '⏳ ' : '') + store,
         total: value, currency, originalCurrency: currency, originalAmount: value,

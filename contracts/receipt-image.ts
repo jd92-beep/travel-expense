@@ -61,6 +61,11 @@ async function ocrFile(source: Source, file: File, edge: number) {
   if (file.type === 'image/png' && file.size <= OCR_MAX_BYTES && longest <= edge) {
     attempts.push({ scale: 1, type: 'image/png' });
   }
+  // Small camera images have already been compressed. Preserve the strokes
+  // of faint print, still re-encoding pixels to strip metadata and cap bytes.
+  if (file.type === 'image/jpeg' && longest <= edge) {
+    attempts.push({ scale: 1, type: 'image/jpeg', quality: 0.98 });
+  }
   for (const [limit, quality] of [[edge, 0.88], [Math.min(edge, 2200), 0.80], [1600, 0.72]]) {
     attempts.push({ scale: Math.min(1, limit / longest), type: 'image/jpeg', quality });
   }

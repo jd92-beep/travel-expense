@@ -11,7 +11,7 @@ export type CategoryId =
   | 'medicine'
   | 'other';
 
-export type PaymentId = '' | 'cash' | 'credit' | 'paypay' | 'suica';
+export type PaymentId = '' | 'cash' | 'credit' | 'paypay' | 'suica' | 'octopus';
 export type SplitMode = 'shared' | 'private';
 export type SplitType = 'equal' | 'shares' | 'exact' | 'percent' | 'adjustment' | 'itemized';
 export type ReceiptVisibility = 'trip' | 'private';

@@ -4,7 +4,7 @@ type Fields = Record<string, unknown>;
 export const MAX_BACKUP_BYTES = 32 * 1024 * 1024;
 export const MAX_SAFE_AMOUNT = 1_000_000_000;
 const categories = ['flight', 'transport', 'food', 'shopping', 'lodging', 'ticket', 'localtour', 'medicine', 'other'] as const;
-const payments = ['', 'cash', 'credit', 'paypay', 'suica'] as const;
+const payments = ['', 'cash', 'credit', 'paypay', 'suica', 'octopus'] as const;
 
 export function clampFinite(value: unknown, fallback: number, min = 0, max = MAX_SAFE_AMOUNT): number {
   const n = Number(value);

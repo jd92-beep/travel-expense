@@ -395,7 +395,7 @@ const CATEGORY_GLYPH: Record<VisualIconId, CatKey | TabId> = {
   '': 'pending',
   flight: 'flight', transport: 'transport', food: 'food', shopping: 'shopping', lodging: 'lodging', ticket: 'ticket',
   localtour: 'pin', map: 'pin', medicine: 'medicine', other: 'box', post: 'box', cash: 'wallet', paypay: 'wallet',
-  credit: 'credit', suica: 'suica', pending: 'pending', private: 'private', gift: 'gift', photo: 'photo', prep: 'prep',
+  credit: 'credit', octopus: 'wallet', suica: 'suica', pending: 'pending', private: 'private', gift: 'gift', photo: 'photo', prep: 'prep',
   weather: 'weather', scan: 'scan', receipt: 'history',
 };
 

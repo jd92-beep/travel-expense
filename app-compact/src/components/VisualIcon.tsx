@@ -42,6 +42,7 @@ const icons: Record<VisualIconId, ComponentType<{ size?: number; strokeWidth?: n
   cash: Wallet,
   credit: CreditCard,
   paypay: Wallet,
+  octopus: Waves,
   suica: Waves,
   pending: Clock3,
   private: LockKeyhole,

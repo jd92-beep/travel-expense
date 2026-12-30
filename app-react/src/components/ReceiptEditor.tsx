@@ -108,6 +108,8 @@ function ExpenseEditor({
   const deleteRef = useModalAccessibility(showDeleteConfirm, () => setShowDeleteConfirm(false));
   useModalOpenClass(true);
   const parsedTotal = validAmount(totalInput);
+  const scanned = draft.source?.startsWith('react-ocr');
+  const needsCurrency = scanned && !draft.currency && !draft.originalCurrency;
   const editCurrencyCode = draft.currency || draft.originalCurrency || state.tripCurrency;
   const currencyChanged = editCurrencyCode !== (receipt?.currency || receipt?.originalCurrency || state.tripCurrency);
   const originalDiffers = !!receipt && (receipt.originalCurrency !== receipt.currency
@@ -155,6 +157,7 @@ function ExpenseEditor({
         }}
         onSubmit={(event) => {
           event.preventDefault();
+          if (needsCurrency) return;
           const total = parsedTotal;
           if (readOnly || photoBusy || draft._photoChange?.conflict || (reviewing && !merchantName(draft.store))) return;
           const originalAmount = validAmount(originalText);
@@ -199,6 +202,10 @@ function ExpenseEditor({
         {reviewing && <p className="receipt-review-note field-hint" role="status">
           {readOnly ? '呢筆收據尚未入帳。' : '尚未入帳。請核對店名、日期、金額、貨幣同付款人；確認後先計入開支。'}
         </p>}
+        {scanned && !state.receipts.some(r => r.id === draft.id) && !captureIssue &&
+          <p className="receipt-review-note field-hint" role="status">
+            {needsCurrency ? '請選擇原單貨幣，唔會自動套用行程貨幣。' : '請核對收據，儲存後先入帳。'}
+          </p>}
         {captureIssue && <p className="muted field-hint" role="status">{captureIssue}</p>}
         <fieldset disabled={readOnly} className="expense-editor-fields">
         <label>店名 / 項目
@@ -221,10 +228,11 @@ function ExpenseEditor({
             <input aria-label="金額" type="text" inputMode="decimal" value={totalInput} onChange={e => setTotalInput(e.target.value)} />
           </label>
           <label>原貨幣
-            <select value={editCurrencyCode} onChange={(e) => {
+            <select aria-label="貨幣" required value={needsCurrency ? '' : editCurrencyCode} onChange={(e) => {
               set('originalCurrency', e.target.value);
               set('currency', e.target.value);
             }}>
+              {needsCurrency && <option disabled value="">請選擇</option>}
               {SUPPORTED_CURRENCIES.map((code) => <option key={code} value={code}>{code}</option>)}
             </select>
           </label>
@@ -334,7 +342,7 @@ function ExpenseEditor({
             {receipt && onDelete && !readOnly ? <button type="button" className="danger" onClick={() => setShowDeleteConfirm(true)}>刪除</button> : null}
           </div>
           <div className="receipt-final-actions">
-            {!readOnly && <button type="submit" disabled={photoBusy || !!draft._photoChange?.conflict || (reviewing && !merchantName(draft.store))} className="primary">{reviewing ? '確認入帳' : '儲存'}</button>}
+            {!readOnly && <button type="submit" disabled={needsCurrency || photoBusy || !!draft._photoChange?.conflict || (reviewing && !merchantName(draft.store))} className="primary">{reviewing ? '確認入帳' : '儲存'}</button>}
             <button type="button" className="secondary" onClick={onCancel}>取消</button>
           </div>
         </div>

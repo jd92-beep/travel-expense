@@ -165,6 +165,8 @@ exports.receiptBatch = (test, expect, url, client) => {
     const row = rows(page).first();
     await row.getByText('查看相片').click();
     await expect.poll(() => row.locator('img').evaluate(img => img.src.startsWith('data:image/jpeg;base64,') && img.naturalWidth > 0)).toBe(true);
+    await expect(row.getByLabel('幣種')).toHaveValue('');
+    await row.getByLabel('幣種').selectOption('JPY');
     await row.getByLabel('店名').fill('茶室');
     await row.getByLabel('金額', { exact: true }).fill('550');
     await row.getByLabel('日期').fill(day);

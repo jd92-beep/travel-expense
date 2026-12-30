@@ -1060,13 +1060,14 @@ async function run() {
     env.OPENCODE_API_KEY = 'opencode-fixture-secret';
     let compatibleStatus = 200;
     let compatibleFinish = 'stop';
+    let scanFixture;
     globalThis.fetch = async (url, init) => {
       if (!String(url).includes('/chat/completions')) return priorFetch(url, init);
       compatibleCalls.push({ url: String(url), body: JSON.parse(init.body) });
       if (compatibleStatus !== 200) return Response.json({ error: { message: 'Rate limit exceeded' } }, { status: compatibleStatus });
       const body = JSON.parse(init.body);
       if (body.model === 'meta/muse-spark-1.3-contributor' && body.max_tokens < 16) return Response.json({ error: { message: 'max_output_tokens must be >= 16' } }, { status: 400 });
-      return Response.json({ choices: [{ finish_reason:compatibleFinish, message: { content: body.max_tokens === 8 ? '' : body.max_tokens === 24000 ? '{"trip":{"itinerary":[]}}' : '{"store":"Fixture","total":1}' } }], usage: { prompt_tokens: 10, completion_tokens: 8 } });
+      return Response.json({ choices: [{ finish_reason:compatibleFinish, message: { content: scanFixture || (body.max_tokens === 8 ? '' : body.max_tokens === 24000 ? '{"trip":{"itinerary":[]}}' : '{"store":"Fixture","total":1}') } }], usage: { prompt_tokens: 10, completion_tokens: 8 } });
     };
     try {
       for (const [provider, model] of [['openrouter','inclusionai/ling-3.2-flash:free'], ['openrouter','deepseek/deepseek-v4.1-flash-1214'], ['openrouter','nvidia/nemotron-3-super-120b-a12b:free'], ['opencode','space-bunny-free'], ['openrouter','meta/muse-spark-1.3-contributor'], ['openrouter','xiaomi/mimo-v2.6-flash'], ['openrouter','qwen/qwen3.7-flash'], ['openrouter','z-ai/glm-5.3-flash']]) {
@@ -1096,6 +1097,14 @@ async function run() {
       assert.equal(compatibleCalls.at(-1).body.messages[1].content[1].image_url.url, 'data:image/png;base64,AA==');
       assert.deepEqual(compatibleCalls.at(-1).body.reasoning, { effort:'low', exclude:true });
       assert.ok(compatibleCalls.at(-1).body.messages[0].content.includes('한국어'));
+      const scan = () => personalFetch(env, '/openrouter/json', { method:'POST', session, body: {
+        input:{task:'scan'}, kind:'scan', model:'meta/muse-spark-1.3-contributor', image:{mime:'image/png',base64:'AA=='} } });
+      scanFixture = JSON.stringify({ receipts:[{ amount:'€8,40', currencyCode:'EUR', date:'2026-10-19', extra:'omit' }] });
+      const partialScan = await scan();
+      assert.deepEqual(partialScan.data.data,{ store:'', total:'€8,40', currency:'EUR', date:'2026-10-19' });
+      scanFixture = JSON.stringify([{total:10},{total:20}]);
+      assert.equal((await scan()).response.status,422);
+      scanFixture = undefined;
       const beforeLanguage = compatibleCalls.length;
       const invalidLanguage = await personalFetch(env, '/openrouter/json', { method:'POST', session, body: { input:{task:'test'}, kind:'test', outputLanguage:'invalid', model:'openrouter/free' } });
       assert.equal(invalidLanguage.response.status, 400);

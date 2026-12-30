@@ -10,13 +10,14 @@ type Props<R extends Capture> = {
   change: (fn: (rows: ReviewRow<R>[]) => ReviewRow<R>[]) => void;
   save: (rows: R[]) => boolean;
   people: readonly { id: string; name: string }[];
+  payments?: readonly { id: string; name: string }[];
   categories: readonly { id: string; name: string }[];
   calculator?: (currency: string, input: string, apply: (amount: string) => void) => ReactNode;
   status: string; notice: (text: string) => void;
   title?: string; covered?: boolean;
 };
 
-export function ReviewBatch<R extends Capture>({ rows, stored, trip, currencies, change, save, people, categories, calculator, status, notice, title, covered }: Props<R>) {
+export function ReviewBatch<R extends Capture>({ rows, stored, trip, currencies, change, save, people, categories, payments, calculator, status, notice, title, covered }: Props<R>) {
   const [later, setLater] = useState(false);
   const [discard, setDiscard] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -24,7 +25,8 @@ export function ReviewBatch<R extends Capture>({ rows, stored, trip, currencies,
   const index = useMemo(() => indexCaptures(stored, trip.id), [stored, trip.id]);
   const summary = useMemo(() => reviewBatch(rows, index, trip.id, currencies, people), [rows, index, trip.id, currencies, people]);
   const { entries, selected, complete, keep, amounts, review } = summary;
-  const quick = rows.every(r => r.source === 'quick-lines');
+  const photos = rows.every(r => r.source?.startsWith('react-ocr'));
+  const quick = photos || rows.every(r => r.source === 'quick-lines');
   function update(id: string, patch: Partial<ReviewRow<Capture>>) {
     const edited = ['store', 'currency', 'input', 'bookingRef', 'date'].some(key => key in patch);
     change(prev => prev.map(item => item.id === id
@@ -58,7 +60,7 @@ export function ReviewBatch<R extends Capture>({ rows, stored, trip, currencies,
     <p>未儲存嘅金額、相片同修改都會移除。已經入帳嘅紀錄唔受影響。</p>
   </TripFlow>;
 
-  return <TripFlow className="receipt-batch" title={title || '批次確認'} eyebrow={trip.name}
+  return <TripFlow className="receipt-batch" title={title || (photos ? '核對收據相片' : '批次確認')} eyebrow={trip.name}
     closeLabel="返回記帳，保留草稿" stepKey={revision} onDismiss={() => setLater(true)} actions={<>
       <button type="button" onClick={() => setDiscard(true)}>取消</button>
       <button type="button" className="tf-primary" disabled={!complete.length} onClick={submit}>
@@ -70,7 +72,7 @@ export function ReviewBatch<R extends Capture>({ rows, stored, trip, currencies,
         <span>{selected} 已選</span><span>{entries.length - review} 完成</span><span>{review} 需補資料</span>
       </div>
       {amounts.length > 0 && <div className="rb-totals">{amounts.map(amount => <strong key={amount}>{amount}</strong>)}</div>}
-      <p>{quick ? '直接入帳，沿用旅程分帳比例。' : '待確認嘅紀錄唔計入開支。'}成員可見。
+      <p>{photos ? '核對後按儲存先入帳，沿用旅程分帳比例。' : quick ? '直接入帳，沿用旅程分帳比例。' : '待確認嘅紀錄唔計入開支。'}成員可見。
         暫存至切換旅程或關閉程式。</p>
       <div className="rb-controls">
         <button type="button" onClick={() => change(prev => prev.map((row, i) => ({ ...row, selected: !!entries[i]?.ready })))}>只選完成</button>
@@ -94,8 +96,9 @@ export function ReviewBatch<R extends Capture>({ rows, stored, trip, currencies,
         {row.photoThumb && <details><summary>查看相片</summary><img loading="lazy" alt="收據相片" src={'data:image/jpeg;base64,' + row.photoThumb} /></details>}
         <label>店名<input value={row.store} onChange={e => update(row.id, { store: e.target.value })} /></label>
         <div className="rb-amount">
-          <label>幣種<select value={row.currency} onChange={e => update(row.id, { currency: e.target.value })}>
-            {row.currency && !currencies.includes(row.currency) && <option value={row.currency} disabled>{row.currency}</option>}
+          <label>幣種<select value={row.currency || ''} onChange={e => update(row.id, { currency: e.target.value })}>
+            {!row.currency && <option disabled value="">請選擇</option>}
+            {row.currency && !currencies.includes(row.currency) && <option value={row.currency || ''} disabled>{row.currency}</option>}
             {currencies.map(code => <option key={code}>{code}</option>)}
           </select></label>
           <label>金額<input type="text" inputMode="decimal" value={input}
@@ -103,6 +106,13 @@ export function ReviewBatch<R extends Capture>({ rows, stored, trip, currencies,
           {calculator?.(row.currency || '', input, v => update(row.id, { input: v }))}
         </div>
         <label>日期<input type="date" value={row.date} onChange={e => update(row.id, { date: e.target.value })} /></label>
+        {photos && <div className="rb-options">
+          <label>時間<input type="time" value={row.time || ''} onChange={e => update(row.id, { time: e.target.value })} /></label>
+          <label>付款方式<select value={row.payment || ''} onChange={e => update(row.id, { payment: e.target.value })}>
+            <option value="">未指定</option>
+            {payments?.filter(p => p.id).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select></label>
+        </div>}
         <div className="rb-options">
           <label>類別<select value={row.category || 'other'} onChange={e => update(row.id, { category: e.target.value })}>
             {categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}

@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { ScanFailure } from '../receipt-scan';
 import { batchDraft, type Capture, type ReviewRow } from '../receipt-batch';
 
 type Args<R extends Capture> = {
@@ -37,7 +38,12 @@ export function useReceiptCapture<R extends Capture>(args: Args<R>) {
   }
   function openBatch(rows: R[]) {
     if (!current()) return;
-    review(rows.map(r => batchDraft({ ...r, personId: r.personId || personId }, tripId, primary(r.date))));
+    review(rows.map(r => batchDraft({ ...r, personId: r.personId || personId }, tripId, r.source?.startsWith('react-ocr') || r.source === 'react-email-image' ? '' : primary(r.date))));
+  }
+
+  function recovered(error: unknown, photoThumb?: string): R {
+    const fields = error instanceof ScanFailure ? error.partial : undefined;
+    return { ...blank(), ...fields, photoThumb, source: 'react-ocr-manual' };
   }
 
   async function handleImage(file?: File) {
@@ -58,8 +64,10 @@ export function useReceiptCapture<R extends Capture>(args: Args<R>) {
     } catch (error) {
       if (!current()) return;
       // Neither a private filename nor a provider error belongs in the ledger.
-      draft({ ...blank(), source: 'react-ocr-manual', photoThumb: thumb });
-      notify('未能自動辨識，請手動補資料。' + message(error));
+      const row = recovered(error, thumb);
+      draft(row);
+      notify((row.total ? '已用裝置讀字預填，請核對。' : '未能自動辨識，請手動補資料。')
+        + message(error instanceof ScanFailure ? error.reason : error));
     } finally {
       setReading(null);
       finish();
@@ -83,7 +91,8 @@ export function useReceiptCapture<R extends Capture>(args: Args<R>) {
     }
   }
 
-  async function handleEmailImages(files: File[]) {
+  async function handleEmailImages(files: File[], gallery = false) {
+    if (gallery && files.length > 10) { notify('每批最多 10 張，請分批選取。'); return; }
     if (!files.length || !begin('email-image')) return;
     const rows: R[] = [];
     let stopped = false;
@@ -91,20 +100,20 @@ export function useReceiptCapture<R extends Capture>(args: Args<R>) {
       for (const file of files) {
         if (!current()) return;
         let thumb: string | undefined;
-        notify('正在讀取第 ' + (rows.length + 1) + ' / ' + files.length + ' 張截圖…');
+        notify('正在讀取第 ' + (rows.length + 1) + ' / ' + files.length + ' 張圖片…');
         try {
           const row = await scan(file, value => { thumb = value; });
-          rows.push({ ...row, source: 'react-email-image' });
+          rows.push(gallery ? row : { ...row, source: 'react-email-image' });
         } catch (error) {
-          rows.push({ ...blank(), note: 'OCR 未完成', source: 'react-email-image', photoThumb: thumb });
-          if (quota(error)) { stopped = true; break; }
+          rows.push({ ...recovered(error, thumb), note: 'OCR 未完成', source: gallery ? 'react-ocr-manual' : 'react-email-image' });
+          if (quota(error instanceof ScanFailure ? error.reason : error)) { stopped = true; break; }
         }
       }
       if (!current()) return;
       openBatch(rows);
       notify(stopped
         ? '已達用量或速率上限，尚有 ' + (files.length - rows.length) + ' 張未處理，請稍後再試。'
-        : '已處理 ' + rows.length + ' 張截圖，請核對後保存。');
+        : '已處理 ' + rows.length + ' 張圖片，請核對後保存。');
     } finally {
       finish();
     }

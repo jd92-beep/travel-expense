@@ -9,22 +9,33 @@ export function nativeAndroid() {
 export async function pickReceiptPhoto(source: 'camera' | 'gallery', current: () => boolean) {
   const { Camera, CameraSource, CameraResultType } = await import('@capacitor/camera');
   if (!current()) return;
-  const photo = await Camera.getPhoto({
-    source: source === 'camera' ? CameraSource.Camera : CameraSource.Photos,
-    quality: 92, width: 2016, height: 2016, allowEditing: false,
-    correctOrientation: true, saveToGallery: false, resultType: CameraResultType.Uri,
-  });
+  const photos = source === 'gallery'
+    ? (await Camera.pickImages({ quality: 100, width: 2016, height: 2016, limit: 10 })).photos
+    : [await Camera.getPhoto({
+        source: CameraSource.Camera,
+        quality: 92, width: 2016, height: 2016, allowEditing: false,
+        correctOrientation: true, saveToGallery: false, resultType: CameraResultType.Uri,
+      })];
   if (!current()) return;
+  if (photos.length > 10) throw new Error('Too many images');
+  const files: File[] = [];
+  for (const photo of photos) {
+    if (!current()) return;
+    files.push(await localPhoto(photo.webPath));
+  }
+  return files;
+}
+
+async function localPhoto(webPath?: string) {
   // Never fetch a remote link or persist a pending photo across accounts.
-  if (!photo.webPath) throw new Error('Missing photo');
-  const url = new URL(photo.webPath, location.href);
+  if (!webPath) throw new Error('Missing photo');
+  const url = new URL(webPath, location.href);
   if (url.origin !== location.origin || !/^\/_capacitor_(?:file|content)_\//.test(url.pathname)) {
     throw new Error('Invalid local photo');
   }
   const response = await fetch(url, { redirect: 'error', cache: 'no-store' });
   if (!response.ok) throw new Error('Cannot read photo');
   const blob = await response.blob();
-  if (!current()) return;
   const mime = blob.type.startsWith('image/') ? blob.type : 'image/jpeg';
   return new File([blob], 'receipt.jpg', { type: mime });
 }

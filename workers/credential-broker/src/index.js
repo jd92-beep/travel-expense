@@ -6,7 +6,7 @@ import { buildReceiptPrompt, buildTextReceiptPrompt, buildTripExtractionPrompt, 
 import { PROVIDER_MODELS, aiModelRecord } from './provider-catalog.js';
 
 const SERVICE = 'travel-expense-credential-broker';
-const VERSION = '2026.12.30.3';
+const VERSION = '2026.12.30.4';
 const SESSION_HEADER = 'X-Travel-Session';
 const SUPABASE_AUTH_HEADER = 'X-Supabase-Auth';
 const SESSION_TTL_MS = 1000 * 60 * 60 * 8;
@@ -146,7 +146,16 @@ function travelFields(value, shape) {
 }
 function travelResult(data, input) {
   if (input.task === 'test') return {ok:data?.ok === true};
-  if (input.task === 'scan' && data?.store) return travelFields(data,receiptFields);
+  if (input.task === 'scan') {
+    const value = data?.receipts ?? data?.receipt ?? data;
+    const row = Array.isArray(value) ? value.length === 1 ? value[0] : null : value;
+    const store = row?.store || row?.merchant;
+    const total = row?.total ?? row?.totalAmount ?? row?.amount;
+    if ((typeof store === 'string' && store.trim()) || (typeof total === 'number' && total !== 0)
+      || (typeof total === 'string' && /[0-9０-９]/.test(total))) {
+      return travelFields({ ...row, store: store || '', total, currency: row.currency || row.currencyCode },receiptFields);
+    }
+  }
   if (input.task === 'receipts') {
     const rows = Array.isArray(data) ? data : [data];
     return rows.filter(row => typeof row?.store === 'string' && row.store).slice(0,150).map(row => travelFields(row,receiptFields));

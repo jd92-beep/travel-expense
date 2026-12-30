@@ -257,7 +257,7 @@ function ExpenseEditor({
   }, [receipt?.id]);
 
   const set = <K extends keyof Receipt>(key: K, value: Receipt[K]) => setDraft((d) => {
-    if (key === 'date') {
+    if (key === 'date' && !d.source?.startsWith('react-ocr') && d.source !== 'google-cloud-ocr') {
       const prevDayCurrency = currencyForDate(d.date);
       const nextDayCurrency = currencyForDate(String(value || ''));
       // Follow the new day's currency (e.g. JP day → KR day) — but only when the user hasn't
@@ -273,7 +273,9 @@ function ExpenseEditor({
   // itemsText can't be parsed keep the old textarea instead.
   const itemRowsMode = draft.lineItems != null || !draft.itemsText?.trim();
   const [newItem, setNewItem] = useState<{ desc: string; amount: number; qty?: number }>({ desc: '', amount: 0 });
-  const editPrefix = currencyPrefix(draft.currency || draft.originalCurrency || currencyForDate(draft.date));
+  const scanned = draft.source?.startsWith('react-ocr') || draft.source === 'google-cloud-ocr';
+  const needsCurrency = scanned && !draft.currency && !draft.originalCurrency;
+  const editPrefix = needsCurrency ? '' : currencyPrefix(draft.currency || draft.originalCurrency || currencyForDate(draft.date));
   const editCurrencyCode = String(draft.currency || draft.originalCurrency || currencyForDate(draft.date) || 'JPY').toUpperCase();
   const currentPerHkd = perHkdForCurrency(state, editCurrencyCode);
   // Preserve the receipt's saved rate; only new/currency-changed records use today's setting.
@@ -379,6 +381,7 @@ function ExpenseEditor({
         }}
         onSubmit={(event) => {
           event.preventDefault();
+          if (needsCurrency) return;
           if (readOnly || photoBusy || draft._photoChange?.conflict || (reviewing && !merchantName(draft.store))) return;
           const total = validateDraft();
           if (total == null) return;
@@ -443,6 +446,10 @@ function ExpenseEditor({
         {reviewing && <p className="receipt-review-note field-hint" role="status">
           {readOnly ? '呢筆收據尚未入帳。' : '尚未入帳。請核對店名、日期、金額、貨幣同付款人；確認後先計入開支。'}
         </p>}
+        {scanned && !state.receipts.some(r => r.id === draft.id) && !captureIssue &&
+          <p className="receipt-review-note field-hint" role="status">
+            {needsCurrency ? '請選擇原單貨幣，唔會自動套用行程貨幣。' : '請核對收據，儲存後先入帳。'}
+          </p>}
         {captureIssue && <p className="muted field-hint" role="status">{captureIssue}</p>}
         {foreignOwned && (
           <p className="muted field-hint" style={{ margin: '0 0 8px' }}>👤 呢筆由 {ownerLabel} 記錄，全團可見，僅建立者可修改或刪除。</p>
@@ -462,9 +469,10 @@ function ExpenseEditor({
         <div className="receipt-money">
           <label htmlFor="receipt-total">金額</label>
           <div className="receipt-money-row">
-            <select aria-label="貨幣" value={draft.currency || draft.originalCurrency || currencyForDate(draft.date)} disabled={readOnly} onChange={(e) => {
+            <select aria-label="貨幣" required value={needsCurrency ? '' : editCurrencyCode} disabled={readOnly} onChange={(e) => {
               setDraft((d) => ({ ...d, originalCurrency: e.target.value, currency: e.target.value, exchangeRate: undefined, exchangeRatePinned: undefined }));
             }}>
+              {needsCurrency && <option disabled value="">請選擇</option>}
               {SUPPORTED_CURRENCIES.map((code) => <option key={code} value={code}>{code}</option>)}
             </select>
             <input id="receipt-total" ref={amountRef} aria-label="金額" type="text" inputMode="decimal" placeholder="0.00"
@@ -475,7 +483,7 @@ function ExpenseEditor({
           </div>
           {amountError && <small id="receipt-amount-error" className="receipt-field-error" role="alert">{amountError}</small>}
         </div>
-        {editCurrencyCode !== 'HKD' && (() => {
+        {!needsCurrency && editCurrencyCode !== 'HKD' && (() => {
           // Show the rate used by this draft, including an existing receipt's historical rate.
           const appFixed = settingsFixedRate(state, editCurrencyCode);
           const liveRate = knownLiveRate(state, editCurrencyCode);
@@ -681,7 +689,7 @@ function ExpenseEditor({
           <div className="receipt-final-actions">
             {readOnly
               ? <span className="muted" style={{ fontSize: '12px', alignSelf: 'center' }}>{conflicted ? '版本衝突 · 只可檢視' : viewerReadOnly ? '只可檢視（Viewer 權限）' : `由 ${ownerLabel} 記錄 · 只有建立者可以修改或刪除`}</span>
-              : <button type="submit" disabled={photoBusy || !!draft._photoChange?.conflict || (reviewing && !merchantName(draft.store))} className="primary">{reviewing ? '確認入帳' : '儲存'}</button>}
+              : <button type="submit" disabled={needsCurrency || photoBusy || !!draft._photoChange?.conflict || (reviewing && !merchantName(draft.store))} className="primary">{reviewing ? '確認入帳' : '儲存'}</button>}
             <button type="button" className="secondary" onClick={onCancel}>取消</button>
           </div>
         </div>
