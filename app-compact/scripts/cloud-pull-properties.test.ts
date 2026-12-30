@@ -10,6 +10,11 @@ const session = { access_token: 'synthetic-session', user } as unknown as Sessio
 let count = 0;
 let photoIds: string[] = [];
 let missingPhotoTable = false;
+let mode: 'embedded' | 'legacy' | 'missing' | 'ambiguous' | 'quota' = 'legacy';
+let signing = 0, ledgers = 0;
+const meta = (id: string, owner: string) => ({
+  receipt_id: id, owner_id: owner, storage_bucket: 'receipt-photos', storage_path: owner + '/' + id + '.jpg',
+});
 let unscopedTrip: string | null | undefined;
 const memberId = ids(9002);
 const memberName = () => '旅伴 ' + count;
@@ -25,30 +30,38 @@ globalThis.fetch = async (input, init) => {
     assert.deepEqual(await request.json(), { p_trip_ids: [trip.id] });
     return Response.json([{ user_id: memberId, display_name: memberName() }]);
   }
-  if (table === 'receipt-photos' && request.method === 'POST') {
-    const { paths, expiresIn } = await request.json() as { paths: string[]; expiresIn: number };
-    assert.equal(expiresIn, 900);
-    assert.equal(request.headers.get('authorization'), 'Bearer ' + session.access_token);
-    return Response.json(paths.map(path => ({ path, signedURL: '/object/sign/' + path })));
+  if (table === 'receipt-photos') {
+    signing++;
+    throw new Error('No eager photo leases during pull');
   }
   assert.equal(request.method, 'GET');
   switch (table) {
     case 'trips': return Response.json([trip]);
     case 'profiles': return Response.json([user]);
     case 'receipts': {
+      ledgers++;
+      const includesPhotos = url.searchParams.get('select')?.includes('receipt_photos');
+      if (includesPhotos && mode === 'missing') return Response.json({ code: 'PGRST200' }, { status: 400 });
+      if (includesPhotos && mode === 'quota') return Response.json({ code: 'too_many_requests' }, { status: 429 });
+      if (mode === 'embedded') assert.ok(includesPhotos);
       const offset = Number(url.searchParams.get('offset')) || 0;
       const limit = Number(url.searchParams.get('limit')) || 1_000;
       const rows = Array.from({ length: Math.max(0, Math.min(limit, count - offset)) }, (_, i) => ({
         id: ids(i + offset), trip_id: i === 0 && unscopedTrip !== undefined ? unscopedTrip : trip.id,
         owner_id: (i + offset) % 2 ? memberId : user.id, record_date: trip.start_date, amount: 1,
       }));
-      return Response.json(rows);
+      return Response.json(rows.map((row, index) => {
+        const photo = meta(row.id, row.owner_id);
+        if (mode === 'embedded') return { ...row, receipt_photos: index % 2 ? photo : [photo] };
+        if (mode === 'ambiguous') return { ...row, receipt_photos: [photo, photo] };
+        return row;
+      }));
     }
     case 'receipt_photos': {
       if (missingPhotoTable) return Response.json({ code: '42P01', message: 'Missing legacy table' }, { status: 404 });
       const requested = (url.searchParams.get('receipt_id') || '').slice(4, -1).split(',');
       photoIds.push(...requested);
-      return Response.json(requested.map(id => ({ receipt_id: id, storage_path: id + '.jpg' })));
+      return Response.json(requested.map(id => meta(id, Number(id.slice(-8)) % 2 ? memberId : user.id)));
     }
     case 'trip_members': return Response.json([{ trip_id: trip.id, user_id: memberId, role: 'editor', status: 'active' }]);
     case 'trip_invites':
@@ -71,16 +84,43 @@ try {
     for (const [index, r] of result.receipts.entries()) {
       assert.equal(r.tripId, result.trips[0].id);
       assert.equal(r.createdByLabel, index % 2 ? memberName() : 'You');
-      assert.equal(r.supabasePhotoPath, r.supabaseId + '.jpg');
-      assert.ok(r.photoUrl?.endsWith(r.supabasePhotoPath));
+      assert.equal(r.supabasePhotoPath, r.ownerId + '/' + r.supabaseId + '.jpg');
+      assert.equal(r.photoUrl, undefined);
     }
   }
   count = 2;
+  mode = 'missing';
+  photoIds = [];
+  ledgers = 0;
+  const fallback = await pullSupabaseData(session, DEFAULT_STATE);
+  assert.equal(ledgers, 2);
+  assert.equal(fallback.receipts.length, 2);
+  assert.equal(photoIds.length, 2);
+  mode = 'quota';
+  ledgers = 0;
+  await assert.rejects(pullSupabaseData(session, DEFAULT_STATE));
+  assert.equal(ledgers, 1);
+  mode = 'legacy';
   missingPhotoTable = true;
   const legacy = await pullSupabaseData(session, DEFAULT_STATE);
   assert.equal(legacy.receipts.length, 2);
   assert.equal(legacy.photoMetadataAvailable, false, 'An unsupported metadata table cannot prove that uploaded photos disappeared');
   missingPhotoTable = false;
+  mode = 'ambiguous';
+  const ambiguous = await pullSupabaseData(session, DEFAULT_STATE);
+  assert.equal(ambiguous.photoMetadataAvailable, false);
+  assert.ok(ambiguous.receipts.every(receipt => !receipt.supabasePhotoPath));
+  mode = 'embedded';
+  count = 10_003;
+  photoIds = [];
+  ledgers = 0;
+  const large = await pullSupabaseData(session, DEFAULT_STATE);
+  assert.equal(large.receipts.length, count);
+  assert.ok(large.receipts.every(receipt => receipt.supabasePhotoPath && receipt._photoSyncedToSupabase && !receipt.photoUrl));
+  assert.equal(ledgers, 11);
+  assert.equal(photoIds.length, 0);
+  assert.equal(signing, 0);
+  count = 2;
   for (unscopedTrip of [null, '', 'default', 'dummy', ids(7999)]) {
     const result = await pullSupabaseData(session, DEFAULT_STATE);
     assert.deepEqual(result.receipts.map(r => r.supabaseId), [ids(1)], 'Only rows bound to a known trip enter local state');

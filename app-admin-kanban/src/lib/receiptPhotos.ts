@@ -1,69 +1,110 @@
 import { useEffect, useState } from "react";
+import { adminScope, onAdminBoundary, withAdminResponse } from "./adminBoundary";
+import { readAdminPhoto } from "../../shared/adminPhoto.js";
 
-// Session-scoped receipt photo cache. Photos stream through the BFF with
-// Cache-Control: no-store (they are private), so the browser re-downloaded
-// the whole BFF -> Edge -> Storage chain on every revisit. Object URLs live
-// only in this tab's memory and are revoked on eviction/logout.
-const MAX_ENTRIES = 40;
-const cache = new Map<string, Promise<string>>();
+type Entry = {
+  controller: AbortController;
+  result: Promise<string>;
+  url?: string;
+  bytes: number;
+  created: number;
+};
+
+const cache = new Map<string, Entry>();
+const MAX_BYTES = 32 * 1024 * 1024;
+const MAX_AGE = 5 * 60_000;
+
+function release(id: string, entry: Entry) {
+  if (cache.get(id) !== entry) return;
+  cache.delete(id);
+  entry.controller.abort();
+  if (entry.url) URL.revokeObjectURL(entry.url);
+}
 
 function evict() {
-  while (cache.size > MAX_ENTRIES) {
-    const [oldestKey, oldest] = cache.entries().next().value as [string, Promise<string>];
-    cache.delete(oldestKey);
-    void oldest.then((url) => URL.revokeObjectURL(url)).catch(() => undefined);
+  let bytes = 0, pending = 0, size = 0;
+  for (const [id, entry] of [...cache].reverse()) {
+    if (size >= 40 || bytes + entry.bytes > MAX_BYTES || (!entry.url && pending >= 4)) {
+      release(id, entry);
+    } else {
+      size++;
+      bytes += entry.bytes;
+      if (!entry.url) pending++;
+    }
   }
 }
 
 export function loadReceiptPhoto(receiptId: string): Promise<string> {
+  if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(receiptId)) {
+    return Promise.reject(new Error("Invalid receipt id"));
+  }
   const existing = cache.get(receiptId);
-  if (existing) {
-    // Refresh recency.
+  if (existing && Date.now() - existing.created < MAX_AGE) {
     cache.delete(receiptId);
     cache.set(receiptId, existing);
-    return existing;
+    return existing.result;
   }
-  const pending = fetch(`/api/admin/receipts/${receiptId}/photo`, {
-    credentials: "same-origin",
-    headers: { Accept: "image/*" },
-  }).then(async (response) => {
-    if (response.status === 401) window.dispatchEvent(new Event("admin:unauthorized"));
-    if (!response.ok) throw new Error(`photo ${response.status}`);
-    return URL.createObjectURL(await response.blob());
+  if (existing) release(receiptId, existing);
+  const controller = new AbortController();
+  const scope = adminScope();
+  const result = withAdminResponse("/api/admin/receipts/" + receiptId + "/photo", {
+    signal: controller.signal, headers: { Accept: "image/*" },
+  }, readAdminPhoto).then(({ type, bytes }) => {
+    scope.throwIfAborted();
+    controller.signal.throwIfAborted();
+    const url = URL.createObjectURL(new Blob([bytes], { type }));
+    entry.url = url;
+    entry.bytes = bytes.byteLength;
+    evict();
+    controller.signal.throwIfAborted();
+    return url;
   });
-  // Failed loads must not poison the cache; retry gets a fresh request.
-  pending.catch(() => {
-    if (cache.get(receiptId) === pending) cache.delete(receiptId);
-  });
-  cache.set(receiptId, pending);
+  const entry: Entry = { controller, result, bytes: 0, created: Date.now() };
+  cache.set(receiptId, entry);
+  result.catch(() => release(receiptId, entry));
   evict();
-  return pending;
+  return result;
 }
 
-/** Start loading as soon as the operator commits to opening a receipt (click, not hover: every load is audited). */
+/** Fetch only after an explicit open, not on hover: every load is audited. */
 export function prefetchReceiptPhoto(receiptId: string) {
   void loadReceiptPhoto(receiptId).catch(() => undefined);
 }
 
 export function clearReceiptPhotoCache() {
-  for (const pending of cache.values()) {
-    void pending.then((url) => URL.revokeObjectURL(url)).catch(() => undefined);
-  }
-  cache.clear();
+  for (const [id, entry] of cache) release(id, entry);
 }
+onAdminBoundary(clearReceiptPhotoCache);
+
+type View = { receiptId: string; attempt: number; url: string | null; error: boolean };
 
 export function useReceiptPhoto(receiptId: string, enabled: boolean, attempt: number) {
-  const [state, setState] = useState<{ url: string | null; error: boolean }>({ url: null, error: false });
+  const [state, setState] = useState<View | null>(null);
+  const scope = adminScope();
   useEffect(() => {
+    setState(null);
     if (!enabled || !receiptId) return;
     let active = true;
-    setState({ url: null, error: false });
     loadReceiptPhoto(receiptId)
-      .then((url) => active && setState({ url, error: false }))
-      .catch(() => active && setState({ url: null, error: true }));
-    return () => {
-      active = false;
-    };
-  }, [receiptId, enabled, attempt]);
-  return state;
+      .then((url) => {
+        if (active && !scope.aborted) setState({ receiptId, attempt, url, error: false });
+      })
+      .catch(() => {
+        if (active && !scope.aborted) setState({ receiptId, attempt, url: null, error: true });
+      });
+    return () => { active = false; };
+  }, [receiptId, enabled, attempt, scope]);
+  const current = enabled && state?.receiptId === receiptId && state.attempt === attempt ? state : null;
+  const url = current?.url && cache.get(receiptId)?.url === current.url ? current.url : null;
+  return {
+    url,
+    error: !!current?.error,
+    onError: () => {
+      const entry = cache.get(receiptId);
+      if (url && entry?.url === url && !scope.aborted) {
+        release(receiptId, entry);
+        setState({ receiptId, attempt, url: null, error: true });
+      }
+    },
+  };
 }

@@ -1,3 +1,4 @@
+import { APP_VERSION } from "../lib/version";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -143,7 +144,7 @@ function Navigation({ close, surface }: { close?: () => void; surface: "sidebar"
 }
 
 export function AdminShell() {
-  const { session, logout, logoutError } = useAdminSession();
+  const { session, logout, logoutError, loggingOut } = useAdminSession();
   const location = useLocation();
   const navigate = useNavigate();
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -267,7 +268,7 @@ export function AdminShell() {
           </span>
           <span>
             <strong>Travel Expense</strong>
-            <small>Admin Console</small>
+            <small>Admin Console · {APP_VERSION}</small>
           </span>
         </div>
         <Navigation surface="sidebar" />
@@ -383,6 +384,7 @@ export function AdminShell() {
               type="button"
               title="登出"
               aria-label="登出管理員"
+              disabled={loggingOut}
               onClick={() => void logout()}
             >
               <LogOut size={18} />
@@ -393,7 +395,7 @@ export function AdminShell() {
         {logoutError && (
           <div className="logout-error" role="alert">
             <span>{logoutError.message}；為保障 session，尚未清除。</span>
-            <button className="button secondary" type="button" onClick={() => void logout()}>
+            <button className="button secondary" type="button" disabled={loggingOut} onClick={() => void logout()}>
               重試登出
             </button>
           </div>

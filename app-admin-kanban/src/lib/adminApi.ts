@@ -1,5 +1,6 @@
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
 
+import { adminScope, withAdminResponse } from './adminBoundary';
 import type { AdminSession } from './types';
 
 const LEGACY_SESSION_KEY = 'travel-expense-admin-kanban:session:v1';
@@ -27,7 +28,10 @@ export function ensureWebAuthnFocus() {
 async function runWebAuthnCeremony<T>(start: () => Promise<T>): Promise<T> {
   ensureWebAuthnFocus();
   try {
-    return await start();
+    const current = adminScope();
+    const response = await start();
+    current.throwIfAborted();
+    return response;
   } catch (error) {
     if (error instanceof Error && /page does not have focus/i.test(error.message)) {
       throw new AdminApiError(PASSKEY_FOCUS_GUIDANCE, 'WEBAUTHN_FOCUS_REQUIRED', 409);
@@ -39,7 +43,7 @@ async function runWebAuthnCeremony<T>(start: () => Promise<T>): Promise<T> {
 function csrfToken(): string {
   const prefix = '__Host-admin_csrf=';
   const part = document.cookie.split(';').map(value => value.trim()).find(value => value.startsWith(prefix));
-  return part ? decodeURIComponent(part.slice(prefix.length)) : '';
+  try { return part ? decodeURIComponent(part.slice(prefix.length)) : ''; } catch { return ''; }
 }
 
 // Login and first-enrollment mutations run before any opaque session exists, so the
@@ -60,7 +64,7 @@ async function parseJson<T>(response: Response): Promise<T> {
   } catch {
     throw new AdminApiError('伺服器回應格式無效', 'UPSTREAM_UNAVAILABLE', response.status);
   }
-  if (!response.ok || payload?.ok === false) {
+  if (!response.ok || payload?.ok !== true || !Object.hasOwn(payload, 'data')) {
     const error = payload?.error;
     const apiError = new AdminApiError(
       typeof error === 'string' ? error : error?.message || payload?.message || `${response.status} ${response.statusText}`,
@@ -69,15 +73,14 @@ async function parseJson<T>(response: Response): Promise<T> {
       payload?.meta?.requestId || response.headers.get('x-admin-request-id') || undefined,
       error?.retryAfterSeconds,
     );
-    if (apiError.status === 401) window.dispatchEvent(new Event('admin:unauthorized'));
     throw apiError;
   }
   return payload as T;
 }
 
-async function request<T>(path: string, options: { method?: string; body?: unknown } = {}): Promise<T> {
+export async function request<T>(path: string, options: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
   const method = (options.method || 'GET').toUpperCase();
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { Accept: 'application/json' };
   if (options.body !== undefined) headers['Content-Type'] = 'application/json';
   if (method !== 'GET' && method !== 'HEAD') {
     const token = csrfToken();
@@ -86,27 +89,33 @@ async function request<T>(path: string, options: { method?: string; body?: unkno
     }
     if (token) headers['X-Admin-CSRF'] = token;
   }
-  return parseJson<T>(await fetch(path, {
-    method,
-    headers,
-    credentials: 'same-origin',
+  const preSession = PRE_SESSION_MUTATION_PATHS.has(path) || (path === '/api/admin/session' && method === 'GET');
+  return withAdminResponse(path, {
+    method, headers, signal: options.signal,
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
-  }));
+  }, parseJson<T>, preSession);
 }
 
-function sessionFrom(data: any): AdminSession {
-  return {
-    adminSubject: String(data.actor || 'boss'),
-    authMethod: String(data.authMethod || 'passphrase+passkey'),
-    idleExpiresAt: String(data.idleExpiresAt || ''),
-    absoluteExpiresAt: String(data.absoluteExpiresAt || ''),
-  };
+function sessionFrom(data: any, afterPasskey = false): AdminSession {
+  // The original auth/finish endpoints return no authMethod. GET /session
+  // must supply it. Never invent an actor for a partial or empty response.
+  const authMethod = afterPasskey && data?.authMethod === undefined ? 'passphrase+passkey' : data?.authMethod;
+  if (typeof data?.actor !== 'string' || !data.actor.trim() || authMethod !== 'passphrase+passkey'
+    || typeof data.idleExpiresAt !== 'string' || typeof data.absoluteExpiresAt !== 'string'
+    || !Number.isFinite(Date.parse(data.idleExpiresAt)) || !Number.isFinite(Date.parse(data.absoluteExpiresAt))
+    || Date.parse(data.idleExpiresAt) > Date.parse(data.absoluteExpiresAt)) {
+    throw new AdminApiError('管理員工作階段資料不完整', 'INVALID_SESSION', 502);
+  }
+  if (Date.parse(data.idleExpiresAt) <= Date.now()) {
+    throw new AdminApiError('管理員工作階段已過期', 'UNAUTHORIZED', 401);
+  }
+  return { adminSubject: data.actor, authMethod, idleExpiresAt: data.idleExpiresAt, absoluteExpiresAt: data.absoluteExpiresAt };
 }
 
-export async function currentSession(): Promise<AdminSession | null> {
-  window.sessionStorage.removeItem(LEGACY_SESSION_KEY);
+export async function currentSession(signal?: AbortSignal): Promise<AdminSession | null> {
+  clearSession();
   try {
-    const payload = await request<{ data: any }>('/api/admin/session');
+    const payload = await request<{ data: any }>('/api/admin/session', { signal });
     return sessionFrom(payload.data);
   } catch (error) {
     if (error instanceof AdminApiError && error.status === 401) return null;
@@ -115,11 +124,12 @@ export async function currentSession(): Promise<AdminSession | null> {
 }
 
 export function clearSession() {
-  window.sessionStorage.removeItem(LEGACY_SESSION_KEY);
+  try { window.sessionStorage.removeItem(LEGACY_SESSION_KEY); } catch { /* Storage may be disabled. */ }
 }
 
 export async function logoutAdmin(): Promise<void> {
-  await request('/api/admin/session', { method: 'DELETE' });
+  const { data } = await request<{ data: { revoked?: boolean } }>('/api/admin/session', { method: 'DELETE' });
+  if (data?.revoked !== true) throw new AdminApiError('未能確認登出狀態', 'UPSTREAM_UNAVAILABLE', 502);
   clearSession();
 }
 
@@ -133,7 +143,7 @@ export async function loginAdmin(passphrase: string): Promise<AdminSession> {
     method: 'POST',
     body: { flowId: begin.data.flowId, response },
   });
-  return sessionFrom(finish.data);
+  return sessionFrom(finish.data, true);
 }
 
 export async function enrollBossPasskey(
@@ -150,7 +160,7 @@ export async function enrollBossPasskey(
     method: 'POST',
     body: { flowId: begin.data.flowId, bootstrapSecret, label, response },
   });
-  return sessionFrom(finish.data);
+  return sessionFrom(finish.data, true);
 }
 
 export type AdminPasskey = {

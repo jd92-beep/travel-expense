@@ -1,3 +1,4 @@
+import { PHOTO_COLUMNS, RECEIPTS_WITH_PHOTOS, pullReceiptRows } from '../../../contracts/photo-index';
 import { readPrivatePhoto } from '../../../contracts/private-photo';
 import { connectedDatabase, personalDatabase } from '../../../contracts/ledger-mirror';
 import { readRateSettings } from '../../../contracts/rate-settings';
@@ -529,7 +530,7 @@ export async function readReceiptPhoto(session: Session, receipt: Receipt, signa
   if (!client || !session.access_token) throw new Error('Photo sign-in required');
   return readPrivatePhoto({
     origin: resolvedDataOrigin(),
-    lookup: (id, abort) => client.from('receipt_photos').select('receipt_id,owner_id,storage_bucket,storage_path')
+    lookup: (id, abort) => client.from('receipt_photos').select(PHOTO_COLUMNS)
       .eq('receipt_id', id).abortSignal(abort).maybeSingle(),
     sign: (path, seconds) => client.storage.from('receipt-photos').createSignedUrl(path, seconds),
   }, receipt, signal);
@@ -1465,11 +1466,14 @@ export async function pullSupabaseData(session: Session, state: AppState): Promi
   if (profileResult.error) throw profileResult.error;
   const ids = tripRows.map((row) => row.id);
   const optional = { optionalTable: isMissingSharingTableError };
-  const [receiptRows, memberRows, inviteRows, backendRows, peopleRows] = await withTimeout(Promise.all([
-    selectScopedPages<SupabaseReceiptRow>(ids, 'receipts',
-      (tripIds, from, to) => supabase.from('receipts').select('*', { count: 'exact' })
+  const [{ rows: receiptRows, photos: photoMap, available: photoMetadataAvailable }, memberRows, inviteRows, backendRows, peopleRows] = await withTimeout(Promise.all([
+    pullReceiptRows<SupabaseReceiptRow>(ids,
+      (include, tripIds, from, to) => (include
+        ? supabase.from('receipts').select(RECEIPTS_WITH_PHOTOS, { count: 'exact' })
+        : supabase.from('receipts').select('*', { count: 'exact' }))
         .in('trip_id', tripIds).order('record_date', { ascending: false }).order('id').range(from, to),
-      { identity: (receipt) => receipt.id }),
+      (batch, from, to) => supabase.from('receipt_photos').select(PHOTO_COLUMNS, { count: 'exact' })
+        .in('receipt_id', batch).order('receipt_id').range(from, to)),
     selectScopedPages<MemberRow>(ids, 'trip_members',
       (tripIds, from, to) => supabase.from('trip_members').select('trip_id,user_id,role,status,created_at,updated_at', { count: 'exact' })
         .in('trip_id', tripIds).order('trip_id').order('user_id').range(from, to), optional),
@@ -1495,58 +1499,12 @@ export async function pullSupabaseData(session: Session, state: AppState): Promi
   }
   const activeReceiptRows = receiptRows.filter((row) => !row.deleted_at);
   const deletedReceiptRows = receiptRows.filter((row) => !!row.deleted_at);
-  const receiptIds = activeReceiptRows.map((row) => row.id).filter(Boolean);
-  const photoMap = new Map<string, string>();
-  const signedPhotoUrlByPath = new Map<string, string>();
-  let photoMetadataAvailable = true;
-  if (receiptIds.length) {
-    // Keep each PostgREST GET below common proxy URL limits, even on a multi-year ledger.
-    // Batch sequentially so a large account cannot flood Storage or the database.
-    for (let offset = 0; offset < receiptIds.length; offset += 100) {
-      const batch = receiptIds.slice(offset, offset + 100);
-      const photoRows = await selectAllPaged<{ receipt_id: string; storage_path: string }>(
-        (from, to) => supabase.from('receipt_photos').select('receipt_id,storage_path', { count: 'exact' })
-          .in('receipt_id', batch).order('receipt_id', { ascending: true }).range(from, to),
-        'receipt_photos',
-      ).catch((error) => {
-        if (!isMissingSharingTableError(error)) throw error;
-        photoMetadataAvailable = false;
-        return [];
-      });
-      if (!photoMetadataAvailable) break;
-      for (const row of photoRows) {
-        if (row.receipt_id && row.storage_path) photoMap.set(row.receipt_id, row.storage_path);
-      }
-    }
-    const storagePaths = [...new Set(photoMap.values())];
-    for (let offset = 0; offset < storagePaths.length; offset += 100) {
-      try {
-        const { data: signedRows, error: signedUrlError } = await withTimeout(
-          supabase.storage.from('receipt-photos').createSignedUrls(
-            storagePaths.slice(offset, offset + 100),
-            RECEIPT_PHOTO_SIGNED_URL_TTL_SECONDS,
-          ),
-        );
-        if (signedUrlError) throw signedUrlError;
-        for (const signedRow of signedRows || []) {
-          if (!signedRow.error && signedRow.path && signedRow.signedUrl) {
-            signedPhotoUrlByPath.set(signedRow.path, signedRow.signedUrl);
-          }
-        }
-      } catch {
-        // Receipt data remains usable if Storage is temporarily unavailable.
-        // The next cloud pull refreshes the short-lived URLs.
-        console.warn('[Supabase] receipt photo signed URL refresh failed');
-      }
-    }
-  }
   const receipts = activeReceiptRows
     .map((row) => {
       const receipt = rowToPulledReceipt(row, state, tripBySupabaseId, session.user.id, profileNames.get(row.owner_id));
       if (!receipt) return null;
       const storagePath = photoMap.get(row.id);
       if (storagePath) {
-        receipt.photoUrl = signedPhotoUrlByPath.get(storagePath);
         receipt._photoSyncedToSupabase = true;
         receipt.supabasePhotoPath = storagePath;
       }

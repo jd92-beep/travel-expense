@@ -45,7 +45,7 @@ export function compactTripDoctor(
   const pendingOcr = tripReceipts.filter(isPendingReceipt).length;
   const missingPayer = tripReceipts.filter((receipt) => !receipt.personId || !validPersonIds.has(receipt.personId)).length;
   const largePhotos = tripReceipts.filter(receiptHasLargePhoto).length;
-  const missingPhotos = tripReceipts.filter((receipt) => isReceiptPhotoExpected(receipt) && !safePhotoUrl(receipt.photoUrl, receipt.photoThumb)).length;
+  const missingPhotos = tripReceipts.filter((receipt) => isReceiptPhotoExpected(receipt) && !receipt.supabasePhotoPath && !safePhotoUrl(receipt.photoUrl, receipt.photoThumb)).length;
   const unsyncedPhotos = tripReceipts.filter(receiptPhotoNeedsSync).length;
   const attachmentIssues = largePhotos + missingPhotos + unsyncedPhotos;
   const dataIssues = pendingOcr + missingPayer;

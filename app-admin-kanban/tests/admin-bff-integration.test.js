@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash, createHmac } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { Readable } from 'node:stream';
 import test from 'node:test';
 
@@ -9,7 +9,8 @@ const ADMIN_ORIGIN = 'https://travel-expense-admin-kanban.vercel.app';
 const INTERNAL_PATH_PARAM = '__admin_path';
 const ADMIN_EDGE_URL = 'https://admin-edge.test/functions/v1/admin-kanban';
 const AUTH_STATE_URL = 'https://auth-state.test/functions/v1/admin-auth-state';
-const SIGNING_KEY = '0123456789abcdef0123456789abcdef';
+// One disposable value for the in-memory signed Edge double only.
+const SIGNING_KEY = randomBytes(32).toString('hex');
 const SESSION_TOKEN = 'opaque-session-token';
 const CSRF_TOKEN = 'csrf-token';
 const SESSION_HASH = createHash('sha256').update(SESSION_TOKEN).digest('hex');
@@ -150,6 +151,28 @@ function mutationHeaders(overrides = {}) {
   });
 }
 
+test('private photo transfer accepts a missing length but stops on overflow or stall without keeping partial bytes', async () => {
+  const { readAdminPhoto } = await import('../shared/adminPhoto.js');
+  const headers = { 'content-type': 'image/png' };
+  const small = await readAdminPhoto(new Response(new Uint8Array([1]), { headers }));
+  assert.equal(small.bytes.length, 1);
+  for (const invalid of ['-1', '0', 'NaN', '10485761']) {
+    await assert.rejects(readAdminPhoto(new Response('a', { headers: { ...headers, 'content-length': invalid } })), /Invalid/);
+  }
+  for (const overflow of [true, false]) {
+    let cancelled = 0;
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array(1));
+        if (overflow) controller.enqueue(new Uint8Array(10 * 1024 * 1024));
+      },
+      cancel() { cancelled++; },
+    });
+    await assert.rejects(readAdminPhoto(new Response(stream, { headers }), 50), overflow ? /too large/ : /timed out/);
+    assert.equal(cancelled, 1);
+  }
+});
+
 test('Admin BFF black-box integration gate', async (t) => {
   const previousFetch = globalThis.fetch;
   const previousConsoleError = console.error;
@@ -191,25 +214,25 @@ test('Admin BFF black-box integration gate', async (t) => {
         passphraseFingerprint: createHash('sha256').update(process.env.ADMIN_KANBAN_HASH).digest('hex'),
       });
       return responseEnvelope(
-        { sessionId: 'session-1', csrfHash: CSRF_HASH },
+        { sessionId: 'session-1', csrfHash: CSRF_HASH, idleExpiresAt: '2027-01-01T01:01:01Z' },
         call.headers['x-admin-request-id'],
       );
     }
     if (!url.href.startsWith(`${ADMIN_EDGE_URL}/`)) throw new Error(`unexpected fetch target: ${url}`);
     if (url.pathname.endsWith(`/api/receipts/${PHOTO_ID}/photo`)
-      && (adminReply === 'photo' || adminReply === 'photo-request-id-mismatch')) {
+      && adminReply.startsWith('photo')) {
       const response = new Response(PHOTO_BYTES, {
         status: 200,
         headers: {
-          'content-length': String(PHOTO_BYTES.length),
+          'content-length': String(adminReply === 'photo-incomplete' ? PHOTO_BYTES.length + 1 : PHOTO_BYTES.length),
           'content-type': 'image/jpeg',
-          'x-admin-request-id': adminReply === 'photo'
+          'x-admin-request-id': adminReply !== 'photo-request-id-mismatch'
             ? call.headers['x-admin-request-id']
             : '70000000-0000-4000-8000-000000000001',
         },
       });
-      const readBody = response.arrayBuffer.bind(response);
-      response.arrayBuffer = async () => {
+      const readBody = response.body.getReader.bind(response.body);
+      response.body.getReader = () => {
         photoBodyReads += 1;
         return readBody();
       };
@@ -358,6 +381,7 @@ test('Admin BFF black-box integration gate', async (t) => {
       assert.equal(valid.statusCode, 200);
       assert.deepEqual(valid.body, PHOTO_BYTES);
       assert.equal(photoBodyReads, 1);
+      assert.equal(valid.getHeader('x-admin-idle-expires-at'), '2027-01-01T01:01:01.000Z');
       assertSignedCall(validEdgeCall, {
         baseUrl: ADMIN_EDGE_URL,
         route: `/api/receipts/${PHOTO_ID}/photo`,
@@ -373,6 +397,16 @@ test('Admin BFF black-box integration gate', async (t) => {
       assert.equal(mismatch.statusCode, 502);
       assert.equal(mismatch.json().error.code, 'UPSTREAM_UNAVAILABLE');
       assert.equal(photoBodyReads, 0);
+      calls.length = 0;
+      adminReply = 'photo-incomplete';
+      const incomplete = await invoke({ headers: sessionHeaders(), url: `/api/admin/receipts/${PHOTO_ID}/photo` });
+      assert.equal(incomplete.statusCode, 502);
+      assert.equal(calls.filter(call => call.url.startsWith(ADMIN_EDGE_URL)).length, 1);
+      calls.length = 0;
+      adminReply = 'network';
+      const unavailable = await invoke({ headers: sessionHeaders(), url: `/api/admin/receipts/${PHOTO_ID}/photo` });
+      assert.equal(unavailable.statusCode, 503);
+      assert.equal(calls.filter(call => call.url.startsWith(ADMIN_EDGE_URL)).length, 1);
       adminReply = 'success';
     });
 

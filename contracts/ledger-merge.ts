@@ -6,6 +6,7 @@ type Receipt = {
   sourceId?: string;
   supabaseId?: string;
   notionPageId?: string;
+  version?: number;
   createdAt?: number;
   updatedAt?: number;
   photoThumb?: string;
@@ -105,13 +106,26 @@ export function mergeLedgerReceipts<R extends Receipt>(
     }
     const localUpdated = receiptUpdatedAt(localReceipt);
     const remoteUpdated = receiptUpdatedAt(remoteReceipt);
-    const pendingPhoto = !!localReceipt.photoThumb && !localReceipt._photoSyncedToSupabase;
-    const photo = pendingPhoto ? {} : {
-      photoUrl: remoteReceipt.photoUrl || localReceipt.photoUrl,
+    const pendingPhoto = (!!localReceipt.photoThumb && !localReceipt._photoSyncedToSupabase)
+      || (localReceipt._photoSyncedToSupabase === false && !localReceipt.supabasePhotoPath && !localReceipt.photoUrl);
+    const olderVersion = !!(remoteReceipt.supabaseId && remoteReceipt.supabaseId === localReceipt.supabaseId
+      && remoteReceipt.version && localReceipt.version && remoteReceipt.version < localReceipt.version);
+    const changedPath = !!remoteReceipt.supabasePhotoPath && remoteReceipt.supabasePhotoPath !== localReceipt.supabasePhotoPath;
+    // A thumbnail belongs to a specific object, not the lifetime of a receipt.
+    // Keep offline changes (including removal) and never infer a missing
+    // attachment from a partial mirror row or an older ledger version.
+    const photo = pendingPhoto || olderVersion ? {
+      photoThumb: localReceipt.photoThumb,
+      photoUrl: localReceipt.photoUrl,
+      supabasePhotoPath: localReceipt.supabasePhotoPath,
+      _photoSyncedToSupabase: pendingPhoto ? false : localReceipt._photoSyncedToSupabase,
+    } : {
+      photoThumb: changedPath ? remoteReceipt.photoThumb : localReceipt.photoThumb || remoteReceipt.photoThumb,
+      photoUrl: changedPath ? remoteReceipt.photoUrl : remoteReceipt.photoUrl || localReceipt.photoUrl,
       supabasePhotoPath: remoteReceipt.supabasePhotoPath || localReceipt.supabasePhotoPath,
-      _photoSyncedToSupabase: remoteReceipt._photoSyncedToSupabase || localReceipt._photoSyncedToSupabase,
+      _photoSyncedToSupabase: changedPath || remoteReceipt._photoSyncedToSupabase || localReceipt._photoSyncedToSupabase,
     };
-    if (remoteUpdated > localUpdated && !pending.has(localReceipt.id)) {
+    if (remoteUpdated > localUpdated && !olderVersion && !pending.has(localReceipt.id)) {
       byId.set(localReceipt.id, stamp({
         ...localReceipt,
         ...remoteReceipt,
@@ -120,12 +134,7 @@ export function mergeLedgerReceipts<R extends Receipt>(
         supabaseId: remoteReceipt.supabaseId || localReceipt.supabaseId,
         notionPageId: remoteReceipt.notionPageId || localReceipt.notionPageId,
         sourceId: remoteReceipt.sourceId || localReceipt.sourceId,
-        photoThumb: localReceipt.photoThumb || remoteReceipt.photoThumb,
-        ...(pendingPhoto ? {
-          photoUrl: localReceipt.photoUrl,
-          supabasePhotoPath: localReceipt.supabasePhotoPath,
-          _photoSyncedToSupabase: false,
-        } : photo),
+        ...photo,
         syncStatus: remoteReceipt.syncStatus || 'synced',
       }));
     } else {

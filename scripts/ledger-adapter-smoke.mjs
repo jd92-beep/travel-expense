@@ -242,6 +242,47 @@ for (const client of clients) {
     };
     assert.deepEqual(Buffer.from(await readReceiptPhoto(session, photo, new AbortController().signal)), png);
     assert.equal(checked, 3);
+    // Hydrate the real adapters in both clients. A pull is a metadata join,
+    // not a request to lease every photo in every trip.
+    const { pullSupabaseData } = await load('lib/supabase');
+    let leases = 0, batches = 0;
+    globalThis.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const url = new URL(request.url);
+      assert.equal(url.origin, origin);
+      if (url.pathname.includes('storage/') || url.pathname.endsWith('/receipt_photos')) leases++;
+      const table = url.pathname.split('/').at(-1);
+      if (table === 'profiles') return Response.json([{ id: user.id, display_name: 'Fixture', home_currency: 'HKD' }]);
+      if (table === 'trips') return Response.json([{ id: trip.supabaseId, owner_id: user.id, name: 'Fixture',
+        start_date: '2026-10-22', end_date: '2026-10-23', legacy_source_id: trip.id }]);
+      if (table === 'receipts') {
+        batches++;
+        assert.match(url.searchParams.get('select'), /receipt_photos\(/);
+        return Response.json([{ id: photo.supabaseId, owner_id: user.id, trip_id: trip.supabaseId,
+          source_id: 'fixture-source', record_date: '2026-10-22', amount: 55, version: 4,
+          updated_at: '2026-10-22T09:00:00Z',
+          receipt_photos: [{ receipt_id: photo.supabaseId, owner_id: user.id, storage_bucket: 'receipt-photos', storage_path: path }] }]);
+      }
+      return Response.json([]);
+    };
+    const cloud = await pullSupabaseData(session, state);
+    assert.deepEqual([leases, batches, cloud.receipts.length], [0, 1, 1]);
+    const pulled = cloud.receipts[0];
+    assert.deepEqual([pulled.supabasePhotoPath, pulled._photoSyncedToSupabase, pulled.photoUrl], [path, true, undefined]);
+    for (const delta of [-1, 0, 1]) {
+      const snapshot = { ...pulled, id: 'snapshot', sourceId: 'fixture-source', updatedAt: pulled.updatedAt + delta,
+        photoThumb: 'old-bytes', photoUrl: 'old-lease', supabasePhotoPath: path + '-old', notionPageId: 'mirror' };
+      const merge = edits => mergePulledData({ ...state, trips: cloud.trips, receipts: [{ ...snapshot, ...edits }] }, [pulled]).receipts[0];
+      const replaced = merge({});
+      assert.deepEqual([replaced.id, replaced.photoThumb, replaced.photoUrl, replaced.supabasePhotoPath, replaced.notionPageId],
+        ['snapshot', undefined, undefined, path, 'mirror']);
+      assert.equal(merge({ version: 5 }).supabasePhotoPath, path + '-old');
+      for (const photoThumb of ['unsent', undefined]) {
+        const pending = merge({ photoThumb, photoUrl: undefined, supabasePhotoPath: undefined, _photoSyncedToSupabase: false });
+        assert.deepEqual([pending.photoThumb, pending.photoUrl, pending.supabasePhotoPath, pending._photoSyncedToSupabase],
+          [photoThumb, undefined, undefined, false]);
+      }
+    }
     await mirrorIdentityScenarios(await load('lib/notion'), state, broker);
     await mirrorDocumentScenarios(await load('lib/notion'), state, broker);
     console.log(client + ': archive CAS, receipt RPC, verified mirror targets, scoped documents and personal mirror adapters passed; no live connections');

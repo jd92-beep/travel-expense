@@ -1,4 +1,5 @@
 import { QueryClient } from "@tanstack/react-query";
+import { onAdminBoundary } from "../lib/adminBoundary";
 import { AdminApiError } from "../lib/adminApi";
 
 export const queryClient = new QueryClient({
@@ -10,9 +11,10 @@ export const queryClient = new QueryClient({
       refetchOnReconnect: true,
       refetchOnWindowFocus: true,
       retry: (failureCount, error) => {
+        if (error instanceof DOMException && error.name === "AbortError") return false;
         if (
           error instanceof AdminApiError &&
-          [400, 401, 403, 404, 409, 422].includes(error.status)
+          [400, 401, 403, 404, 409, 422, 429].includes(error.status)
         ) {
           return false;
         }
@@ -27,8 +29,11 @@ export const queryClient = new QueryClient({
       staleTime: 60_000,
     },
     mutations: {
-      networkMode: "online",
+      // Never pause a privileged write and replay it after a reconnect or login.
+      networkMode: "always",
       retry: 0,
     },
   },
 });
+
+onAdminBoundary(() => queryClient.clear());

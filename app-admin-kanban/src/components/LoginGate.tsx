@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { KeyRound, Lock, Shield, TriangleAlert } from 'lucide-react';
 import { AdminApiError, ensureWebAuthnFocus, loginAdmin } from '../lib/adminApi';
+import { adminScope } from '../lib/adminBoundary';
 import type { AdminSession } from '../lib/types';
 import { useEffectsTier } from '../lib/performance';
 import { BlurFade } from './fx/BlurFade';
@@ -62,7 +63,8 @@ export function LoginGate(
   }
 
   async function submit() {
-    if (!passphrase) return;
+    if (!active || busy || !passphrase || enrollmentClosed) return;
+    const scope = adminScope();
     setBusy(true);
     setError('');
     setEnrollmentClosed(false);
@@ -73,8 +75,10 @@ export function LoginGate(
         setError(focusError instanceof Error ? focusError.message : 'Passkey 需要此分頁有焦點');
         return;
       }
-      onLogin(await loginAdmin(passphrase));
+      const session = await loginAdmin(passphrase);
+      if (!scope.aborted) onLogin(session);
     } catch (err) {
+      if (scope.aborted) return;
       if (err instanceof AdminApiError && (
         err.code === 'PROTECTED_TARGET' ||
         (err.code === 'MFA_REQUIRED' && /enrollment/i.test(err.message))
@@ -115,7 +119,7 @@ export function LoginGate(
             value={passphrase}
             onChange={(event) => setPassphrase(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Enter' && !enrollmentClosed) void submit();
+              if (event.key === 'Enter' && !event.repeat && !event.nativeEvent.isComposing) void submit();
             }}
             type="password"
             autoComplete="current-password"
@@ -134,13 +138,13 @@ export function LoginGate(
             </div>
           </div>
         )}
-        {error && !enrollmentClosed && <p className="error-line">{error}</p>}
+        {error && !enrollmentClosed && <p className="error-line" role="alert">{error}</p>}
         {enrollmentClosed ? (
           <GradientButton variant="cyan" type="button" onClick={resetToLogin}>
             <KeyRound size={16} /> 返回登入
           </GradientButton>
         ) : (
-          <GradientButton variant="magenta" type="button" disabled={busy || !passphrase} onClick={() => void submit()}>
+          <GradientButton variant="magenta" type="button" disabled={!active || busy || !passphrase} onClick={() => void submit()}>
             <Lock size={16} /> {busy ? '驗證中' : '使用通行片語與 Passkey 登入'}
           </GradientButton>
         )}

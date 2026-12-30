@@ -238,7 +238,7 @@ async function setupApi(page, options = {}) {
     let data;
     let meta = {};
     switch (url.pathname) {
-      case '/api/admin/session': data = { actor: 'boss', authMethod: 'passphrase+passkey', idleExpiresAt: '2026-07-10T11:00:00Z', absoluteExpiresAt: '2026-07-10T12:00:00Z' }; break;
+      case '/api/admin/session': data = route.request().method() === 'DELETE' ? { revoked: true } : { actor: 'boss', authMethod: 'passphrase+passkey', idleExpiresAt: new Date(Date.now() + 600_000).toISOString(), absoluteExpiresAt: new Date(Date.now() + 7_200_000).toISOString() }; break;
       case '/api/admin/overview':
         data = { counts: { activeAccounts: 1, openTrips: 1, recentReceipts: 2, failedJobs: 0, integrityIssues: 0 }, incidents: [], statusStrip: options.statusStrip || [{ id: 'shared-cloud', status: 'healthy', lastSeenAt: new Date().toISOString() }, { id: 'compact-web', status: 'healthy', lastSeenAt: new Date().toISOString() }, { id: 'android', status: 'healthy', lastSeenAt: new Date().toISOString() }, { id: 'notion', status: 'healthy', lastSeenAt: new Date().toISOString() }, { id: 'broker', status: 'unknown', lastSeenAt: null }], clientVersions: [{ app_surface: 'android', app_build: '0.9.0', contract_version: 4, installations: 1, last_seen_at: new Date().toISOString() }], recentOperations: [] };
         break;
@@ -391,7 +391,7 @@ async function setupLoginApi(page, requests) {
   await page.route('**/api/admin/auth/finish', async route => {
     const body = route.request().postDataJSON();
     requests.push({ method: route.request().method(), pathname: '/api/admin/auth/finish', body });
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(envelope({ actor: 'boss', authMethod: 'passphrase+passkey', idleExpiresAt: '2026-07-10T11:00:00Z', absoluteExpiresAt: '2026-07-10T12:00:00Z' })) });
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(envelope({ actor: 'boss', authMethod: 'passphrase+passkey', idleExpiresAt: new Date(Date.now() + 600_000).toISOString(), absoluteExpiresAt: new Date(Date.now() + 7_200_000).toISOString() })) });
   });
 }
 
@@ -1365,13 +1365,26 @@ test('stale entity snapshots disable every R2 entry point', async ({ page }) => 
   await expect(page.getByRole('button', { name: '編輯行程' })).toBeDisabled();
 });
 
+async function waitForWorkspace(page) {
+  // The unauthenticated splash has an h1 too. Audit the hydrated workspace,
+  // not a transient validation screen that would trivially pass reflow/axe.
+  const root = page.locator('.admin-shell main.workspace');
+  await expect(root.locator('h1')).toBeVisible();
+  await expect(root.locator('.skeleton-stack, .state-panel[aria-live="polite"]')).toHaveCount(0);
+  await expect(root.locator('.state-error')).toHaveCount(0);
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+}
+
 test('capture workspace visual audit', async ({ page }) => {
   test.skip(process.env.CAPTURE_UI !== '1', 'visual audit capture only');
   await setupApi(page);
   for (const [name, path] of workspaceRoutes) {
     await page.goto(path);
-    await expect(page.locator('h1')).toBeVisible();
-    await page.screenshot({ path: `test-results/visual-audit/${name}.png`, fullPage: true });
+    await waitForWorkspace(page);
+    await page.screenshot({ path: `test-results/visual-audit/${name}.png`, fullPage: true, animations: 'disabled' });
   }
 });
 
@@ -1382,7 +1395,7 @@ test('all workspace routes have no serious or critical axe violations on desktop
     await page.setViewportSize(viewport);
     for (const [name, path] of workspaceRoutes) {
       await page.goto(path);
-      await expect(page.locator('h1')).toBeVisible();
+      await waitForWorkspace(page);
       const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
       const blocking = results.violations.filter(item => ['serious', 'critical'].includes(item.impact));
       expect(blocking, `${name} at ${viewport.width}x${viewport.height}\n${JSON.stringify(blocking, null, 2)}`).toEqual([]);
@@ -1410,7 +1423,7 @@ test('all workspaces reflow without document overflow across release viewports',
     await page.setViewportSize(viewport);
     for (const [name, path] of workspaceRoutes) {
       await page.goto(path);
-      await expect(page.locator('h1')).toBeVisible();
+      await waitForWorkspace(page);
       if (name === 'account-detail') await expect(page.getByText(longContent.longEmail).first()).toBeVisible();
       if (name === 'trip-detail') await expect(page.getByText(longContent.longCjk).first()).toBeVisible();
       if (name === 'providers') await expect(page.getByText(longContent.longProviderError)).toBeVisible();
@@ -1428,4 +1441,158 @@ test('all workspaces reflow without document overflow across release viewports',
       ).toBe(true);
     }
   }
+});
+
+test('session boundary rejects missing or expired authority without a workspace read', async ({ page }) => {
+  const requests = [];
+  await setupApi(page, { requests });
+  const now = Date.now();
+  const valid = {
+    actor: 'fixture', authMethod: 'passphrase+passkey',
+    idleExpiresAt: new Date(now + 600_000).toISOString(), absoluteExpiresAt: new Date(now + 7200_000).toISOString(),
+  };
+  let session = {};
+  await page.route('**/api/admin/session', route => route.fulfill({ json: envelope(session) }));
+  for (const malformed of [{}, { ...valid, actor: '' }, { ...valid, authMethod: '' }, { ...valid, idleExpiresAt: 'invalid' },
+    { ...valid, absoluteExpiresAt: new Date(now + 10_000).toISOString() }]) {
+    session = malformed;
+    await page.goto('/overview');
+    await expect(page.getByRole('alert')).toContainText('INVALID_SESSION');
+    await expect(page.locator('.admin-shell')).toHaveCount(0);
+  }
+  session = { ...valid, idleExpiresAt: new Date(now - 1).toISOString() };
+  await page.goto('/overview');
+  await expect(page).toHaveURL('/login');
+  expect(requests).toEqual([]);
+});
+
+test('session boundary prevents early login during verification and rejects malformed protected 401', async ({ page }) => {
+  const requests = [];
+  await setupApi(page, { requests });
+  let resume;
+  const waiting = new Promise(resolve => { resume = resolve; });
+  await page.route('**/api/admin/session', async route => {
+    await waiting;
+    await route.fallback();
+  });
+  await page.goto('/login');
+  const passphrase = page.getByLabel('管理員通行片語');
+  await passphrase.fill('synthetic');
+  await passphrase.press('Enter');
+  await expect(page.getByRole('button', { name: '使用通行片語與 Passkey 登入' })).toBeDisabled();
+  expect(requests.some(request => request.pathname.startsWith('/api/admin/auth/'))).toBe(false);
+  resume();
+  await expect(page.getByRole('heading', { name: '總覽' })).toBeVisible();
+  await page.route('**/api/admin/passkeys', route => route.fulfill({ status: 401, contentType: 'text/html', body: 'Expired' }));
+  await page.getByRole('button', { name: '管理 Boss passkeys' }).click();
+  await expect(page).toHaveURL('/login');
+  await expect(page.locator('.admin-shell')).toHaveCount(0);
+});
+
+test('session boundary expires an idle tab even when data remains cached', async ({ page }) => {
+  await setupApi(page);
+  const now = Date.now();
+  await page.clock.setFixedTime(now);
+  await page.goto('/data/receipts/' + receiptId);
+  const image = page.getByRole('img', { name: 'Nagoya Station 收據照片' });
+  await expect(image).toHaveJSProperty('naturalWidth', 1);
+  const blob = await image.getAttribute('src');
+  expect(blob).toMatch(/^blob:/);
+  await page.clock.setFixedTime(now + 601_000);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(page).toHaveURL('/login');
+  await expect(image).toHaveCount(0);
+  expect(await page.evaluate(async url => fetch(url).then(() => true, () => false), blob)).toBe(false);
+});
+
+test('session boundary logout confirms revocation, drops data across tabs and cancels late responses', async ({ page }) => {
+  const second = await page.context().newPage();
+  await setupApi(page);
+  await setupApi(second);
+  await second.goto('/data/receipts/' + receiptId);
+  const image = second.getByRole('img', { name: 'Nagoya Station 收據照片' });
+  await expect(image).toHaveJSProperty('naturalWidth', 1);
+  const blob = await image.getAttribute('src');
+  await page.goto('/overview');
+  await expect(page.getByRole('heading', { name: '總覽' })).toBeVisible();
+  let deletes = 0;
+  await page.route('**/api/admin/session', async route => {
+    if (route.request().method() !== 'DELETE') return route.fallback();
+    deletes++;
+    expect(route.request().headers()['x-admin-csrf']).toBe('synthetic-csrf');
+    await route.fulfill({ json: envelope({ revoked: deletes > 1 }) });
+  });
+  await page.getByRole('button', { name: '登出管理員' }).click();
+  await expect(page.getByRole('alert')).toContainText('未能確認登出狀態');
+  await expect(image).toBeVisible();
+  await second.evaluate(async () => {
+    const photos = await import('/src/lib/receiptPhotos.ts');
+    const oldFetch = window.fetch;
+    window.releaseLateResponse = null;
+    window.fetch = (input, init) => {
+      if (!String(input).endsWith('/photo')) return oldFetch(input, init);
+      window.photoSignal = init.signal;
+      return new Promise(resolve => {
+        window.releaseLateResponse = () => resolve(new Response('late', { status: 401 }));
+      });
+    };
+    window.latePhoto = photos.loadReceiptPhoto('11111111-1111-4111-8111-111111111111').then(() => 'returned', e => e.name);
+  });
+  await page.getByRole('button', { name: '重試登出' }).click();
+  await expect(page).toHaveURL('/login');
+  await expect(second).toHaveURL('/login');
+  expect(deletes).toBe(2);
+  const result = await second.evaluate(async url => {
+    const { queryClient } = await import('/src/app/queryClient.ts');
+    let stale = 0;
+    window.addEventListener('admin:unauthorized', () => stale++);
+    window.releaseLateResponse();
+    return [window.photoSignal.aborted, await window.latePhoto, stale, queryClient.getQueryCache().getAll().length,
+      await fetch(url).then(() => true, () => false)];
+  }, blob);
+  expect(result).toEqual([true, 'AbortError', 0, 0, false]);
+  await second.close();
+});
+
+test('session boundary rejects untrusted photo responses, permits explicit retry and bounds the cache', async ({ page }) => {
+  await setupApi(page);
+  let photos = 0;
+  await page.route('**/api/admin/receipts/*/photo', async route => {
+    photos++;
+    if (photos === 1) return route.fulfill({ status: 200, contentType: 'text/html', body: 'not an image' });
+    if (photos === 2) return route.fulfill({ status: 200, contentType: 'image/png', body: 'broken image' });
+    await route.fallback();
+  });
+  await page.goto('/data/receipts/' + receiptId);
+  const retry = page.getByRole('alert').filter({ hasText: '未能載入收據照片' }).getByRole('button', { name: '重試' });
+  await retry.click();
+  await expect.poll(() => photos).toBe(2);
+  await retry.click();
+  await expect(page.getByRole('img', { name: 'Nagoya Station 收據照片' })).toHaveJSProperty('naturalWidth', 1);
+  expect(photos).toBe(3);
+  const data = await page.evaluate(async () => {
+    const { loadReceiptPhoto } = await import('/src/lib/receiptPhotos.ts');
+    const { adminGet } = await import('/src/lib/api/adminClient.ts');
+    const old = window.fetch;
+    let reads = 0;
+    window.fetch = async (input, init) => {
+      if (!String(input).endsWith('/photo')) return old(input, init);
+      if (init.credentials !== 'same-origin' || init.redirect !== 'error' || init.cache !== 'no-store') throw new Error('unexpected request policy');
+      reads++;
+      return new Response(new Uint8Array([1]), { headers: { 'content-type': 'image/png' } });
+    };
+    const invalid = await loadReceiptPhoto('../session').then(() => false, () => true);
+    const outside = await adminGet('/../session').then(() => false, () => true);
+    const urls = [];
+    for (let i = 0; i < 42; i++) {
+      const id = '11111111-1111-4111-8111-' + String(i).padStart(12, '0');
+      const [url, other] = await Promise.all([loadReceiptPhoto(id), loadReceiptPhoto(id)]);
+      if (url !== other) throw new Error('duplicate lease');
+      urls.push(url);
+    }
+    window.fetch = old;
+    return [invalid, outside, reads, await fetch(urls[0]).then(() => true, () => false),
+      await fetch(urls.at(-1)).then(() => true, () => false)];
+  });
+  expect(data).toEqual([true, true, 42, false, true]);
 });

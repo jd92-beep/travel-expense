@@ -200,6 +200,21 @@ for (const size of [1, 3, 7]) test(`backfill sweeps ${size} additional local rec
       await route.fulfill({ status: 200, contentType: 'application/json', body: single ? 'null' : '[]' });
       return;
     }
+    if (table === 'receipts' && method === 'GET') {
+      const cloudRow = (id, source_id, store, owner_id = userId) => ({
+        id, source_id, store, owner_id, trip_id: tripUuid, amount: 650, currency: 'JPY', record_date: '2026-04-23',
+        receipt_photos: [], version: 1, updated_at: '2026-01-01T00:00:00Z',
+      });
+      await route.fulfill({ json: [
+        cloudRow('44444444-4444-4444-8444-444444444444', 'r_stale_photo', '大須唐揚'),
+        cloudRow('66666666-6666-4666-8666-666666666666', 'foreign', 'Not mine', '77777777-7777-4777-8777-777777777777'),
+        ...Array.from({ length: Math.floor(size / 2) }, (_, j) => {
+          const i = 2 * j + 1;
+          return cloudRow('55555555-5555-4555-8555-' + String(i).padStart(12, '0'), 'g' + i, 'Generated ' + i);
+        }),
+      ] });
+      return;
+    }
     if (table === 'trips' && method === 'PATCH') {
       Object.assign(serverTrip, echoRow(), { updated_at: new Date().toISOString() });
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(single ? serverTrip : [serverTrip]) });
@@ -258,6 +273,11 @@ for (const size of [1, 3, 7]) test(`backfill sweeps ${size} additional local rec
       receipts: [
         { id: 'r_stuck_synced', tripId: 'trip_backfill', store: '味仙', total: 2400, date: '2026-04-21', category: 'food', payment: 'cash', currency: 'JPY', syncStatus: 'synced', createdAt: now - 100000, updatedAt: now - 100000 },
         { id: 'r_stuck_local', tripId: 'trip_backfill', store: '驛麵通', total: 980, date: '2026-04-22', category: 'food', payment: 'suica', currency: 'JPY', syncStatus: 'local', photoThumb: tinyPng, createdAt: now - 50000, updatedAt: now - 50000 },
+        ...['foreign', 'missing'].map((id, index) => ({
+          id, tripId: 'trip_backfill', store: 'Do not upload ' + id, total: 650, date: '2026-04-23', category: 'food', payment: 'cash',
+          currency: 'JPY', syncStatus: 'synced', photoThumb: tinyPng, _photoSyncedToSupabase: true, updatedAt: now,
+          supabaseId: ['66666666-6666-4666-8666-666666666666', '88888888-8888-4888-8888-888888888888'][index],
+        })),
         // Stale flag: local state believes the photo was uploaded, but the server pull
         // returns no receipt_photos row — the engine must clear the flag and re-upload.
         { id: 'r_stale_photo', tripId: 'trip_backfill', store: '大須唐揚', total: 650, date: '2026-04-23', category: 'food', payment: 'cash', currency: 'JPY', syncStatus: 'synced', supabaseId: '44444444-4444-4444-8444-444444444444', photoThumb: tinyPng, _photoSyncedToSupabase: true, createdAt: now - 30000, updatedAt: now - 30000 },
@@ -315,6 +335,8 @@ for (const size of [1, 3, 7]) test(`backfill sweeps ${size} additional local rec
   expect(storageSignRequests.every(({ body }) => Number(body.expiresIn) > 0 && Number(body.expiresIn) <= 900)).toBe(true);
   const stalePhotoUpload = storageUploads.some((url) => url.includes('44444444-4444-4444-8444-444444444444'));
   expect(stalePhotoUpload).toBe(true);
+  expect(receiptPosts.some(row => /^(foreign|missing)$/.test(row.source_id))).toBe(false);
+  expect(storageUploads.some(url => /66666666-6666|88888888-8888/.test(url))).toBe(false);
   const expected = Array.from({ length: size }, (_, i) => 'Generated ' + i);
   await expect.poll(() => receiptPosts.filter(row => row.store.startsWith('Generated ')).map(row => row.store).sort()).toEqual(expected);
   for (let i = 1; i < size; i += 2) {

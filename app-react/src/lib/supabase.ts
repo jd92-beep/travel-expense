@@ -1,3 +1,4 @@
+import { PHOTO_COLUMNS, RECEIPTS_WITH_PHOTOS, pullReceiptRows } from '../../../contracts/photo-index';
 import { readPrivatePhoto } from '../../../contracts/private-photo';
 import { connectedDatabase, personalDatabase } from '../../../contracts/ledger-mirror';
 import { readRateSettings } from '../../../contracts/rate-settings';
@@ -132,6 +133,7 @@ export type SupabasePullResult = {
   receipts: Receipt[];
   tombstones: ReceiptTombstone[];
   settings?: Partial<AppState>;
+  photoMetadataAvailable?: boolean;
 };
 
 const rawUrl = String(import.meta.env.VITE_SUPABASE_URL || '').trim();
@@ -493,7 +495,7 @@ export async function readReceiptPhoto(session: Session, receipt: Receipt, signa
   if (!client || !session.access_token) throw new Error('Photo sign-in required');
   return readPrivatePhoto({
     origin: resolvedDataOrigin(),
-    lookup: (id, abort) => client.from('receipt_photos').select('receipt_id,owner_id,storage_bucket,storage_path')
+    lookup: (id, abort) => client.from('receipt_photos').select(PHOTO_COLUMNS)
       .eq('receipt_id', id).abortSignal(abort).maybeSingle(),
     sign: (path, seconds) => client.storage.from('receipt-photos').createSignedUrl(path, seconds),
   }, receipt, signal);
@@ -1190,11 +1192,14 @@ export async function pullSupabaseData(session: Session, state: AppState): Promi
   if (profileResult.error) throw profileResult.error;
   const ids = tripRows.map((row) => row.id);
   const optional = { optionalTable: isMissingSharingTableError };
-  const [receiptRows, memberRows, inviteRows, backendRows, peopleRows] = await withTimeout(Promise.all([
-    selectScopedPages<SupabaseReceiptRow>(ids, 'receipts',
-      (tripIds, from, to) => supabase.from('receipts').select('*', { count: 'exact' })
+  const [{ rows: receiptRows, photos: photoMap, available: photoMetadataAvailable }, memberRows, inviteRows, backendRows, peopleRows] = await withTimeout(Promise.all([
+    pullReceiptRows<SupabaseReceiptRow>(ids,
+      (include, tripIds, from, to) => (include
+        ? supabase.from('receipts').select(RECEIPTS_WITH_PHOTOS, { count: 'exact' })
+        : supabase.from('receipts').select('*', { count: 'exact' }))
         .in('trip_id', tripIds).order('record_date', { ascending: false }).order('id').range(from, to),
-      { identity: (receipt) => receipt.id }),
+      (batch, from, to) => supabase.from('receipt_photos').select(PHOTO_COLUMNS, { count: 'exact' })
+        .in('receipt_id', batch).order('receipt_id').range(from, to)),
     selectScopedPages<MemberRow>(ids, 'trip_members',
       (tripIds, from, to) => supabase.from('trip_members').select('trip_id,user_id,role,status,created_at,updated_at', { count: 'exact' })
         .in('trip_id', tripIds).order('trip_id').order('user_id').range(from, to), optional),
@@ -1220,7 +1225,16 @@ export async function pullSupabaseData(session: Session, state: AppState): Promi
   }
   const receipts = receiptRows
     .filter((row) => !row.deleted_at)
-    .map((row) => rowToPulledReceipt(row, state, tripBySupabaseId, session.user.id, profileNames.get(row.owner_id)))
+    .map((row) => {
+      const receipt = rowToPulledReceipt(row, state, tripBySupabaseId, session.user.id, profileNames.get(row.owner_id));
+      if (!receipt) return null;
+      const storagePath = photoMap.get(row.id);
+      if (storagePath) {
+        receipt._photoSyncedToSupabase = true;
+        receipt.supabasePhotoPath = storagePath;
+      }
+      return receipt;
+    })
     .filter((receipt): receipt is Receipt => !!receipt);
   const tombstones = receiptRows.filter((row) => !!row.deleted_at).flatMap((row) => {
     const trip = tripBySupabaseId.get(row.trip_id);
@@ -1229,6 +1243,7 @@ export async function pullSupabaseData(session: Session, state: AppState): Promi
   let settings = rowToSettings(profileResult.data as SupabaseProfileRow | null);
   const party = accountingSnapshots(trips, peopleRows, settings?.activeTripId || state.activeTripId);
   if (party.peopleByTripId) settings = { ...settings, ...party };
+  if (!photoMetadataAvailable) return { trips, receipts, tombstones, settings, photoMetadataAvailable: false };
   return { trips, receipts, tombstones, settings };
 }
 

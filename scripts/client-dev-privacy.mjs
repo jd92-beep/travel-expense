@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const repo = dirname(dirname(fileURLToPath(import.meta.url)));
-for (const client of ['app-compact', 'app-react']) {
+for (const client of ['app-compact', 'app-react', 'app-admin-kanban']) {
   const source = join(repo, client);
   const require = createRequire(join(source, 'package.json'));
   const { createServer } = await import(pathToFileURL(require.resolve('vite')).href);
@@ -24,6 +24,12 @@ for (const client of ['app-compact', 'app-react']) {
     await writeFile(join(app, 'visible.txt'), 'visible');
     await copyFile(join(source, 'vite.config.ts'), join(app, 'vite.config.ts'));
     const files = ['secrets.local.js', '.env.local', '.dev.vars', 'keystore.properties', 'client.keystore', 'client.pem'];
+    if (client === 'app-admin-kanban') {
+      for (const folder of ['server', 'api', '.vercel']) {
+        await mkdir(join(app, folder));
+        files.push(folder + '/private-fixture.txt');
+      }
+    }
     for (const file of files) await writeFile(join(app, file), marker);
     const sibling = join(sandbox, 'private-fixture.txt');
     await writeFile(sibling, marker);
@@ -32,6 +38,11 @@ for (const client of ['app-compact', 'app-react']) {
       cacheDir: join(sandbox, 'cache'), optimizeDeps: { noDiscovery: true },
       server: { host: '127.0.0.1', port: 0, hmr: false, watch: null },
     });
+    if (client === 'app-admin-kanban') {
+      assert.equal(server.config.server.strictPort, true);
+      assert.equal(server.config.preview.host, '127.0.0.1');
+      assert.equal(server.config.server.fs.allow.length, 2);
+    }
     await server.listen();
     const base = 'http://127.0.0.1:' + server.httpServer.address().port + server.config.base;
     const get = path => fetch(base + path, { redirect: 'error', signal: AbortSignal.timeout(5000) });

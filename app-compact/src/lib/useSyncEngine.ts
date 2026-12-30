@@ -787,19 +787,21 @@ export function useSyncEngine(
             purgedTripCount = result.removed.length;
             purgedTripNames = result.removed.filter(Boolean);
           }
-          // Server truth beats the local flag: if this pull shows no storage photo for a
-          // receipt we thought was uploaded, the object was deleted server-side (storage wipe,
-          // account migration). Clear the flag so the sweep re-uploads from photoThumb.
+          // Only this user's own, confirmed, same-trip legacy rows can be
+          // repaired. An absent receipt is not evidence of a missing photo.
+          const cloudById = new Map(supabaseData.receipts.map(receipt => [receipt.supabaseId, receipt]));
+          const canRepairPhoto = (receipt: Receipt) => {
+            const server = receipt.supabaseId && cloudById.get(receipt.supabaseId);
+            return !!(server && cloudSession && server.ownerId === cloudSession.user.id
+              && (!receipt.ownerId || receipt.ownerId === server.ownerId) && receipt.tripId && server.tripId === receipt.tripId
+              && (!server.version || !receipt.version || server.version >= receipt.version));
+          };
           if (cloudPullAuthoritative && !('photoMetadataAvailable' in supabaseData && supabaseData.photoMetadataAvailable === false)) {
-            const serverPhotoSupabaseIds = new Set(
-              supabaseData.receipts
-                .filter((receipt) => receipt.supabasePhotoPath && receipt.supabaseId)
-                .map((receipt) => receipt.supabaseId as string),
-            );
             finalState = {
               ...finalState,
               receipts: (finalState.receipts || []).map((receipt) =>
-                receipt.photoThumb && receipt._photoSyncedToSupabase && receipt.supabaseId && !serverPhotoSupabaseIds.has(receipt.supabaseId)
+                receipt.photoThumb && receipt._photoSyncedToSupabase && canRepairPhoto(receipt)
+                  && !cloudById.get(receipt.supabaseId)?.supabasePhotoPath
                   ? { ...receipt, _photoSyncedToSupabase: false, _photoSyncAttempts: 0 }
                   : receipt),
             };
@@ -888,7 +890,7 @@ export function useSyncEngine(
             const needsBackfill = (finalState.receipts || []).filter((receipt) =>
               !queuedIds.has(receipt.id)
               && !isReceiptTombstoned(finalState, receipt)
-              && (!receipt.supabaseId || (!!receipt.photoThumb && !receipt._photoSyncedToSupabase))
+              && (!receipt.supabaseId || (!!receipt.photoThumb && !receipt._photoSyncedToSupabase && canRepairPhoto(receipt)))
               && !(receipt.tripId && deniedTrips.has(receipt.tripId))
               && !suspended.has(receipt.id));
             if (needsBackfill.length) {

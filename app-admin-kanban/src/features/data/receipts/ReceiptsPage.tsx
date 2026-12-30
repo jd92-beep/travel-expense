@@ -960,7 +960,9 @@ export function ReceiptDetailPage() {
                     : photo.url
                     ? (
                       <img
+                        key={photo.url}
                         src={photo.url}
+                        onError={photo.onError}
                         alt={`${receipt.store} 收據照片`}
                         decoding="async"
                         width={Number(detail.photo.width) || undefined}

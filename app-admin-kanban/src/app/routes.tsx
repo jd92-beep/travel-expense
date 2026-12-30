@@ -24,10 +24,11 @@ function LoginRoute() {
   const { checking, retrySession, session, sessionError, setSession } = useAdminSession();
   const navigate = useNavigate();
   const location = useLocation();
-  const from = typeof location.state === "object" && location.state &&
+  const requested = typeof location.state === "object" && location.state &&
       "from" in location.state
     ? String(location.state.from)
     : "/overview";
+  const from = /^\/(?!\/)[^\\\u0000-\u001f]*$/.test(requested) ? requested : "/overview";
   // Optimistic: render the login form while the session check is still in flight instead of
   // blocking it behind SessionSplash — the check is a serverless roundtrip that 401s for
   // logged-out visitors anyway. The heavy login decorations stay gated behind

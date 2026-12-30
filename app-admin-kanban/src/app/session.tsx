@@ -1,13 +1,15 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, useLocation } from "react-router";
 import { LoaderCircle, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
 import { AdminApiError, clearSession, currentSession, logoutAdmin } from "../lib/adminApi";
+import { adminActivity, adminScope, checkAdminExpiry, resetAdminBoundary } from "../lib/adminBoundary";
 import type { AdminSession } from "../lib/types";
 
 type SessionContextValue = {
   checking: boolean;
   sessionError: AdminApiError | null;
   logoutError: AdminApiError | null;
+  loggingOut: boolean;
   session: AdminSession | null;
   retrySession: () => void;
   setSession: (session: AdminSession | null) => void;
@@ -16,85 +18,120 @@ type SessionContextValue = {
 
 const SessionContext = createContext<SessionContextValue | null>(null);
 
-// Dynamic import: session.tsx is on the entry (login) path, so it must not statically pull
-// @tanstack/react-query into the entry chunk — the cached-query drop happens on the same
-// dynamic chunk the protected branch already loads.
-function dropCachedAdminQueries() {
-  void import("./queryClient").then((m) => {
-    m.queryClient.removeQueries({ queryKey: ["admin"] });
-  });
-  void import("../lib/receiptPhotos").then((m) => m.clearReceiptPhotoCache());
-}
-
 export function AdminSessionProvider(
   { children }: { children: React.ReactNode },
 ) {
-  const [session, setSession] = useState<AdminSession | null>(null);
+  const [session, showSession] = useState<AdminSession | null>(null);
   const [checking, setChecking] = useState(true);
   const [sessionError, setSessionError] = useState<AdminApiError | null>(null);
   const [logoutError, setLogoutError] = useState<AdminApiError | null>(null);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const check = useRef<AbortController | null>(null);
+  const logoutPending = useRef(false);
+  const channel = useRef<BroadcastChannel | null>(null);
+
+  const replace = useCallback((value: AdminSession | null) => {
+    check.current?.abort();
+    check.current = null;
+    logoutPending.current = false;
+    setLoggingOut(false);
+    setSessionError(null);
+    setLogoutError(null);
+    setChecking(false);
+    showSession(value);
+    resetAdminBoundary(value);
+  }, []);
+
+  // Browser cookies are shared across tabs, in-memory queries are not.
+  // Never send credentials or data across tabs, only invalidate stale views.
+  const setSession = useCallback((value: AdminSession | null) => {
+    replace(value);
+    channel.current?.postMessage("invalidate");
+  }, [replace]);
 
   const checkSession = useCallback(() => {
-    let active = true;
+    check.current?.abort();
+    const controller = new AbortController();
+    check.current = controller;
     setChecking(true);
     setSessionError(null);
-    currentSession()
+    void currentSession(controller.signal)
       .then((value) => {
-        if (active) setSession(value);
+        if (!controller.signal.aborted) replace(value);
       })
       .catch((error) => {
-        if (!active) return;
-        setSession(null);
+        if (controller.signal.aborted) return;
+        replace(null);
         setSessionError(error instanceof AdminApiError
           ? error
           : new AdminApiError("管理員驗證服務暫時不可用", "UPSTREAM_UNAVAILABLE", 503));
-      })
-      .finally(() => {
-        if (active) setChecking(false);
       });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    return checkSession();
-  }, [checkSession]);
+  }, [replace]);
 
   useEffect(() => {
     const unauthorized = () => {
-      dropCachedAdminQueries();
-      setSessionError(null);
-      setSession(null);
+      clearSession();
+      replace(null);
     };
+    try {
+      channel.current = new BroadcastChannel("travel-expense:admin:boundary");
+      channel.current.onmessage = (event) => {
+        if (event.data === "invalidate") unauthorized();
+      };
+    } catch { /* Some browsers block BroadcastChannel in private windows. */ }
+    const hide = (event: PageTransitionEvent) => {
+      if (event.persisted) unauthorized();
+    };
+    const resume = (event: PageTransitionEvent) => {
+      if (event.persisted) checkSession();
+      else checkAdminExpiry();
+    };
+    const interaction = ["pointerdown", "keydown", "wheel", "touchstart"];
+    for (const type of interaction) window.addEventListener(type, adminActivity, { passive: true, capture: true });
     window.addEventListener("admin:unauthorized", unauthorized);
-    return () => window.removeEventListener("admin:unauthorized", unauthorized);
-  }, []);
+    window.addEventListener("pagehide", hide);
+    window.addEventListener("pageshow", resume);
+    document.addEventListener("visibilitychange", checkAdminExpiry);
+    checkSession();
+    return () => {
+      check.current?.abort();
+      channel.current?.close();
+      channel.current = null;
+      for (const type of interaction) window.removeEventListener(type, adminActivity, true);
+      window.removeEventListener("admin:unauthorized", unauthorized);
+      window.removeEventListener("pagehide", hide);
+      window.removeEventListener("pageshow", resume);
+      document.removeEventListener("visibilitychange", checkAdminExpiry);
+      resetAdminBoundary(null);
+    };
+  }, [checkSession, replace]);
 
   const value = useMemo<SessionContextValue>(() => ({
     checking,
     sessionError,
     logoutError,
+    loggingOut,
     session,
-    retrySession: () => {
-      checkSession();
-    },
+    retrySession: checkSession,
     setSession,
     logout: async () => {
+      if (logoutPending.current || !session) return;
+      logoutPending.current = true;
+      setLoggingOut(true);
+      const scope = adminScope();
       try {
         await logoutAdmin();
-        clearSession();
-        dropCachedAdminQueries();
-        setSessionError(null);
-        setSession(null);
-        setLogoutError(null);
+        if (!scope.aborted) setSession(null);
       } catch (error) {
+        if (scope.aborted) return;
+        logoutPending.current = false;
+        setLoggingOut(false);
         setLogoutError(error instanceof AdminApiError
           ? error
           : new AdminApiError("未能確認登出狀態", "UPSTREAM_UNAVAILABLE", 503));
       }
     },
-  }), [checkSession, checking, logoutError, session, sessionError]);
+  }), [checkSession, checking, loggingOut, logoutError, session, sessionError, setSession]);
 
   return (
     <SessionContext.Provider value={value}>{children}</SessionContext.Provider>

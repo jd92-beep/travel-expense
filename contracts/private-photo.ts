@@ -1,3 +1,4 @@
+import { verifiedPhotoPath } from './photo-index';
 import type { Receipt } from './ledger-types';
 import { isSignedStorageUrl } from './ledger-snapshot';
 import { safePhotoUrl } from './receipt-view';
@@ -87,15 +88,8 @@ export async function readPrivatePhoto(gateway: Gateway, receipt: Receipt, signa
   if (!id || receipt.deletedAt || hasPendingAttachment(receipt)) throw new Error('No current photo reference');
   const response = await abortable(gateway.lookup(id, signal), signal);
   signal.throwIfAborted();
-  const row = response.data as Record<string, unknown> | null;
-  if (response.error || !row || row.receipt_id !== id || row.storage_bucket !== 'receipt-photos'
-    || typeof row.owner_id !== 'string' || !row.owner_id || (receipt.ownerId && receipt.ownerId !== row.owner_id)) {
-    throw new Error('Photo metadata unavailable');
-  }
-  const path = row.storage_path;
-  if (typeof path !== 'string' || path.length > 512 || !path.startsWith(row.owner_id + '/')
-    || !path.split('/').every(segment => /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(segment))
-    || (receipt.supabasePhotoPath && path !== receipt.supabasePhotoPath)) {
+  const path = !response.error && verifiedPhotoPath(response.data, id, receipt.ownerId);
+  if (!path || (receipt.supabasePhotoPath && path !== receipt.supabasePhotoPath)) {
     throw new Error('Photo reference changed');
   }
   const signed = await abortable(gateway.sign(path, 60), signal);

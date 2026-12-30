@@ -125,6 +125,7 @@ export async function callSignedEdge({
   route,
   sessionHash: boundSessionHash = 'unauthenticated',
   timeoutMs,
+  retryRead = true,
 }) {
   const normalizedRoute = normalizeSignedRoute(route);
   const target = new URL(`${String(baseUrl || '').replace(/\/+$/, '')}${normalizedRoute}`);
@@ -136,7 +137,7 @@ export async function callSignedEdge({
   const canonical = canonicalQuery(target.searchParams);
   const bodyBytes = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body));
   const upperMethod = method.toUpperCase();
-  const maxAttempts = upperMethod === 'GET' ? 3 : 1;
+  const maxAttempts = upperMethod === 'GET' && retryRead ? 3 : 1;
   const { keyId, secret } = signingConfig();
   let lastError;
 
@@ -169,10 +170,11 @@ export async function callSignedEdge({
         signal: controller.signal,
       });
       if (response.status >= 300 && response.status < 400) {
+        void response.body?.cancel().catch(() => undefined);
         throw new Error('Signed Edge request redirect rejected');
       }
       if (upperMethod === 'GET' && response.status >= 500 && attempt + 1 < maxAttempts) {
-        await response.arrayBuffer();
+        void response.body?.cancel().catch(() => undefined);
         continue;
       }
       return response;
