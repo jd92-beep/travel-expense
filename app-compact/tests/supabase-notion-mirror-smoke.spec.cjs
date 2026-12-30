@@ -779,7 +779,9 @@ test('Supabase profile settings stay authoritative over stale Notion meta in pub
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) });
   });
 
+  let denyMirror = true;
   await page.route('**/notion/request', async (route) => {
+    if (denyMirror) return route.fulfill({ status: 403, json: { ok: false, error: 'permission denied' } });
     const payload = route.request().postDataJSON();
     const path = String(payload.path || '');
     const method = String(payload.method || 'GET');
@@ -856,6 +858,25 @@ test('Supabase profile settings stay authoritative over stale Notion meta in pub
   }, userId);
   expect(tripNames).not.toContain('Foreign Notion Trip');
   expect(settingsMetaQueries).toBe(0);
+  // The primary pull succeeded despite a rejected mirror. Acknowledging is
+  // not a retry, and another poll of the same error must not reopen it.
+  const notice = page.locator('.sync-problem-notice');
+  await expect(notice).toContainText('Notion 副本未同步');
+  await notice.getByRole('button', { name: '確認提示' }).click();
+  await expect(notice).toHaveCount(0);
+  const syncStatus = () => page.evaluate(userId => {
+    const snapshot = JSON.parse(localStorage.getItem('boss-japan-tracker:state:supabase:' + userId));
+    return [snapshot.globalSyncStatus, !!snapshot.syncNoticeAcknowledged];
+  }, userId);
+  await expect.poll(syncStatus).toEqual(['error', true]);
+  const rejected = page.waitForResponse(res => res.url().endsWith('/notion/request') && res.status() === 403);
+  await page.getByRole('button', { name: /同步失敗.*重新同步/ }).first().click();
+  await rejected;
+  await expect.poll(syncStatus).toEqual(['error', true]);
+  await expect(notice).toHaveCount(0);
+  denyMirror = false;
+  await page.getByRole('button', { name: /同步失敗.*重新同步/ }).first().click();
+  await expect.poll(syncStatus).toEqual(['synced', false]);
 });
 
 test('Supabase pull ignores stale profile activeTripId that is not in the user trip list', async ({ page }) => {

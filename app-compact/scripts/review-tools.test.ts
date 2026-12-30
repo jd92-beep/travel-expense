@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { benchmarkLedger, exerciseJournal } from '../../contracts/ledger-lab';
 import { MAX_SYNC_RETRY_ATTEMPTS } from '../../contracts/ledger-recovery';
-import { queueReport, syncIssueText, syncMode } from '../../contracts/sync-display';
+import { mirrorStep, syncNoticeKey, queueReport, syncIssueText, syncMode } from '../../contracts/sync-display';
 
 const oldFetch = globalThis.fetch;
 try {
@@ -44,3 +44,13 @@ for (const reason of ['權限', '40001', 'offline', 'permission denied', '負數
   assert(!syncIssueText(reason + ' ' + sensitive).includes(sensitive));
 }
 console.log('Isolated diagnostic sample, retry limits and sync indicators passed');
+
+await assert.rejects(mirrorStep(true, async () => {
+  throw new Error('Invalid redirect value. enable the fetch_redirect_error compatibility flag. ' + sensitive);
+}), { message: 'Notion mirror: broker' });
+assert.match(syncIssueText('Notion mirror: broker'), /代理設定/);
+const notice = (updatedAt: number, attempts: number, activeTripId = 'one') =>
+  syncNoticeKey({ activeTripId, syncQueue: [{ ...job, updatedAt, attempts }] } as Parameters<typeof syncNoticeKey>[0], 'Supabase');
+assert.equal(notice(2, 1), notice(2, 2));
+assert.notEqual(notice(2, 1), notice(3, 1));
+assert.notEqual(notice(2, 1), notice(2, 1, 'two'));

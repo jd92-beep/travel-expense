@@ -6,7 +6,7 @@ import { buildReceiptPrompt, buildTextReceiptPrompt, buildTripExtractionPrompt, 
 import { PROVIDER_MODELS, aiModelRecord } from './provider-catalog.js';
 
 const SERVICE = 'travel-expense-credential-broker';
-const VERSION = '2026.12.30.4';
+const VERSION = '2026.12.30.5';
 const SESSION_HEADER = 'X-Travel-Session';
 const SUPABASE_AUTH_HEADER = 'X-Supabase-Auth';
 const SESSION_TTL_MS = 1000 * 60 * 60 * 8;

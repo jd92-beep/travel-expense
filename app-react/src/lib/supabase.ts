@@ -886,7 +886,7 @@ export async function upsertSupabaseTrip(session: Session, state: AppState, trip
       localTripId: trip.id,
       intelligence: normalizedIntelligence,
     },
-    ...tripIntelligenceColumns(normalizedIntelligence),
+    ...(metadataOnlyTrips.has(session) ? {} : tripIntelligenceColumns(normalizedIntelligence)),
     version: Math.max(1, Number(trip.version) || 1),
     archived: !!trip.archived,
     notion_page_id: trip.notionPageId || null,
@@ -1200,6 +1200,10 @@ export async function archiveSupabaseReceipt(session: Session, state: AppState, 
   if (error) throw error;
 }
 
+// SELECT * exposes the installed contract, including null-valued columns.
+// Older deployments already store the complete intelligence in app_metadata.
+const metadataOnlyTrips = new WeakSet<Session>();
+
 export async function pullSupabaseData(session: Session, state: AppState): Promise<SupabasePullResult> {
   const supabase = getSupabaseClient(session);
   if (!supabase) return { trips: [], receipts: [], tombstones: [] };
@@ -1213,6 +1217,12 @@ export async function pullSupabaseData(session: Session, state: AppState): Promi
     ),
   ]));
   if (profileResult.error) throw profileResult.error;
+  const sample = tripRows[0];
+  if (sample && 'app_metadata' in sample && 'itinerary_version' in sample) {
+    if (['country_code', 'theme_key', 'locale', 'weather_region', 'trip_intelligence'].some(key => key in sample)) {
+      metadataOnlyTrips.delete(session);
+    } else metadataOnlyTrips.add(session);
+  }
   const ids = tripRows.map((row) => row.id);
   const optional = { optionalTable: isMissingSharingTableError };
   const [{ rows: receiptRows, photos: photoMap, available: photoMetadataAvailable }, memberRows, inviteRows, backendRows, peopleRows] = await withTimeout(Promise.all([

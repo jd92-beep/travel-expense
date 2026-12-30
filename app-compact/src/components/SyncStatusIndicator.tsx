@@ -1,4 +1,4 @@
-import { syncMode } from '../../../contracts/sync-display';
+import { syncIssueText, syncMode } from '../../../contracts/sync-display';
 import { AlertCircle, CheckCircle2, Cloud, CloudOff, CloudUpload, Loader2, Smartphone } from 'lucide-react';
 import { useState } from 'react';
 import { TripFlow } from '../../../contracts/ui/TripFlow';
@@ -44,6 +44,7 @@ export function SyncStatusIndicator(props: Props) {
     item.label,
     state.pendingCount ? state.pendingCount + ' 筆待上傳' : '',
     state.failedCount ? state.failedCount + ' 筆失敗' : '',
+    status === 'error' ? syncIssueText(state.error) : '',
     retry ? '按此重新同步' : '查看同步狀態',
   ].filter(Boolean).join(' · ');
   const count = state.failedCount || (local ? 0 : state.pendingCount);
@@ -74,7 +75,7 @@ export function SyncStatusIndicator(props: Props) {
           : status === 'offline' ? <p>暫時無法連線。重新連線後請再檢查待上傳項目。</p>
           : !automatic ? <p>自動上傳已關閉。開啟 App 時仍會讀取雲端資料，不代表本機修改已上傳。</p>
           : <p>數字包括所有旅程及設定的同步工作，並非單一旅程的收據數量。</p>}
-        {state.failedCount > 0 && <p>請檢查同步提示。版本有衝突時，請先到紀錄頁核對兩個版本。</p>}
+        {status === 'error' && <p>{syncIssueText(state.error)}</p>}
       </TripFlow>}
     </>
   );

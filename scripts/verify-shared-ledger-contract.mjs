@@ -82,8 +82,8 @@ for (const app of apps) {
       file: `${app}/src/lib/useSyncEngine.ts`,
       expectations: [
         ['personal receipt delivery delegates to the shared guard', /const mirror = hasNotionSync && !usesSharedLedger\(current, receipt\);[\s\S]*?return pushReceiptChange\(item, receipt, \{/],
-        ['private archive adapter is scoped to the current ledger', /archiveMirror: mirror \? async value => \{ await archiveReceipt\(current, value\); \} : undefined/],
-        ['only the guarded personal mirror pushes receipts', /mirror: mirror \? value => pushReceipt\(current, value\) : undefined/],
+        ['private archive adapter is scoped to the current ledger', /archiveMirror: mirror \? async value => \{ await mirrorStep\(hasSupabaseSession\(session\), \(\) => archiveReceipt\(current, value\)\); \} : undefined/],
+        ['only the guarded personal mirror pushes receipts', /mirror: mirror \? value => mirrorStep\(hasSupabaseSession\(session\), \(\) => pushReceipt\(current, value\)\) : undefined/],
         ['delete queue preserves receipt version', /version:\s*item\.payload\?\.version/i],
         ['pull merges canonical tombstones', /mergePulledData\(current, receipts, trips, supabaseData\.tombstones\)/i],
       ],

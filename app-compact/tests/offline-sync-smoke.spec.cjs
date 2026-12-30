@@ -262,7 +262,9 @@ test('boot keeps exhausted permission errors visible for manual retry', async ({
   await page.addInitScript(() => {
     const now = Date.now();
     window.__disable_supabase_configured = true;
+    if (localStorage.getItem('seeded-permission')) return;
     localStorage.clear();
+    localStorage.setItem('seeded-permission', '1');
     localStorage.setItem('travel-expense-react:device-trust:v1', JSON.stringify({ ok: true, exp: now + 31_536_000_000 }));
     localStorage.setItem('boss-japan-tracker:credential-session:v1', JSON.stringify({
       credentialSession: 'exhausted-permission-session',
@@ -304,4 +306,10 @@ test('boot keeps exhausted permission errors visible for manual retry', async ({
   })).toEqual({ status: 'error', attempts: 3, error: 'permission denied' });
   await expect(page.getByText(/請檢查旅程權限/)).toBeVisible();
   await expect(page.getByRole('button', { name: '手動重試' })).toBeVisible();
+  await page.getByRole('button', { name: '確認提示' }).click();
+  await expect.poll(() => page.evaluate(() => !!JSON.parse(localStorage.getItem('boss-japan-tracker')).syncNoticeAcknowledged)).toBe(true);
+  await page.reload();
+  await expect(page.getByRole('button', { name: /同步失敗/ }).first()).toBeVisible();
+  await expect(page.locator('.sync-problem-notice')).toHaveCount(0);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('boss-japan-tracker')).syncQueue[0].attempts)).toBe(3);
 });

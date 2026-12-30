@@ -1,3 +1,4 @@
+import { mirrorStep } from '../../../contracts/sync-display';
 import { pushReceiptChange, applyReceiptAcknowledgement, retryJournal } from '../../../contracts/receipt-push';
 import { reconcilePhotoRemovals, needsPhotoWrite } from '../../../contracts/photo-change';
 import { mergeRateSettings } from '../../../contracts/rate-settings';
@@ -278,8 +279,8 @@ export function useSyncEngine(
         active,
         save: supabaseSession ? value => upsertSupabaseReceipt(supabaseSession, current, value) : undefined,
         photo: supabaseSession ? value => syncReceiptPhoto(supabaseSession, value, active) : undefined,
-        mirror: mirror ? value => pushReceipt(current, value) : undefined,
-        archiveMirror: mirror ? async value => { await archiveReceipt(current, value); } : undefined,
+        mirror: mirror ? value => mirrorStep(hasSupabaseSession(session), () => pushReceipt(current, value)) : undefined,
+        archiveMirror: mirror ? async value => { await mirrorStep(hasSupabaseSession(session), () => archiveReceipt(current, value)); } : undefined,
         acknowledge: result => setState(latest => active()
           ? applyReceiptAcknowledgement(latest, item, receipt, result, !!supabaseSession, receiptSourceTombstoneKey)
           : latest),
@@ -303,7 +304,7 @@ export function useSyncEngine(
       } as Receipt;
       if (hasSupabaseSession(session)) await archiveSupabaseReceipt(session, current, tombstone, item.payload?.tripSupabaseId);
       if (!isOperationCurrent(generation)) return;
-      if (hasNotionSync && !usesSharedLedger(current, tombstone)) await archiveReceipt(current, tombstone);
+      if (hasNotionSync && !usesSharedLedger(current, tombstone)) await mirrorStep(hasSupabaseSession(session), () => archiveReceipt(current, tombstone));
       return;
     }
     if (item.type === 'trip') {
@@ -334,7 +335,7 @@ export function useSyncEngine(
         // Bind this explicit journal item to its own trip, not whichever
         // notebook is open by the time the queue drains.
         try {
-          synced = await pushTripPage({ ...current, activeTripId: item.entityId }, synced);
+          synced = await mirrorStep(hasSupabaseSession(session), () => pushTripPage({ ...current, activeTripId: item.entityId }, synced));
         } catch (error) {
           if (hasSupabaseSession(session) && isOperationCurrent(generation)) applyTripSyncResult(item, synced);
           throw error;
@@ -357,10 +358,10 @@ export function useSyncEngine(
       }
       if (hasSupabaseSession(session)) await pushSupabaseSettings(session, current, false);
       if (!isOperationCurrent(generation)) return;
-      if (hasNotionSync) await pushSettingsMeta(current);
+      if (hasNotionSync) await mirrorStep(hasSupabaseSession(session), () => pushSettingsMeta(current));
       return;
     }
-    if (hasNotionSync) await pushSettingsMeta(current);
+    if (hasNotionSync) await mirrorStep(hasSupabaseSession(session), () => pushSettingsMeta(current));
   }, [setState, onGuideNotice, yieldToStateFlush, applyTripSyncResult, isOperationCurrent]);
 
   const push = useCallback(async (options?: SyncOptions) => {
@@ -414,7 +415,7 @@ export function useSyncEngine(
         const tripKey = tripKeyForItem(item);
         if (tripKey && accessDeniedTrips.has(tripKey)) {
           failures += 1;
-          lastError = lastError || '旅程存取權失效：請旅程擁有者重新邀請。';
+          lastError = '旅程存取權失效：請旅程擁有者重新邀請。';
           settleQueueItem(item, { kind: 'terminal-error', error: lastError });
           continue;
         }
@@ -447,7 +448,7 @@ export function useSyncEngine(
           // else's row). Permanent for this session — retrying cannot fix it, only a fresh
           // invite can. Matches both raw Postgres wording and upsertSupabaseTrip's translation.
           const isAccessError = /row-level security|42501|permission denied|存取權/i.test(lastError);
-          if (isAccessError && tripKey && !item.payload?.party) accessDeniedTrips.add(tripKey);
+          if (isAccessError && tripKey && item.type === 'trip' && !item.payload?.guideParty) accessDeniedTrips.add(tripKey);
 
           const retryable = (item.payload?.guideParty ? isTransientSyncErrorMessage(lastError) : isTransientSyncError(error)) && !isAuthError && !isVersionConflict && !isAccessError;
           if (retryable) {
@@ -548,7 +549,7 @@ export function useSyncEngine(
       const requested = stateRef.current;
       const [supabaseResult, mirrorResult, settingsResult] = await Promise.allSettled([
         cloudSession ? pullSupabaseData(cloudSession, stateRef.current) : Promise.resolve({ trips: [], receipts: [], tombstones: [], settings: undefined }),
-        hasNotionSync ? pullMirrorLedger(requested) : Promise.resolve({ trips: [], receipts: [] }),
+        hasNotionSync ? mirrorStep(hasCloudSync, () => pullMirrorLedger(requested)) : Promise.resolve({ trips: [], receipts: [] }),
         hasNotionSync && !hasCloudSync ? pullSettingsMeta(stateRef.current) : Promise.resolve(null),
       ]);
       if (!isOperationCurrent(generation)) return;
@@ -818,7 +819,8 @@ export function useSyncEngine(
             // the retry loop heal it. lastSyncedAt already isn't advanced on any error (nextSyncedAt).
             globalSyncStatus: hardPullError || failedItem ? 'error' : (computedPending ? 'queued' : (pullErrors.length ? 'idle' : 'synced')),
             lastSyncedAt: failedItem || computedPending ? current.lastSyncedAt || 0 : nextSyncedAt,
-            syncError: hardPullError ? pullErrors.join(' | ') : failedItem?.error || '',
+            syncNoticeAcknowledged: !pullErrors.length && !failedItem && !computedPending ? undefined : current.syncNoticeAcknowledged,
+            syncError: failedItem?.error || (hardPullError ? pullErrors.join(' | ') : ''),
             syncPurgedTripCount: purgedTripCount || current.syncPurgedTripCount,
             syncPurgedTripNames: purgedTripCount ? (purgedTripNames.length ? purgedTripNames : undefined) : current.syncPurgedTripNames,
           };
@@ -862,7 +864,7 @@ export function useSyncEngine(
     try {
       if (hasSupabaseSession(session)) await pushSupabaseSettings(session, current);
       if (!isOperationCurrent(generation)) return;
-      if (hasNotionSync) await pushSettingsMeta(current);
+      if (hasNotionSync) await mirrorStep(hasSupabaseSession(session), () => pushSettingsMeta(current));
       if (!isOperationCurrent(generation)) return;
       updateSyncState({ status: pendingCount(stateRef.current.syncQueue) ? 'queued' : 'synced', lastSyncedAt: Date.now(), error: '' });
     } catch (error) {
@@ -927,6 +929,9 @@ export function useSyncEngine(
   }, [pull, push, yieldToStateFlush, scheduleSyncAfterCurrent, runDeferredSync, isOperationCurrent]);
   syncRef.current = sync;
 
+  // Drain after React commits the requeued journal, not on a timer that can
+  // fire against the previous render or after an account switch.
+  const retryGeneration = useRef<number | null>(null);
   const retryFailedItems = useCallback(() => {
     if (!aliveRef.current) return;
     const generation = operationGenerationRef.current;
@@ -940,11 +945,16 @@ export function useSyncEngine(
       if (tripId) accessDeniedTripsRef.current.delete(tripId);
       if (item.type === 'receipt') backfillSuspendedRef.current.delete(item.entityId);
     }
+    retryGeneration.current = generation;
     setState(current => isOperationCurrent(generation) ? retryJournal(current) : current);
-    setTimeout(() => {
-      if (isOperationCurrent(generation)) void sync({ auto: true });
-    }, 100);
-  }, [setState, sync, isOperationCurrent]);
+  }, [setState, isOperationCurrent]);
+
+  useEffect(() => {
+    const generation = retryGeneration.current;
+    if (generation === null) return;
+    retryGeneration.current = null;
+    if (isOperationCurrent(generation)) void syncRef.current?.();
+  }, [state.syncQueue, isOperationCurrent]);
 
   // A failed or delayed device read is not an empty account. Do not sync
   // defaults in response to an online, foreground or active-trip event.

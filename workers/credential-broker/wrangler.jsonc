@@ -3,7 +3,7 @@
   "name": "travel-expense-credential-broker",
   "main": "src/index.js",
   "compatibility_date": "2026-05-18",
-  "compatibility_flags": ["nodejs_compat"],
+  "compatibility_flags": ["nodejs_compat", "fetch_redirect_error"],
   "workers_dev": true,
   "observability": {
     "enabled": true,

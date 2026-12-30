@@ -1,3 +1,4 @@
+import { syncNoticeKey } from '../../contracts/sync-display';
 import { PhotoSession } from '../../contracts/ui/PhotoSession';
 import { useCaptureQueue } from '../../contracts/ui/useCaptureQueue';
 import { clearAccountSidecars, clearScopeSidecars, clearDeviceCopies, removeDeviceEntry } from '../../contracts/device-clearance';
@@ -357,6 +358,8 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
   const importReceipts = (rows: Receipt[]) => isCurrentTrip() && appendReceipts(rows);
   const staleEntry = () => alert('呢筆紀錄、旅程或權限已變更，未有修改。請重新開啟最新紀錄。');
 
+  const syncDestination = isCloudSyncActive ? 'Supabase' : canUseNotionMirror(state, false, userEmail) ? 'Notion' : 'device';
+  const noticeKey = syncNoticeKey(state, syncDestination);
   const handleSyncRetry = useCallback(() => {
     syncEngine.retryFailedItems();
   }, [syncEngine]);
@@ -411,7 +414,10 @@ function AccountApp({ storageScope, supabaseAuth, inbox, effectiveSupabaseSessio
         </div>
       )}
       <Shell active={safeTab} onTab={navigateFromDock}
-        syncDestination={isCloudSyncActive ? 'Supabase' : canUseNotionMirror(state, false, userEmail) ? 'Notion' : 'device'}
+        syncDestination={syncDestination}
+        noticeHidden={!!noticeKey && noticeKey === state.syncNoticeAcknowledged}
+        onConfirmNotice={() => setState(current => noticeKey && syncNoticeKey(current, syncDestination) === noticeKey
+          ? { ...current, syncNoticeAcknowledged: noticeKey } : current)}
         saveProblem={saveProblem} onRetrySave={retrySave}
         onBackup={() => { setSettingsSection('settings-data'); changeTab('settings'); }}
         syncState={syncEngine.engineState} onRetryFailed={handleSyncRetry} onDismissPurgedNotice={syncEngine.dismissPurgedNotice} onManageTrips={() => { setSettingsSection('settings-trip'); changeTab('settings'); }} state={state}

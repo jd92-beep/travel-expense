@@ -461,6 +461,7 @@ export interface AppState<Scene extends TripThemeKey = TripThemeKey, Theme exten
   lastSyncedAt?: number;
   globalSyncStatus?: GlobalSyncStatus;
   syncError?: string;
+  syncNoticeAcknowledged?: string; // device-local; never an acknowledgement of a cloud write
   syncPurgedTripCount?: number;
   syncPurgedTripNames?: string[];
   settingsPulledAt?: number;

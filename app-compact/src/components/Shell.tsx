@@ -48,6 +48,8 @@ export function Shell({
   syncState,
   syncDestination,
   onRetryFailed,
+  noticeHidden,
+  onConfirmNotice,
   saveProblem,
   onRetrySave,
   onBackup,
@@ -63,6 +65,8 @@ export function Shell({
   children: ReactNode;
   syncState?: SyncEngineState;
   syncDestination: 'Supabase' | 'Notion' | 'device';
+  noticeHidden?: boolean;
+  onConfirmNotice?: () => void;
   onRetryFailed?: () => void;
   saveProblem?: SaveProblem | null;
   onRetrySave?: () => void;
@@ -262,9 +266,10 @@ export function Shell({
           </div>
         </div>
       )}
-      {hasSyncProblem && !updateReady && <div className="top-notice sync-problem-notice" role="status">
+      {hasSyncProblem && !noticeHidden && !updateReady && <div className="top-notice sync-problem-notice" role="status">
         <span>{syncIssueText(syncState?.error)}
           {failedSyncCount ? `${failedSyncCount} 筆受影響。` : ''}</span>
+        {onConfirmNotice && <button type="button" onClick={onConfirmNotice} title="只收起今次提示，保留未同步資料">確認提示</button>}
         {syncDestination !== 'device' && onRetryFailed && <button type="button" onClick={onRetryFailed}>手動重試</button>}
       </div>}
       <header className="journey-topbar" aria-labelledby="journey-page-heading">

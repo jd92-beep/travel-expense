@@ -48,6 +48,8 @@ export function Shell({
   syncState,
   syncDestination,
   onRetryFailed,
+  noticeHidden,
+  onConfirmNotice,
   saveProblem,
   onRetrySave,
   onBackup,
@@ -57,6 +59,8 @@ export function Shell({
   children: ReactNode;
   syncState?: SyncEngineState;
   syncDestination: SyncDestination;
+  noticeHidden?: boolean;
+  onConfirmNotice?: () => void;
   onRetryFailed?: () => void;
   saveProblem?: SaveProblem | null;
   onRetrySave: () => void;
@@ -175,8 +179,8 @@ export function Shell({
           <button type="button" onClick={() => location.reload()}>立即更新</button>
         </div>
       )}
-      {syncState && (syncState.status === 'error' || syncState.failedCount > 0) && (
-        <div className="top-notice text-red-700 bg-red-50 border border-red-200/60 dark:bg-red-950/20 dark:border-red-900/30 dark:text-red-300 backdrop-blur-md flex items-center justify-between gap-4 w-full" style={{ background: 'rgba(253, 240, 240, 0.95)', border: '1px solid rgba(194, 59, 94, 0.3)', color: '#A83030' }}>
+      {!noticeHidden && syncState && (syncState.status === 'error' || syncState.failedCount > 0) && (
+        <div className="top-notice text-red-700 bg-red-50 border border-red-200/60 dark:bg-red-950/20 dark:border-red-900/30 dark:text-red-300 backdrop-blur-md flex flex-wrap items-center justify-between gap-4 w-full" style={{ background: 'rgba(253, 240, 240, 0.95)', border: '1px solid rgba(194, 59, 94, 0.3)', color: '#A83030' }}>
           <div className="flex items-center gap-2">
             <span className="flex h-2 w-2 relative">
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
@@ -184,6 +188,7 @@ export function Shell({
             </span>
             <span className="font-semibold">{syncIssueText(syncState.error)}</span>
           </div>
+          {onConfirmNotice && <button type="button" onClick={onConfirmNotice} title="只收起今次提示，保留未同步資料">確認提示</button>}
           {online && syncDestination !== 'device' && onRetryFailed && (
             <button
               type="button"
